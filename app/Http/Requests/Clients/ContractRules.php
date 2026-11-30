@@ -3,7 +3,10 @@
 namespace PryTax\Http\Requests\Clients;
 
 use Closure;
+use Illuminate\Validation\Rule;
+use PryTax\Enums\InvoiceDateFormat;
 use PryTax\Http\Requests\Traits\ScopesToProfile;
+use PryTax\Services\Invoices\InvoiceFileNamer;
 
 /**
  * Trait ContractRules.
@@ -51,6 +54,8 @@ trait ContractRules
             'currency' => [$presence, 'string', 'size:3', 'alpha'],
             'payment_terms_days' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:365'],
             'description_template' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'invoice_file_name' => ['sometimes', 'nullable', 'string', 'max:' . InvoiceFileNamer::MAX_LENGTH, app(InvoiceFileNamer::class)->templateRule()],
+            'invoice_date_format' => ['sometimes', 'nullable', Rule::enum(InvoiceDateFormat::class)],
             // The company, which pays the invoices instead of the client, with the details they print for it
             'payer_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'payer_name_uk' => ['sometimes', 'nullable', 'string', 'max:255'],

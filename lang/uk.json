@@ -227,6 +227,8 @@
     "РНОКПП is 10 digits.": "РНОКПП має 10 цифр.",
     "ЄСВ is allocated to a month or a quarter, not to a receipt.": "ЄСВ сплачують за місяць або квартал, а не за надходження.",
     "The payment purpose has unknown placeholders: :placeholders.": "У призначенні платежу є невідомі підстановки: :placeholders.",
+    "The file name has unknown placeholders: :placeholders.": "У назві файлу є невідомі підстановки: :placeholders.",
+    "The file name can't have any of these characters: / \\ : * ? \" < > |": "Назва файлу не може містити жодного з цих символів: / \\ : * ? \" < > |",
     "The payment purpose uses :placeholder, but the invoice has no contract.": "Призначення платежу містить :placeholder, але в інвойсу немає договору.",
     "The payment purpose uses :placeholder, but the invoice's contract has no number.": "Призначення платежу містить :placeholder, але договір інвойсу не має номера.",
     "The template is the invoice's own.": "Шаблон задано в самому інвойсі.",

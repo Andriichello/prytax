@@ -161,6 +161,44 @@ class InvoiceControllerTest extends TestCase
     }
 
     /**
+     * Test that the invoice of a contract with a payer is billed to the payer, with the payer's details only, in the
+     * snapshot and the payment purpose's {client.name}, while its number keeps the client's abbreviation.
+     *
+     * @return void
+     */
+    public function testFreezesTheInvoiceOfAContractWithAPayerBilledToThePayer(): void
+    {
+        Storage::fake('local');
+        $profile = $this->createProfile();
+        $this->actAs($profile);
+        $this->createRequisiteSet($this->createAccount($profile));
+        [$client, $contract] = $this->createClientWithContract($profile, [
+            'abbreviation' => 'F', 'legal_name' => 'First Inc.', 'country' => 'US', 'tax_id' => '12-3456789', 'email' => 'ap@first.test',
+        ]);
+        $this->inProfile($profile, fn () => $contract->update([
+            'payer_name' => 'Second Ltd', 'payer_country' => 'GB', 'payer_address' => ['text' => "1 Canada Square\nLondon"],
+        ]));
+        $id = $this->postJson($this->profilePath($profile, 'invoices'), [
+            'client_id' => $client->id, 'contract_id' => $contract->id, 'payment_purpose_template' => 'Services for {client.name}',
+            'period_start' => '2026-10-01', 'period_end' => '2026-10-14', 'items' => [['quantity' => '1']],
+        ])->json('data.id');
+
+        $response = $this->postJson($this->profilePath($profile, "invoices/$id/freeze?append=snapshot"));
+
+        $response->assertOk()
+            ->assertJsonPath('data.number', 'F-2026-10-14-1')
+            ->assertJsonPath('data.snapshot.client', [
+                'name' => 'Second Ltd',
+                'country' => 'GB',
+                'vat_number' => null,
+                'tax_id' => null,
+                'address' => ['text' => "1 Canada Square\nLondon"],
+                'email' => null,
+            ])
+            ->assertJsonPath('data.snapshot.presentation.payment_purpose', 'Services for Second Ltd');
+    }
+
+    /**
      * Test that the snapshot, which copies the tax id and the bank details, is stored encrypted, left out of the
      * audit log and of the list, and shown on request.
      *

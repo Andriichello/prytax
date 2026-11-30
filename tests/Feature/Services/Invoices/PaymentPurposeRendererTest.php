@@ -65,6 +65,24 @@ class PaymentPurposeRendererTest extends TestCase
     }
 
     /**
+     * Test that {client.name} is the contract's payer, when it has one (its Ukrainian name in Ukrainian, when it is
+     * filled in), or else the client's legal name.
+     *
+     * @return void
+     */
+    public function testNamesTheContractsPayerInsteadOfTheClient(): void
+    {
+        $profile = $this->createProfile();
+        $billedToClient = $this->createDraft($profile);
+        $billedToPayer = $this->createDraft($profile, [], ['payer_name' => 'Talent Partners Ltd', 'payer_name_uk' => 'ТОВ Тален Партнерс']);
+        $name = fn (Invoice $invoice, string $locale) => $this->inProfile($profile, fn () => app(PaymentPurposeRenderer::class)->values($invoice, $locale)['client.name']);
+
+        $this->assertSame('Bring IT LLC', $name($billedToClient, 'en'));
+        $this->assertSame('Talent Partners Ltd', $name($billedToPayer, 'en'));
+        $this->assertSame('ТОВ Тален Партнерс', $name($billedToPayer, 'uk'));
+    }
+
+    /**
      * Test that a contract without a subject gives the built-in word for services, in the language.
      *
      * @return void

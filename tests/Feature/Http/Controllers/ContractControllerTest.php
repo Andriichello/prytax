@@ -11,7 +11,8 @@ use Tests\TestCase;
  * Class ContractControllerTest.
  *
  * Contracts of a client with their hourly rates: two rates of one charge type starting on one date are refused with
- * 422, rather than failing the database's unique index.
+ * 422, rather than failing the database's unique index. A contract may name the company, which pays its invoices
+ * instead of the client, and emptying the payer's name empties its details too.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Http\Controllers
@@ -67,5 +68,40 @@ class ContractControllerTest extends TestCase
 
         $response->assertCreated()->assertJsonPath('data.subject', 'IT services');
         $this->assertDatabaseHas('contracts', ['id' => $response->json('data.id'), 'subject' => 'IT services']);
+    }
+
+    /**
+     * Test that a contract keeps its payer with the details, which its invoices print, and that emptying the payer's
+     * name empties them too, so the client is billed again.
+     *
+     * @return void
+     */
+    public function testKeepsThePayerAndEmptiesItsDetailsWithItsName(): void
+    {
+        $profile = $this->createProfile();
+        $this->actAs($profile);
+        [$client, $contract] = $this->createClientWithContract($profile);
+        $path = $this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}");
+
+        $this->patchJson($path, [
+            'payer_name' => 'Talent Partners Ltd',
+            'payer_country' => 'gb',
+            'payer_address' => ['text' => "1 Canada Square\nLondon E14 5AB"],
+            'payer_vat_number' => 'GB123456789',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.payer_name', 'Talent Partners Ltd')
+            ->assertJsonPath('data.payer_country', 'GB')
+            ->assertJsonPath('data.payer_address.text', "1 Canada Square\nLondon E14 5AB");
+
+        $this->patchJson($path, ['payer_name' => null])->assertOk();
+
+        $this->assertDatabaseHas('contracts', [
+            'id' => $contract->id,
+            'payer_name' => null,
+            'payer_country' => null,
+            'payer_address' => null,
+            'payer_vat_number' => null,
+        ]);
     }
 }

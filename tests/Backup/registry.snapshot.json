@@ -178,6 +178,13 @@
                 "currency": "export",
                 "payment_terms_days": "export",
                 "description_template": "export",
+                "payer_name": "export",
+                "payer_name_uk": "export",
+                "payer_country": "export",
+                "payer_vat_number": "export",
+                "payer_address": "export",
+                "payer_tax_id": "export",
+                "payer_email": "export",
                 "is_active": "export",
                 "created_at": "export",
                 "updated_at": "export"

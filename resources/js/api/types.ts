@@ -1003,7 +1003,7 @@ export interface Contract {
     ends_at: DateString | null;
     currency: CurrencyCode;
     payment_terms_days: number | null;
-    /** Such as `IT services in accordance to the {name} dated {started_at:F j, Y}`. */
+    /** Such as `IT services in accordance with the {name} dated {started_at:F j, Y}`. */
     description_template: string | null;
     is_active: boolean;
     created_at: DateTimeString;

@@ -52,7 +52,7 @@ class PreviewInvoiceFactory
         $name = $andrii ? ($uk ? 'Приходько Андрій' : 'Prykhodko Andrii') : ($uk ? 'Мирчук Микола' : 'Myrchuk Mykola');
         $description = $uk
             ? 'ІТ-послуги згідно з Договором про надання послуг № 109-23 від 1 вересня 2026'
-            : 'IT services in accordance to the Service Agreement #109-23 dated September 1, 2026';
+            : 'IT services in accordance with the Service Agreement #109-23 dated September 1, 2026';
         $item = fn (int $position, string $unit, string $quantity, string $price, string $amount) => [
             'position' => $position,
             'project_code' => 'CRONE',

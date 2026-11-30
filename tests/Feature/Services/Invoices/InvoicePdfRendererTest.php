@@ -681,7 +681,7 @@ class InvoicePdfRendererTest extends TestCase
     {
         $item = fn (int $position, string $unit, string $quantity, string $price, string $amount) => [
             'position' => $position, 'project_code' => 'CRONE', 'charge_type' => 'Billable',
-            'description' => 'IT services in accordance to the Service Agreement #109-23 dated September 1, 2026',
+            'description' => 'IT services in accordance with the Service Agreement #109-23 dated September 1, 2026',
             'unit' => $unit, 'quantity' => $quantity, 'unit_price' => $price, 'amount' => $amount,
         ];
 

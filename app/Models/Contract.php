@@ -19,7 +19,7 @@ use PryTax\Queries\TenantQuery;
  * Class Contract.
  *
  * A service agreement with a client: its currency, payment terms, hourly rates by date and charge type, and the
- * template of the line items' description, such as "IT services in accordance to the Service Agreement {name} dated
+ * template of the line items' description, such as "IT services in accordance with the Service Agreement {name} dated
  * {started_at:F j, Y}", which is expanded when an item is created (the item keeps the expanded text). Its subject,
  * such as "IT services", is the {services} of the invoices' payment purpose (design.md §4.1).
  *

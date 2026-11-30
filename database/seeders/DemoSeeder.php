@@ -235,8 +235,8 @@ class DemoSeeder extends Seeder
                 ['2026-04-01', '2026-04-30', $hours('89.97'), ['2026-05-06', $wiseUsd, '4033.65']],
                 ['2026-05-01', '2026-05-31', $hours('89.27'), ['2026-06-05', $wiseUsd, '4002.15']],
                 ['2026-06-01', '2026-06-30', $hours('86.50'), ['2026-07-07', $wiseUsd, '3877.50']],
-                ['2026-07-01', '2026-07-31', $fixed('3806.00', 'IT services in accordance to the Service Agreement dated April 13, 2023 — July 2026'), ['2026-08-06', $wiseUsd, '3806.00']],
-                ['2026-08-01', '2026-08-31', $fixed('3979.00', 'IT services in accordance to the Service Agreement dated April 13, 2023 — August 2026'), ['2026-09-04', $wiseUsd, '3964.00']],
+                ['2026-07-01', '2026-07-31', $fixed('3806.00', 'IT services in accordance with the Service Agreement dated April 13, 2023 — July 2026'), ['2026-08-06', $wiseUsd, '3806.00']],
+                ['2026-08-01', '2026-08-31', $fixed('3979.00', 'IT services in accordance with the Service Agreement dated April 13, 2023 — August 2026'), ['2026-09-04', $wiseUsd, '3964.00']],
                 ['2026-09-01', '2026-09-30', $hours('86.50'), ['2026-10-05', $wiseUsd, '3877.50']],
             ];
 
@@ -310,7 +310,7 @@ class DemoSeeder extends Seeder
             'address' => ['text' => "500 Market St, Suite 200\nSan Francisco, CA 94105\nUnited States"],
         ], [
             'name' => 'Service Agreement', 'started_at' => '2023-04-13', 'currency' => 'USD', 'payment_terms_days' => 14,
-            'description_template' => 'IT services in accordance to the {name} dated {started_at:F j, Y}',
+            'description_template' => 'IT services in accordance with the {name} dated {started_at:F j, Y}',
         ]);
 
         foreach ([['PROTO', 'Prototype platform', true], ['CORE', 'Core API', true], ['LEGACY', 'Legacy app', false]] as [$code, $name, $active]) {
@@ -609,7 +609,7 @@ class DemoSeeder extends Seeder
         $client->save();
 
         $model = new Contract([
-            'description_template' => 'IT services in accordance to the {name} {number} dated {started_at:F j, Y}',
+            'description_template' => 'IT services in accordance with the {name} {number} dated {started_at:F j, Y}',
             ...$contract,
         ]);
         $model->forceFill(['profile_id' => $profile->id, 'client_id' => $client->id])->save();

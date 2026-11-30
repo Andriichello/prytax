@@ -60,7 +60,7 @@ class InvoiceControllerTest extends TestCase
             ->assertJsonPath('data.total', '3892.50');
         $this->assertDatabaseHas('invoice_items', [
             'invoice_id' => $response->json('data.id'),
-            'description' => 'IT services in accordance to the Service Agreement dated April 13, 2023',
+            'description' => 'IT services in accordance with the Service Agreement dated April 13, 2023',
             'quantity' => '86.50',
             'unit_price' => '45.00',
             'amount' => '3892.50',

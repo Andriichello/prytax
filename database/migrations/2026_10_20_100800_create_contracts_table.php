@@ -23,7 +23,7 @@ return new class extends Migration
             $table->date('ends_at')->nullable();
             $table->char('currency', 3);
             $table->unsignedSmallInteger('payment_terms_days')->nullable();
-            // e.g. "IT services in accordance to the Service Agreement {name} dated {started_at:F j, Y}"
+            // e.g. "IT services in accordance with the Service Agreement {name} dated {started_at:F j, Y}"
             $table->text('description_template')->nullable();
             $table->boolean('is_active')->default(true);
 

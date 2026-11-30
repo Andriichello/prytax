@@ -43,7 +43,7 @@ export function contractForm(contract: Contract | null, currency: string): Contr
         ends_at: contract?.ends_at ?? '',
         currency: contract?.currency ?? currency,
         payment_terms_days: contract ? (contract.payment_terms_days === null ? '' : String(contract.payment_terms_days)) : '14',
-        description_template: contract ? contract.description_template ?? '' : 'IT services in accordance to the {name} dated {started_at:F j, Y}',
+        description_template: contract ? contract.description_template ?? '' : 'IT services in accordance with the {name} dated {started_at:F j, Y}',
         rates: (contract?.rates ?? []).map((rate) => ({
             key: rateKey(),
             charge_type_id: rate.charge_type_id,

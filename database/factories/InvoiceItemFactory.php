@@ -29,7 +29,7 @@ class InvoiceItemFactory extends Factory
         return [
             'invoice_id' => Invoice::factory(),
             'position' => 1,
-            'description' => 'IT services in accordance to the Service Agreement dated April 13, 2023',
+            'description' => 'IT services in accordance with the Service Agreement dated April 13, 2023',
             'unit' => ItemUnit::Hour,
             'quantity' => '86.50',
             'unit_price' => '45.00',

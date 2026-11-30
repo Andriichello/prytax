@@ -34,7 +34,7 @@ class ContractFactory extends Factory
             'started_at' => '2023-04-13',
             'currency' => 'USD',
             'payment_terms_days' => 14,
-            'description_template' => 'IT services in accordance to the {name} dated {started_at:F j, Y}',
+            'description_template' => 'IT services in accordance with the {name} dated {started_at:F j, Y}',
             'is_active' => true,
         ];
     }

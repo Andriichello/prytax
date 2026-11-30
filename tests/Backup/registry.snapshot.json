@@ -178,6 +178,8 @@
                 "currency": "export",
                 "payment_terms_days": "export",
                 "description_template": "export",
+                "invoice_file_name": "export",
+                "invoice_date_format": "export",
                 "payer_name": "export",
                 "payer_name_uk": "export",
                 "payer_country": "export",

@@ -70,7 +70,7 @@ class InvoicePdfRenderer
      *
      * @param PdfFonts $fonts
      */
-    public function __construct(protected PdfFonts $fonts) {}
+    public function __construct(protected PdfFonts $fonts, protected InvoiceFileNamer $fileNames) {}
 
     /**
      * Render the PDF of the frozen invoice with the template, or else the one, which its snapshot and file take; a
@@ -147,7 +147,8 @@ class InvoicePdfRenderer
     }
 
     /**
-     * Render the PDF and attach it to the invoice as its generated, primary document.
+     * Render the PDF and attach it to the invoice as its generated, primary document, named by its contract's file
+     * name template; one rendered again, as its stored file is missing, keeps the name it was given.
      *
      * @param Invoice $invoice
      *
@@ -156,10 +157,12 @@ class InvoicePdfRenderer
     public function attachGenerated(Invoice $invoice): File
     {
         $template = $this->templateFor($invoice);
+        $previous = $invoice->primaryFile;
+        $name = $previous?->collection === Invoice::GENERATED_COLLECTION ? $previous->name : $this->fileNames->forInvoice($invoice);
 
         $file = $invoice->attachContents(
             $this->render($invoice, $template),
-            ($invoice->number ?? 'invoice') . '.pdf',
+            $name,
             Invoice::GENERATED_COLLECTION,
             ['template_version' => $template, 'schema_version' => data_get($invoice->snapshot, 'schema_version')],
         );
@@ -181,7 +184,8 @@ class InvoicePdfRenderer
     {
         $locale = $snapshot['locale'] ?? 'en';
         $label = fn (string $key, array $replace = []) => trans("invoice.labels.$key", $replace, $locale);
-        $date = fn (?string $value) => DocumentDate::format($value, $locale);
+        // The contract's date format, which the freeze kept; an older snapshot writes the month as a word
+        $date = fn (?string $value) => DocumentDate::format($value, $locale, $snapshot['presentation']['date_format'] ?? null);
         $money = MoneyFormatter::of($snapshot['money_format'] ?? null);
 
         $invoice = $snapshot['invoice'] ?? [];

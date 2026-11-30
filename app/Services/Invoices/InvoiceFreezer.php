@@ -266,6 +266,8 @@ class InvoiceFreezer
                 'show_contract' => (bool) $settings['show_contract'],
                 'payment_note' => $settings['payment_note_enabled'] && filled($settings['payment_note']) ? $settings['payment_note'] : null,
                 'other_note' => $settings['other_note_enabled'] && filled($settings['other_note']) ? $settings['other_note'] : null,
+                // How the dates print: the contract's format (InvoiceDateFormat), null for the month as a word
+                'date_format' => $contract?->invoice_date_format?->value,
             ],
             'account' => [
                 'name' => $account->name,

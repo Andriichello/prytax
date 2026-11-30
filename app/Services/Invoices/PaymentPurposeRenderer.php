@@ -86,16 +86,17 @@ class PaymentPurposeRenderer
     {
         $invoice->loadMissing(['client', 'contract', 'profile']);
         $contract = $invoice->contract;
+        $format = $contract?->invoice_date_format;
 
         return [
             'services' => $contract?->subject ?: trans('invoice.defaults.services', [], $locale),
             'invoice.number' => (string) ($invoice->number ?? $invoice->number_preview),
-            'invoice.date' => DocumentDate::format($invoice->issued_at, $locale),
-            'period.start' => DocumentDate::format($invoice->period_start, $locale),
-            'period.end' => DocumentDate::format($invoice->period_end, $locale),
+            'invoice.date' => DocumentDate::format($invoice->issued_at, $locale, $format),
+            'period.start' => DocumentDate::format($invoice->period_start, $locale, $format),
+            'period.end' => DocumentDate::format($invoice->period_end, $locale, $format),
             'contract.name' => $contract?->name,
             'contract.number' => $contract?->number ?: null,
-            'contract.date' => $contract ? DocumentDate::format($contract->started_at, $locale) : null,
+            'contract.date' => $contract ? DocumentDate::format($contract->started_at, $locale, $format) : null,
             'client.name' => $invoice->billedPartyIn($locale)['name'],
             'profile.name' => $invoice->profile->nameIn($locale),
         ];

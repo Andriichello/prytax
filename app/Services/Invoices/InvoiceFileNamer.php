@@ -10,7 +10,8 @@ use PryTax\Models\Invoice;
  *
  * Names the PDF of an invoice by its contract's template (design.md §4.1), such as `{surname}_{name}_Invoice_{year}_
  * {month_xx}`, so the file arrives named as the client wants it: the ФОП's name and surname in the invoice's language,
- * the year, month and day of its issue date (`2025`, `2`, `8`, or in two digits `25`, `02`, `08`), and its number. Without a template, the file is named by the number.
+ * the year and month of the last day of its period, which the invoice is for (`2025`, `2`, or in two digits `25`,
+ * `02`), the day of its issue date (`8`, `08`), and its number. Without a template, the file is named by the number.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Services\Invoices
@@ -48,8 +49,9 @@ class InvoiceFileNamer
     /**
      * Get the values of the placeholders for the invoice in the language: the name and surname of the ФОП, whose
      * Ukrainian name is written surname first («Мирчук Микола Петрович») and English one first name first («Mykola
-     * Myrchuk», its last word the surname), the year, month (1–12) and day (1–31) of its issue date, each also in two
-     * digits (`25`, `02`, `08`), and its number (the preview number of a draft).
+     * Myrchuk», its last word the surname), the year and month (1–12) of the last day of its period, so a December
+     * issued in January is still December, the day (1–31) of its issue date, each also in two digits (`25`, `02`,
+     * `08`), and its number (the preview number of a draft).
      *
      * @param Invoice $invoice
      * @param string $locale
@@ -66,10 +68,10 @@ class InvoiceFileNamer
         return [
             'name' => $name,
             'surname' => $surname,
-            'year' => $invoice->issued_at->format('Y'),
-            'year_xx' => $invoice->issued_at->format('y'),
-            'month' => $invoice->issued_at->format('n'),
-            'month_xx' => $invoice->issued_at->format('m'),
+            'year' => $invoice->period_end->format('Y'),
+            'year_xx' => $invoice->period_end->format('y'),
+            'month' => $invoice->period_end->format('n'),
+            'month_xx' => $invoice->period_end->format('m'),
             'date' => $invoice->issued_at->format('j'),
             'date_xx' => $invoice->issued_at->format('d'),
             'number' => (string) ($invoice->number ?? $invoice->number_preview),

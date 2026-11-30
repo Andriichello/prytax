@@ -20,6 +20,20 @@ trait ContractRules
     use ScopesToProfile;
 
     /**
+     * The payer's details, besides its name, which mean nothing without it.
+     *
+     * @var array<int, string>
+     */
+    protected const array PAYER_DETAILS = [
+        'payer_name_uk',
+        'payer_country',
+        'payer_vat_number',
+        'payer_address',
+        'payer_tax_id',
+        'payer_email',
+    ];
+
+    /**
      * Get the rules of the fields, each prefixed with the given presence rule.
      *
      * @param string $presence
@@ -37,6 +51,15 @@ trait ContractRules
             'currency' => [$presence, 'string', 'size:3', 'alpha'],
             'payment_terms_days' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:365'],
             'description_template' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            // The company, which pays the invoices instead of the client, with the details they print for it
+            'payer_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'payer_name_uk' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'payer_country' => ['sometimes', 'nullable', 'string', 'size:2', 'alpha'],
+            'payer_vat_number' => ['sometimes', 'nullable', 'string', 'max:32'],
+            'payer_address' => ['sometimes', 'nullable', 'array:text'],
+            'payer_address.text' => ['required_with:payer_address', 'string', 'max:1000'],
+            'payer_tax_id' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'payer_email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'is_active' => ['sometimes', 'boolean'],
             'rates' => ['sometimes', 'array', 'max:50', $this->distinctRates()],
             'rates.*.charge_type_id' => [
@@ -68,7 +91,8 @@ trait ContractRules
     }
 
     /**
-     * Normalize the currency and the rates.
+     * Normalize the currencies, the payer's country and the rates. A payer's name, which is emptied, empties the
+     * payer's details too, so the client is billed again with none of them left behind.
      *
      * @return array
      */
@@ -76,8 +100,16 @@ trait ContractRules
     {
         $overrides = $this->normalizedMoney(['rates.*.hourly_rate']);
 
-        if (is_string($this->input('currency'))) {
-            $overrides['currency'] = strtoupper($this->input('currency'));
+        foreach (['currency', 'payer_country'] as $field) {
+            if (is_string($this->input($field))) {
+                $overrides[$field] = strtoupper($this->input($field));
+            }
+        }
+
+        if ($this->exists('payer_name') && blank($this->input('payer_name'))) {
+            foreach (self::PAYER_DETAILS as $field) {
+                $overrides[$field] = null;
+            }
         }
 
         return $overrides;

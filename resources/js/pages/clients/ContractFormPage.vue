@@ -5,6 +5,7 @@ import { api } from '@/api/client';
 import type { ApiResponse, ChargeType, Client, Contract } from '@/api/types';
 import ContractItemFields from '@/components/client/ContractItemFields.vue';
 import ContractMainFields from '@/components/client/ContractMainFields.vue';
+import ContractPayerFields from '@/components/client/ContractPayerFields.vue';
 import { contractFields, contractForm, type ContractForm, type ContractGroup } from '@/components/client/ContractFormModel';
 import ContractRatesEditor from '@/components/client/ContractRatesEditor.vue';
 import AccordionGroup from '@/components/form/AccordionGroup.vue';
@@ -20,6 +21,7 @@ import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
+import { countryName } from '@/utils/clients';
 import { describeContract } from '@/utils/contracts';
 import { formatDate } from '@/utils/dates';
 import { errorMessage, fieldError } from '@/utils/errors';
@@ -28,8 +30,9 @@ import { formatAmount } from '@/utils/money';
 /**
  * Договір (M-ContractEdit, design.md §16.5): «Основне» (the name and number, its subject, which is the {services} of
  * the payment purpose, the dates, the currency and the payment terms), «Опис позиції в інвойсі» (closed, the line as
- * it reads; open, the template with its placeholder chips), «Погодинні ставки» by work type, each from a date, and
- * the «Активний» switch, which saves at once. A new contract is one form; its currency is the client's, else the
+ * it reads; open, the template with its placeholder chips), «Погодинні ставки» by work type, each from a date,
+ * «Платник», the company which pays the invoices instead of the client (they are billed to it), and the «Активний»
+ * switch, which saves at once. A new contract is one form; its currency is the client's, else the
  * ФОП's.
  */
 const route = useRoute();
@@ -80,6 +83,8 @@ const savedDescription = computed(() => describeContract(saved.value.description
     payment_terms_days: saved.value.payment_terms_days,
 }));
 const typeName = (id: number | null): string => data.value?.chargeTypes.find((type) => type.id === id)?.name ?? t('clients.contract.default');
+/** Whom the invoices are billed to, when the contract has no payer: the client's legal name. */
+const clientBilled = computed(() => data.value?.client.legal_name || data.value?.client.name || '');
 const savedRates = computed(() => [...saved.value.rates].sort((a, b) => (a.charge_type_id ?? 0) - (b.charge_type_id ?? 0)
     || b.effective_from.localeCompare(a.effective_from)));
 
@@ -140,7 +145,8 @@ async function setActive(value: boolean): Promise<void> {
 }
 
 const errors = computed(() => Object.fromEntries(
-    ['name', 'number', 'subject', 'started_at', 'ends_at', 'payment_terms_days', 'description_template']
+    ['name', 'number', 'subject', 'started_at', 'ends_at', 'payment_terms_days', 'description_template',
+        'payer_name', 'payer_name_uk', 'payer_country', 'payer_tax_id', 'payer_vat_number', 'payer_email']
         .map((field) => [field, fieldError(saveError.value, field)]),
 ));
 const generalError = computed(() => (saveError.value && !Object.values(errors.value).some(Boolean) ? errorMessage(saveError.value) : null));
@@ -164,6 +170,10 @@ const generalError = computed(() => (saveError.value && !Object.values(errors.va
                 <section class="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-4">
                     <h2 class="m-0 text-16 font-semibold">{{ t('clients.contract.hourlyRates') }}</h2>
                     <ContractRatesEditor v-model="form" :charge-types="data.chargeTypes" />
+                </section>
+                <section class="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-4">
+                    <h2 class="m-0 text-16 font-semibold">{{ t('clients.contract.payerGroup') }}</h2>
+                    <ContractPayerFields v-model="form" :errors="errors" />
                 </section>
                 <p v-if="generalError" class="m-0 text-14 text-negative" role="alert">{{ generalError }}</p>
             </template>
@@ -195,6 +205,24 @@ const generalError = computed(() => (saveError.value && !Object.values(errors.va
                     <span v-if="savedRates.length === 0" class="text-15 text-ink-3">{{ t('clients.contract.noRates') }}</span>
                     <template #edit>
                         <ContractRatesEditor v-model="form" :charge-types="data.chargeTypes" />
+                    </template>
+                </AccordionGroup>
+
+                <AccordionGroup id="payer" :title="t('clients.contract.payerGroup')" :editable="canSave" :saving="saving" :error="generalError" :rows="!!saved.payer_name" @open="open" @save="saveGroup('payer')">
+                    <template v-if="saved.payer_name">
+                        <ReadRow :label="t('clients.form.legalName')" :value="saved.payer_name" />
+                        <ReadRow v-if="saved.payer_name_uk" :label="t('clients.form.legalNameUk')" :value="saved.payer_name_uk" />
+                        <ReadRow :label="t('clients.form.country')" :value="saved.payer_country ? countryName(saved.payer_country) : '—'" />
+                        <ReadRow :label="t('core.common.address')">
+                            <span class="whitespace-pre-line">{{ saved.payer_address || '—' }}</span>
+                        </ReadRow>
+                        <ReadRow :label="t('clients.detail.taxNumber')"><span class="num">{{ saved.payer_tax_id || '—' }}</span></ReadRow>
+                        <ReadRow label="VAT"><span class="num">{{ saved.payer_vat_number || '—' }}</span></ReadRow>
+                        <ReadRow :label="t('clients.detail.invoiceEmail')" :value="saved.payer_email || '—'" />
+                    </template>
+                    <span v-else class="text-15 leading-[1.45] text-ink-3">{{ t('clients.contract.billedToClient', { name: clientBilled }) }}</span>
+                    <template #edit>
+                        <ContractPayerFields v-model="form" :errors="errors" />
                     </template>
                 </AccordionGroup>
 

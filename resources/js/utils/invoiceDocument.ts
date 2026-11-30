@@ -31,7 +31,14 @@ export interface PurposeSample {
     issuedAt: string | null;
     periodStart: string | null;
     periodEnd: string | null;
-    contract: { name: string; number: string | null; started_at: string; subject: string | null } | null;
+    contract: {
+        name: string;
+        number: string | null;
+        started_at: string;
+        subject: string | null;
+        payer_name?: string | null;
+        payer_name_uk?: string | null;
+    } | null;
     client: Pick<Client, 'name' | 'legal_name' | 'name_uk' | 'legal_name_uk'> | null;
     profile: Pick<Profile, 'full_name' | 'full_name_en'> | null;
 }
@@ -112,12 +119,27 @@ export function purposeWarnings(purpose: string, currency: string | null): Invoi
 }
 
 /**
+ * The name of the party billed in the language: the contract's payer, when it has one, or else the client's legal
+ * name (the Ukrainian one in Ukrainian, when it is filled in), as the API's Invoice::billedPartyIn gives it.
+ */
+function billedName(sample: PurposeSample, locale: InvoiceLocale): string | null {
+    const { client, contract } = sample;
+
+    if (contract?.payer_name) {
+        return (locale === 'uk' ? contract.payer_name_uk : null) || contract.payer_name;
+    }
+
+    const ukrainianClient = locale === 'uk' ? client?.legal_name_uk || client?.name_uk : null;
+
+    return client ? ukrainianClient || client.legal_name || client.name : null;
+}
+
+/**
  * The values of the placeholders for the sample in the language, as the API fills them: the contract's subject or
  * the built-in word for services, dates in the language, and the parties' names in it.
  */
 export function purposeValues(sample: PurposeSample, locale: InvoiceLocale, texts: InvoiceTexts | null): PurposeValues {
-    const { client, contract, profile } = sample;
-    const ukrainianClient = locale === 'uk' ? client?.legal_name_uk || client?.name_uk : null;
+    const { contract, profile } = sample;
 
     return {
         services: contract?.subject || texts?.services || null,
@@ -128,7 +150,7 @@ export function purposeValues(sample: PurposeSample, locale: InvoiceLocale, text
         'contract.name': contract?.name ?? null,
         'contract.number': contract?.number || null,
         'contract.date': contract ? documentDate(contract.started_at, locale) : null,
-        'client.name': client ? ukrainianClient || client.legal_name || client.name : null,
+        'client.name': billedName(sample, locale),
         'profile.name': profile ? (locale === 'uk' ? profile.full_name : profile.full_name_en || profile.full_name) : null,
     };
 }

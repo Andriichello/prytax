@@ -77,4 +77,12 @@ describe('purposeValues', () => {
         });
         expect(purposeValues(sample, 'en', texts)).toMatchObject({ 'client.name': 'Brightline Labs LLC', 'profile.name': 'Myrchuk Mykola' });
     });
+
+    it("names the contract's payer, when it has one, instead of the client", () => {
+        const paid = { ...sample, contract: { ...sample.contract, payer_name: 'Talent Partners Ltd', payer_name_uk: 'ТОВ Тален Партнерс' } };
+
+        expect(purposeValues(paid, 'en', texts)['client.name']).toBe('Talent Partners Ltd');
+        expect(purposeValues(paid, 'uk', texts)['client.name']).toBe('ТОВ Тален Партнерс');
+        expect(purposeValues({ ...paid, contract: { ...paid.contract, payer_name_uk: null } }, 'uk', texts)['client.name']).toBe('Talent Partners Ltd');
+    });
 });

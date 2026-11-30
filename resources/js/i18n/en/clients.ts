@@ -34,6 +34,7 @@ export default {
         contracts: 'Contracts',
         numberSign: 'No. {number}',
         openEnded: 'open-ended',
+        paidBy: 'Paid by {name}',
         noContractNote: 'Without a contract, item prices are entered by hand.',
         projects: 'Projects',
         noProjects: 'No projects.',
@@ -104,5 +105,9 @@ export default {
         noTemplate: 'No template: you describe the items yourself.',
         noRates: 'No rates.',
         inactiveHint: 'An inactive one isn’t offered in new invoices',
+        payerGroup: 'Payer',
+        payerName: 'Payer’s legal name',
+        payerNameHint: 'When another company pays this contract’s invoices, such as an agency. Its name and details print on them instead of the client’s; the client and its invoice numbers stay. Empty: the client is billed.',
+        billedToClient: 'Invoices are billed to the client: {name}.',
     },
 } satisfies Translation<typeof uk>;

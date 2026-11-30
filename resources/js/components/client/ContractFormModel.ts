@@ -1,10 +1,12 @@
 import type { Contract } from '@/api/types';
+import { clientAddressText } from '@/utils/clients';
 import { parseAmount } from '@/utils/money';
 import { today } from '@/utils/dates';
 
 /**
  * The fields of a contract's form (M-ContractEdit), which its groups edit: the main fields, the template of the
- * invoices' item description, and the hourly rates by work type, each from a date.
+ * invoices' item description, the hourly rates by work type, each from a date, and the payer, which its invoices are
+ * billed to instead of the client.
  */
 export interface RateDraft {
     key: number;
@@ -23,9 +25,18 @@ export interface ContractForm {
     payment_terms_days: string;
     description_template: string;
     rates: RateDraft[];
+    /** The company, which pays the invoices instead of the client; empty bills the client. */
+    payer_name: string;
+    payer_name_uk: string;
+    payer_country: string;
+    /** The payer's address as the invoices print it, line by line. */
+    payer_address: string;
+    payer_tax_id: string;
+    payer_vat_number: string;
+    payer_email: string;
 }
 
-export type ContractGroup = 'main' | 'item' | 'rates';
+export type ContractGroup = 'main' | 'item' | 'rates' | 'payer';
 
 export const CONTRACT_CURRENCIES = ['USD', 'EUR', 'GBP', 'PLN', 'CHF', 'CAD', 'UAH'];
 
@@ -50,6 +61,29 @@ export function contractForm(contract: Contract | null, currency: string): Contr
             effective_from: rate.effective_from,
             hourly_rate: rate.hourly_rate,
         })),
+        payer_name: contract?.payer_name ?? '',
+        payer_name_uk: contract?.payer_name_uk ?? '',
+        payer_country: contract?.payer_country ?? '',
+        payer_address: clientAddressText(contract?.payer_address),
+        payer_tax_id: contract?.payer_tax_id ?? '',
+        payer_vat_number: contract?.payer_vat_number ?? '',
+        payer_email: contract?.payer_email ?? '',
+    };
+}
+
+/** The payer's fields as the API takes them: none of the details without a name, which bills the client. */
+function payerFields(form: ContractForm): Record<string, unknown> {
+    const name = form.payer_name.trim();
+    const value = (text: string): string | null => (name && text.trim()) || null;
+
+    return {
+        payer_name: name || null,
+        payer_name_uk: value(form.payer_name_uk),
+        payer_country: value(form.payer_country),
+        payer_address: value(form.payer_address) ? { text: form.payer_address.trim() } : null,
+        payer_tax_id: value(form.payer_tax_id),
+        payer_vat_number: value(form.payer_vat_number),
+        payer_email: value(form.payer_email),
     };
 }
 
@@ -73,7 +107,8 @@ export function contractFields(form: ContractForm, group: ContractGroup | 'all')
                 hourly_rate: parseAmount(rate.hourly_rate) ?? rate.hourly_rate,
             })),
         },
+        payer: payerFields(form),
     };
 
-    return group === 'all' ? { ...parts.main, ...parts.item, ...parts.rates } : parts[group];
+    return group === 'all' ? { ...parts.main, ...parts.item, ...parts.rates, ...parts.payer } : parts[group];
 }

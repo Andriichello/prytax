@@ -236,6 +236,7 @@ const addressLines = computed(() => clientAddressText(client.value?.address).spl
                             {{ t('core.common.fromDate', { date: formatDate(contract.started_at) }) }} · {{ contract.ends_at ? t('core.common.untilDate', { date: formatDate(contract.ends_at) }) : t('clients.detail.openEnded') }} · {{ contract.currency }}
                         </span>
                         <span class="text-13 text-ink-2">{{ currentRates(contract) }}</span>
+                        <span v-if="contract.payer_name" class="text-13 text-ink-2">{{ t('clients.detail.paidBy', { name: contract.payer_name }) }}</span>
                     </RouterLink>
                     <p v-if="!client.contracts?.length" class="m-0 rounded-card border border-line bg-surface p-4 text-14 text-ink-3">
                         {{ t('clients.detail.noContractNote') }}

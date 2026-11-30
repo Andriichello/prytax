@@ -1005,6 +1005,15 @@ export interface Contract {
     payment_terms_days: number | null;
     /** Such as `IT services in accordance with the {name} dated {started_at:F j, Y}`. */
     description_template: string | null;
+    /** The company, which pays the invoices instead of the client: they are billed to it; null bills the client. */
+    payer_name: string | null;
+    payer_name_uk: string | null;
+    payer_country: string | null;
+    payer_vat_number: string | null;
+    /** The payer's address as invoices print it, line by line. */
+    payer_address: ClientAddress | null;
+    payer_tax_id: string | null;
+    payer_email: string | null;
     is_active: boolean;
     created_at: DateTimeString;
     updated_at: DateTimeString;

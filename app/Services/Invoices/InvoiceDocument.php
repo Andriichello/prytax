@@ -47,6 +47,7 @@ readonly class InvoiceDocument
      * @param string|null $otherNote The note, which prints on the right of the payment card, under the act.
      * @param array{banded: bool, wrapped: bool, ruleUnderHead: bool, ruleHead: bool, ruleDouble: bool, boxed: bool, mark: bool, frame: array<int, string>, layer: string|null} $layout The style's structure.
      * @param string|null $signature A data URI of the signature image.
+     * @param bool $periodWrapped Whether the period prints on two lines, its end under its start, or on one.
      */
     public function __construct(
         public InvoiceStyle $style,
@@ -73,7 +74,8 @@ readonly class InvoiceDocument
         public ?string $paymentNote,
         public ?string $otherNote,
         public array $layout,
-        public ?string $signature
+        public ?string $signature,
+        public bool $periodWrapped = true,
     ) {}
 
     /**

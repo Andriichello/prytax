@@ -264,6 +264,8 @@ class InvoicePdfRenderer
             otherNote: filled($otherNote) ? (string) $otherNote : null,
             layout: $this->layout($style),
             signature: $signature,
+            // On two lines, unless the contract's snapshot says one; older snapshots printed it on two
+            periodWrapped: (bool) ($presentation['period_wrapped'] ?? true),
         );
     }
 

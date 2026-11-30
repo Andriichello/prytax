@@ -268,6 +268,8 @@ class InvoiceFreezer
                 'other_note' => $settings['other_note_enabled'] && filled($settings['other_note']) ? $settings['other_note'] : null,
                 // How the dates print: the contract's format (InvoiceDateFormat), null for the month as a word
                 'date_format' => $contract?->invoice_date_format?->value,
+                // The period on two lines (the default, and without a contract) or on one
+                'period_wrapped' => $contract?->invoice_period_wrapped ?? true,
             ],
             'account' => [
                 'name' => $account->name,

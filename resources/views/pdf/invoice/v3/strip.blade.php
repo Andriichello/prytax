@@ -16,7 +16,11 @@
         </td>
         <td class="col-next" style="width: 30%">
             <div class="label">{{ $t('period') }}</div>
-            <div class="period-dates"><span class="nw">{{ $doc->periodStart }} –</span><br><span class="nw">{{ $doc->periodEnd }}</span></div>
+            @if ($doc->periodWrapped)
+                <div class="period-dates"><span class="nw">{{ $doc->periodStart }} –</span><br><span class="nw">{{ $doc->periodEnd }}</span></div>
+            @else
+                <div class="period-dates"><span class="nw">{{ $doc->periodStart }} – {{ $doc->periodEnd }}</span></div>
+            @endif
         </td>
         <td class="right col-next" style="width: 20%">
             <div class="label">{{ $t('issued') }}</div>

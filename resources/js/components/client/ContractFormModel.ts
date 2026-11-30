@@ -1,12 +1,12 @@
-import type { Contract } from '@/api/types';
+import type { Contract, InvoiceDateFormat } from '@/api/types';
 import { clientAddressText } from '@/utils/clients';
 import { parseAmount } from '@/utils/money';
 import { today } from '@/utils/dates';
 
 /**
  * The fields of a contract's form (M-ContractEdit), which its groups edit: the main fields, the template of the
- * invoices' item description, the hourly rates by work type, each from a date, and the payer, which its invoices are
- * billed to instead of the client.
+ * invoices' item description, the hourly rates by work type, each from a date, the name of its invoices' PDFs and
+ * the format of their dates, and the payer, which its invoices are billed to instead of the client.
  */
 export interface RateDraft {
     key: number;
@@ -25,6 +25,10 @@ export interface ContractForm {
     payment_terms_days: string;
     description_template: string;
     rates: RateDraft[];
+    /** The template of the invoices' PDF names; empty names them by the number. */
+    invoice_file_name: string;
+    /** How the invoices write dates; `written` (the month as a word) is the default, saved as none. */
+    invoice_date_format: InvoiceDateFormat;
     /** The company, which pays the invoices instead of the client; empty bills the client. */
     payer_name: string;
     payer_name_uk: string;
@@ -36,7 +40,7 @@ export interface ContractForm {
     payer_email: string;
 }
 
-export type ContractGroup = 'main' | 'item' | 'rates' | 'payer';
+export type ContractGroup = 'main' | 'item' | 'rates' | 'document' | 'payer';
 
 export const CONTRACT_CURRENCIES = ['USD', 'EUR', 'GBP', 'PLN', 'CHF', 'CAD', 'UAH'];
 
@@ -61,6 +65,8 @@ export function contractForm(contract: Contract | null, currency: string): Contr
             effective_from: rate.effective_from,
             hourly_rate: rate.hourly_rate,
         })),
+        invoice_file_name: contract?.invoice_file_name ?? '',
+        invoice_date_format: contract?.invoice_date_format ?? 'written',
         payer_name: contract?.payer_name ?? '',
         payer_name_uk: contract?.payer_name_uk ?? '',
         payer_country: contract?.payer_country ?? '',
@@ -107,8 +113,12 @@ export function contractFields(form: ContractForm, group: ContractGroup | 'all')
                 hourly_rate: parseAmount(rate.hourly_rate) ?? rate.hourly_rate,
             })),
         },
+        document: {
+            invoice_file_name: form.invoice_file_name.trim() || null,
+            invoice_date_format: form.invoice_date_format === 'written' ? null : form.invoice_date_format,
+        },
         payer: payerFields(form),
     };
 
-    return group === 'all' ? { ...parts.main, ...parts.item, ...parts.rates, ...parts.payer } : parts[group];
+    return group === 'all' ? { ...parts.main, ...parts.item, ...parts.rates, ...parts.document, ...parts.payer } : parts[group];
 }

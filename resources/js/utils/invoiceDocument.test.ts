@@ -39,6 +39,20 @@ describe('unknownPlaceholders', () => {
     });
 });
 
+describe('documentDate', () => {
+    it.each([
+        [null, 'Feb 18, 2025', '18 лютого 2025'],
+        ['day_month_year', '18 Feb 2025', '18 лют 2025'],
+        ['dotted', '18.02.2025', '18.02.2025'],
+        ['slashed', '18/02/2025', '18/02/2025'],
+        ['us_slashed', '02/18/2025', '02/18/2025'],
+        ['iso', '2025-02-18', '2025-02-18'],
+    ] as const)('writes %s as the API does', (format, english, ukrainian) => {
+        expect(documentDate('2025-02-18', 'en', format)).toBe(english);
+        expect(documentDate('2025-02-18', 'uk', format)).toBe(ukrainian);
+    });
+});
+
 describe('purposeWarnings', () => {
     it.each([
         ['SWIFT characters in dollars', "Payment for IT services (O'Brien+Co)", 'USD', []],
@@ -76,6 +90,12 @@ describe('purposeValues', () => {
             'profile.name': 'Myrchuk Mykola (uk)',
         });
         expect(purposeValues(sample, 'en', texts)).toMatchObject({ 'client.name': 'Brightline Labs LLC', 'profile.name': 'Myrchuk Mykola' });
+    });
+
+    it("writes the dates in the contract's date format", () => {
+        const dotted = { ...sample, contract: { ...sample.contract, invoice_date_format: 'dotted' as const } };
+
+        expect(purposeValues(dotted, 'uk', texts)).toMatchObject({ 'invoice.date': '31.10.2026', 'contract.date': '01.09.2026' });
     });
 
     it("names the contract's payer, when it has one, instead of the client", () => {

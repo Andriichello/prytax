@@ -990,6 +990,9 @@ export interface Client {
 }
 
 /** A service agreement with a client: `profiles/{profile}/clients/{client}/contracts`. */
+/** How a contract's invoices write dates (InvoiceDateFormat). */
+export type InvoiceDateFormat = 'written' | 'day_month_year' | 'dotted' | 'slashed' | 'us_slashed' | 'iso';
+
 export interface Contract {
     id: number;
     profile_id: number;
@@ -1005,6 +1008,10 @@ export interface Contract {
     payment_terms_days: number | null;
     /** Such as `IT services in accordance with the {name} dated {started_at:F j, Y}`. */
     description_template: string | null;
+    /** The name of its invoices' PDFs, such as `{surname}_{name}_Invoice_{year}_{month}`; null names them by the number. */
+    invoice_file_name: string | null;
+    /** How its invoices write dates; null writes the month as a word (`Feb 18, 2025`, `18 лютого 2025`). */
+    invoice_date_format: InvoiceDateFormat | null;
     /** The company, which pays the invoices instead of the client: they are billed to it; null bills the client. */
     payer_name: string | null;
     payer_name_uk: string | null;

@@ -1,4 +1,4 @@
-import type { Client, InvoiceLocale, InvoiceTexts, InvoiceWarning, Profile } from '@/api/types';
+import type { Client, InvoiceDateFormat, InvoiceLocale, InvoiceTexts, InvoiceWarning, Profile } from '@/api/types';
 
 /**
  * The payment purpose of an invoice, as the API's PaymentPurposeRenderer renders it (design.md §4.1), for the
@@ -38,6 +38,7 @@ export interface PurposeSample {
         subject: string | null;
         payer_name?: string | null;
         payer_name_uk?: string | null;
+        invoice_date_format?: InvoiceDateFormat | null;
     } | null;
     client: Pick<Client, 'name' | 'legal_name' | 'name_uk' | 'legal_name_uk'> | null;
     profile: Pick<Profile, 'full_name' | 'full_name_en'> | null;
@@ -56,16 +57,41 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 /** The Ukrainian month of a day ("жовтня"), whatever the language of the screens. */
 const UKRAINIAN_MONTH = new Intl.DateTimeFormat('uk', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
+/** The Ukrainian month of a date standing alone, whose first three letters Carbon's Ukrainian `M` writes. */
+const UKRAINIAN_MONTH_ALONE = new Intl.DateTimeFormat('uk', { month: 'long', timeZone: 'UTC' });
+
+/** The date formats of a contract's invoices, in the order the contract's form offers them. */
+export const INVOICE_DATE_FORMATS: InvoiceDateFormat[] = ['written', 'day_month_year', 'dotted', 'slashed', 'us_slashed', 'iso'];
+
 /**
- * A date of an invoice's document in its language, as the API's DocumentDate writes it: `Oct 31, 2026` in English,
- * `31 жовтня 2026` in Ukrainian.
+ * A date of an invoice's document in its language and its contract's date format, as the API's DocumentDate writes
+ * it: by default `Oct 31, 2026` in English and `31 жовтня 2026` in Ukrainian; `31 Oct 2026`, `31.10.2026`,
+ * `31/10/2026`, `10/31/2026` or `2026-10-31` in the other formats.
  */
-export function documentDate(date: string | null | undefined, locale: InvoiceLocale): string {
+export function documentDate(date: string | null | undefined, locale: InvoiceLocale, format: InvoiceDateFormat | null = null): string {
     if (!date) {
         return '';
     }
 
     const [year = '', month = '', day = ''] = date.slice(0, 10).split('-');
+    const shortMonth = locale === 'uk'
+        ? UKRAINIAN_MONTH_ALONE.format(new Date(Date.UTC(Number(year), Number(month) - 1, 1))).slice(0, 3)
+        : MONTHS[Number(month) - 1];
+
+    switch (format) {
+        case 'day_month_year':
+            return `${Number(day)} ${shortMonth} ${year}`;
+        case 'dotted':
+            return `${day}.${month}.${year}`;
+        case 'slashed':
+            return `${day}/${month}/${year}`;
+        case 'us_slashed':
+            return `${month}/${day}/${year}`;
+        case 'iso':
+            return `${year}-${month}-${day}`;
+        default:
+            break;
+    }
 
     if (locale === 'uk') {
         const genitive = UKRAINIAN_MONTH.formatToParts(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))))
@@ -74,7 +100,7 @@ export function documentDate(date: string | null | undefined, locale: InvoiceLoc
         return `${Number(day)} ${genitive ?? month} ${year}`;
     }
 
-    return `${MONTHS[Number(month) - 1]} ${Number(day)}, ${year}`;
+    return `${shortMonth} ${Number(day)}, ${year}`;
 }
 
 /**
@@ -140,16 +166,17 @@ function billedName(sample: PurposeSample, locale: InvoiceLocale): string | null
  */
 export function purposeValues(sample: PurposeSample, locale: InvoiceLocale, texts: InvoiceTexts | null): PurposeValues {
     const { contract, profile } = sample;
+    const format = contract?.invoice_date_format ?? null;
 
     return {
         services: contract?.subject || texts?.services || null,
         'invoice.number': sample.number,
-        'invoice.date': documentDate(sample.issuedAt, locale) || null,
-        'period.start': documentDate(sample.periodStart, locale) || null,
-        'period.end': documentDate(sample.periodEnd, locale) || null,
+        'invoice.date': documentDate(sample.issuedAt, locale, format) || null,
+        'period.start': documentDate(sample.periodStart, locale, format) || null,
+        'period.end': documentDate(sample.periodEnd, locale, format) || null,
         'contract.name': contract?.name ?? null,
         'contract.number': contract?.number || null,
-        'contract.date': contract ? documentDate(contract.started_at, locale) : null,
+        'contract.date': contract ? documentDate(contract.started_at, locale, format) : null,
         'client.name': billedName(sample, locale),
         'profile.name': profile ? (locale === 'uk' ? profile.full_name : profile.full_name_en || profile.full_name) : null,
     };

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { ApiResponse, ChargeType, Client, Contract } from '@/api/types';
+import ContractDocumentFields from '@/components/client/ContractDocumentFields.vue';
 import ContractItemFields from '@/components/client/ContractItemFields.vue';
 import ContractMainFields from '@/components/client/ContractMainFields.vue';
 import ContractPayerFields from '@/components/client/ContractPayerFields.vue';
@@ -23,14 +24,17 @@ import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
 import { countryName } from '@/utils/clients';
 import { describeContract } from '@/utils/contracts';
-import { formatDate } from '@/utils/dates';
+import { formatDate, today } from '@/utils/dates';
+import { documentDate } from '@/utils/invoiceDocument';
+import { fileNameValues, invoiceFileName } from '@/utils/invoiceFileName';
 import { errorMessage, fieldError } from '@/utils/errors';
 import { formatAmount } from '@/utils/money';
 
 /**
  * Договір (M-ContractEdit, design.md §16.5): «Основне» (the name and number, its subject, which is the {services} of
  * the payment purpose, the dates, the currency and the payment terms), «Опис позиції в інвойсі» (closed, the line as
- * it reads; open, the template with its placeholder chips), «Погодинні ставки» by work type, each from a date,
+ * it reads; open, the template with its placeholder chips), «Погодинні ставки» by work type, each from a date, «Файл і дати інвойсу» (the name of the
+ * invoices' PDFs and the format of their dates),
  * «Платник», the company which pays the invoices instead of the client (they are billed to it), and the «Активний»
  * switch, which saves at once. A new contract is one form; its currency is the client's, else the
  * ФОП's.
@@ -52,7 +56,7 @@ const form = ref<ContractForm>(contractForm(null, 'USD'));
 
 const { data, error: loadError, loading, reload } = useLoader(async (signal) => {
     const [client, types, loaded] = await Promise.all([
-        api.get<ApiResponse<Client>>(path(`clients/${clientId.value}`), undefined, signal),
+        api.get<ApiResponse<Client>>(path(`clients/${clientId.value}`), { append: ['effective_settings'] }, signal),
         api.all<ChargeType>(path(`clients/${clientId.value}/charge-types`), {}, signal),
         contractId.value === null
             ? Promise.resolve(null)
@@ -83,6 +87,10 @@ const savedDescription = computed(() => describeContract(saved.value.description
     payment_terms_days: saved.value.payment_terms_days,
 }));
 const typeName = (id: number | null): string => data.value?.chargeTypes.find((type) => type.id === id)?.name ?? t('clients.contract.default');
+/** The language of the client's invoices, which the file name and the dates are shown in. */
+const invoiceLocale = computed(() => data.value?.client.effective_settings?.locale.value ?? 'en');
+const savedFileName = computed(() => invoiceFileName(saved.value.invoice_file_name, fileNameValues(profile.value, invoiceLocale.value, today(), `${data.value?.client.abbreviation ?? 'BL'}-${today()}-1`)));
+
 /** Whom the invoices are billed to, when the contract has no payer: the client's legal name. */
 const clientBilled = computed(() => data.value?.client.legal_name || data.value?.client.name || '');
 const savedRates = computed(() => [...saved.value.rates].sort((a, b) => (a.charge_type_id ?? 0) - (b.charge_type_id ?? 0)
@@ -146,7 +154,7 @@ async function setActive(value: boolean): Promise<void> {
 
 const errors = computed(() => Object.fromEntries(
     ['name', 'number', 'subject', 'started_at', 'ends_at', 'payment_terms_days', 'description_template',
-        'payer_name', 'payer_name_uk', 'payer_country', 'payer_tax_id', 'payer_vat_number', 'payer_email']
+        'invoice_file_name', 'invoice_date_format', 'payer_name', 'payer_name_uk', 'payer_country', 'payer_tax_id', 'payer_vat_number', 'payer_email']
         .map((field) => [field, fieldError(saveError.value, field)]),
 ));
 const generalError = computed(() => (saveError.value && !Object.values(errors.value).some(Boolean) ? errorMessage(saveError.value) : null));
@@ -170,6 +178,10 @@ const generalError = computed(() => (saveError.value && !Object.values(errors.va
                 <section class="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-4">
                     <h2 class="m-0 text-16 font-semibold">{{ t('clients.contract.hourlyRates') }}</h2>
                     <ContractRatesEditor v-model="form" :charge-types="data.chargeTypes" />
+                </section>
+                <section class="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-4">
+                    <h2 class="m-0 text-16 font-semibold">{{ t('clients.contract.documentGroup') }}</h2>
+                    <ContractDocumentFields v-model="form" :errors="errors" :locale="invoiceLocale" :profile="profile" :abbreviation="data.client.abbreviation" />
                 </section>
                 <section class="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-4">
                     <h2 class="m-0 text-16 font-semibold">{{ t('clients.contract.payerGroup') }}</h2>
@@ -205,6 +217,14 @@ const generalError = computed(() => (saveError.value && !Object.values(errors.va
                     <span v-if="savedRates.length === 0" class="text-15 text-ink-3">{{ t('clients.contract.noRates') }}</span>
                     <template #edit>
                         <ContractRatesEditor v-model="form" :charge-types="data.chargeTypes" />
+                    </template>
+                </AccordionGroup>
+
+                <AccordionGroup id="document" :title="t('clients.contract.documentGroup')" :editable="canSave" :saving="saving" :error="generalError" @open="open" @save="saveGroup('document')">
+                    <ReadRow :label="t('clients.contract.fileNameShort')"><span class="num break-all">{{ savedFileName }}</span></ReadRow>
+                    <ReadRow :label="t('clients.contract.dateFormatShort')" :value="documentDate(today(), invoiceLocale, saved.invoice_date_format)" />
+                    <template #edit>
+                        <ContractDocumentFields v-model="form" :errors="errors" :locale="invoiceLocale" :profile="profile" :abbreviation="data.client.abbreviation" />
                     </template>
                 </AccordionGroup>
 

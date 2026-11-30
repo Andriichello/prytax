@@ -21,7 +21,9 @@ use PryTax\Queries\TenantQuery;
  * A service agreement with a client: its currency, payment terms, hourly rates by date and charge type, and the
  * template of the line items' description, such as "IT services in accordance with the Service Agreement {name} dated
  * {started_at:F j, Y}", which is expanded when an item is created (the item keeps the expanded text). Its subject,
- * such as "IT services", is the {services} of the invoices' payment purpose (design.md §4.1).
+ * such as "IT services", is the {services} of the invoices' payment purpose (design.md §4.1). A contract paid by
+ * another company than the client, such as an agency, names that payer: its invoices are billed to the payer, with
+ * the payer's details, while the client, its abbreviation and its invoice numbers stay the same.
  *
  * @property int $id
  * @property int $profile_id
@@ -35,6 +37,13 @@ use PryTax\Queries\TenantQuery;
  * @property string $currency
  * @property int|null $payment_terms_days
  * @property string|null $description_template
+ * @property string|null $payer_name The company, which pays the invoices instead of the client; null bills the client.
+ * @property string|null $payer_name_uk
+ * @property string|null $payer_country
+ * @property string|null $payer_vat_number
+ * @property array{text: string}|null $payer_address The payer's address as invoices print it, line by line.
+ * @property string|null $payer_tax_id
+ * @property string|null $payer_email
  * @property bool $is_active
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -71,6 +80,13 @@ class Contract extends BaseModel
         'currency',
         'payment_terms_days',
         'description_template',
+        'payer_name',
+        'payer_name_uk',
+        'payer_country',
+        'payer_vat_number',
+        'payer_address',
+        'payer_tax_id',
+        'payer_email',
         'is_active',
     ];
 
@@ -92,6 +108,7 @@ class Contract extends BaseModel
         'started_at' => 'date:Y-m-d',
         'ends_at' => 'date:Y-m-d',
         'payment_terms_days' => 'int',
+        'payer_address' => 'array',
         'is_active' => 'boolean',
     ];
 
@@ -135,6 +152,40 @@ class Contract extends BaseModel
             ?? $rates->firstWhere('charge_type_id', null);
 
         return $rate?->hourly_rate;
+    }
+
+    /**
+     * Determine if the contract's invoices are paid by another company than the client.
+     *
+     * @return bool
+     */
+    public function hasPayer(): bool
+    {
+        return filled($this->payer_name);
+    }
+
+    /**
+     * Get the payer as the party of an invoice, in the language of a document (the Ukrainian name in Ukrainian, when
+     * it is filled in), or null, when the contract has no payer and its invoices are billed to the client.
+     *
+     * @param string $locale
+     *
+     * @return array{name: string, country: string|null, vat_number: string|null, tax_id: string|null, address: array|null, email: string|null}|null
+     */
+    public function payerIn(string $locale): ?array
+    {
+        if (!$this->hasPayer()) {
+            return null;
+        }
+
+        return [
+            'name' => ($locale === 'uk' ? $this->payer_name_uk : null) ?: $this->payer_name,
+            'country' => $this->payer_country,
+            'vat_number' => $this->payer_vat_number,
+            'tax_id' => $this->payer_tax_id,
+            'address' => $this->payer_address,
+            'email' => $this->payer_email,
+        ];
     }
 
     /**

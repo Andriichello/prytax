@@ -182,6 +182,26 @@ class Client extends BaseModel
     }
 
     /**
+     * Get the client as the party of an invoice, in the language of a document: its legal name and the details,
+     * which invoices print.
+     *
+     * @param string $locale
+     *
+     * @return array{name: string, country: string|null, vat_number: string|null, tax_id: string|null, address: array|null, email: string|null}
+     */
+    public function partyIn(string $locale): array
+    {
+        return [
+            'name' => $this->legalNameIn($locale),
+            'country' => $this->country,
+            'vat_number' => $this->vat_number,
+            'tax_id' => $this->tax_id,
+            'address' => $this->address,
+            'email' => $this->email,
+        ];
+    }
+
+    /**
      * The document settings, which the client's new invoices take (design.md §4.1), each with the level it comes
      * from: `{locale: {value: 'en', source: 'profile'}, …}`.
      *

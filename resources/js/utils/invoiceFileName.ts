@@ -21,8 +21,23 @@ const FORBIDDEN = /[/\\:*?"<>|\u0000-\u001F\u007F]/g;
 const PLACEHOLDER = /\{([a-z_]+)\}/g;
 
 /**
- * The values of the placeholders: the ФОП's full name is written surname first («Мирчук Микола»), in English when
- * the invoice is and the English one is filled in.
+ * The first name and the surname of a full name, as the API's InvoiceFileNamer::nameAndSurname splits it: one written
+ * surname first (the Ukrainian one) has them as its first two words, one written first name first (the English one)
+ * as its first and last.
+ */
+function nameAndSurname(fullName: string, surnameFirst: boolean): [string, string] {
+    const words = fullName.trim().split(/\s+/u).filter(Boolean);
+
+    if (surnameFirst) {
+        return [words[1] ?? '', words[0] ?? ''];
+    }
+
+    return [words[0] ?? '', words.length > 1 ? words[words.length - 1]! : ''];
+}
+
+/**
+ * The values of the placeholders: the ФОП's name in the invoice's language, the English one when the invoice is
+ * English and it is filled in, else the Ukrainian one.
  */
 export function fileNameValues(
     profile: Pick<Profile, 'full_name' | 'full_name_en'> | null,
@@ -30,8 +45,8 @@ export function fileNameValues(
     issuedAt: string,
     number: string,
 ): Record<FileNamePlaceholder, string> {
-    const fullName = (locale === 'uk' ? profile?.full_name : profile?.full_name_en || profile?.full_name) ?? '';
-    const [surname = '', name = ''] = fullName.trim().split(/\s+/u);
+    const english = locale !== 'uk' && Boolean(profile?.full_name_en?.trim());
+    const [name, surname] = nameAndSurname((english ? profile?.full_name_en : profile?.full_name) ?? '', !english);
     const [year = '', month = '', day = ''] = issuedAt.slice(0, 10).split('-');
 
     return { name, surname, year, month: String(Number(month)), date: String(Number(day)), number };

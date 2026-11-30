@@ -12,7 +12,7 @@ export default {
         fopProfile: 'ФОП profile',
         taxpayer: 'Taxpayer',
         fullName: 'Full name',
-        fullNameLatinHint: 'Full name in Latin letters — for invoices',
+        fullNameLatinHint: 'Name in Latin letters, first name then surname — for invoices',
         passport: 'Passport',
         taxId: 'Tax ID (RNOKPP)',
         registrationDate: 'Registration date',

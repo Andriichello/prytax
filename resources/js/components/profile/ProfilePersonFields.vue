@@ -18,7 +18,7 @@ const form = defineModel<ProfileForm>({ required: true });
 
 <template>
     <TextField v-model="form.full_name" :label="t('settings.profile.fullName')" :error="errors.full_name" />
-    <TextField v-model="form.full_name_en" :label="t('settings.profile.fullNameLatinHint')" :error="errors.full_name_en" />
+    <TextField v-model="form.full_name_en" :label="t('settings.profile.fullNameLatinHint')" placeholder="Mykola Myrchuk" :error="errors.full_name_en" />
     <div class="grid grid-cols-2 gap-2.5">
         <TextField
             v-model="form.tax_id"

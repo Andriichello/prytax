@@ -13,7 +13,7 @@ export default {
         fopProfile: 'Профіль ФОП',
         taxpayer: 'Податкова особа',
         fullName: 'ПІБ',
-        fullNameLatinHint: 'ПІБ латиницею — для інвойсів',
+        fullNameLatinHint: 'Ім’я та прізвище латиницею — для інвойсів',
         passport: 'Паспорт',
         taxId: 'РНОКПП',
         registrationDate: 'Дата реєстрації',

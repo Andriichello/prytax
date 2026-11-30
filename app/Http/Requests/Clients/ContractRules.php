@@ -56,6 +56,7 @@ trait ContractRules
             'description_template' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'invoice_file_name' => ['sometimes', 'nullable', 'string', 'max:' . InvoiceFileNamer::MAX_LENGTH, app(InvoiceFileNamer::class)->templateRule()],
             'invoice_date_format' => ['sometimes', 'nullable', Rule::enum(InvoiceDateFormat::class)],
+            'invoice_period_wrapped' => ['sometimes', 'boolean'],
             // The company, which pays the invoices instead of the client, with the details they print for it
             'payer_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'payer_name_uk' => ['sometimes', 'nullable', 'string', 'max:255'],

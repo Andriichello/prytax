@@ -386,6 +386,10 @@ contracts           [P] client_id, name, number NULL, subject VARCHAR(100) NULL,
                     started_at DATE NOT NULL, ends_at DATE NULL, currency,
                     payment_terms_days SMALLINT NULL, description_template, is_active
                     -- template: "IT services in accordance with the Service Agreement {name} dated {started_at:F j, Y}"
+                    payer_name NULL, payer_name_uk NULL, payer_country CHAR(2) NULL, payer_vat_number NULL,
+                    payer_address JSON NULL ({text}), payer_tax_id NULL, payer_email NULL
+                    -- the company paying the contract's invoices instead of the client (an agency, say): with a
+                    -- name, invoices are billed to it with these details only; emptying the name empties them (§4.1)
 contract_rates      [child] contract_id, charge_type_id NULL, effective_from DATE, hourly_rate DECIMAL(15,2)
                     UNIQUE(contract_id, effective_from, (COALESCE(charge_type_id, 0)))   -- NULL charge_type = contract default
 projects            [child of clients] client_id, code ("PROTO"), name, is_active
@@ -640,7 +644,7 @@ Payment purpose placeholders (`PaymentPurposeRenderer`, pattern `/\{([a-z_]+(?:\
 | `{invoice.date}` | `issued_at` | — |
 | `{period.start}` / `{period.end}` | `period_start` / `period_end` | — |
 | `{contract.name}` / `{contract.number}` / `{contract.date}` | contract name / number / `started_at` | freeze 422 |
-| `{client.name}` | client legal name for the locale | — |
+| `{client.name}` | the billed party's name for the locale: the contract's payer, else the client's legal name | — |
 | `{profile.name}` | ФОП name for the locale | — |
 
 Dates format per locale: `en` → `M j, Y` (`Oct 31, 2026`), `uk` → `j F Y` with the genitive month (`31 жовтня
@@ -669,7 +673,10 @@ over `VARCHAR(5)` (no MySQL `ENUM`/`CHECK`), so `en_uk` (bilingual, §15) needs 
 
 The freeze materialises the resolved values into the snapshot's `presentation` (schema 3, `invoice.md` §3): `style`,
 `payment_purpose` (rendered), `act_note` (`null` when off), `show_contract`, `payment_note` and `other_note` (`null`
-when off). Party fields are resolved for the locale, so the template never branches on data. The contract block is
+when off). Party fields are resolved for the locale, so the template never branches on data. The snapshot's `client`
+is the billed party (`Invoice::billedPartyIn`): the contract's payer, when `contracts.payer_name` is filled, with the
+payer's own name and details only (none taken from the client), or else the client; the client, its abbreviation and
+its numbering stay the same either way, so one client can be paid by a different company under each contract. The contract block is
 kept even when `show_contract = false` (the PDF shows the section iff `show_contract && contract !== null`).
 Version-1 snapshots keep rendering with the v1 template; version 2 never left development and renders with v3.
 The two notes change schema 3 in place, since no invoice was issued outside development.

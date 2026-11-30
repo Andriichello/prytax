@@ -258,6 +258,19 @@ class InvoicePdfRendererTest extends TestCase
     }
 
     /**
+     * Test that a snapshot, whose contract prints the period on one line, prints it so, in its date format.
+     *
+     * @return void
+     */
+    public function testPrintsThePeriodOnOneLineWhenTheContractSaysSo(): void
+    {
+        $html = $this->html(['presentation' => ['period_wrapped' => false, 'date_format' => 'dotted']]);
+
+        $this->assertStringContainsString('<span class="nw">01.10.2026 – 31.10.2026</span>', $html);
+        $this->assertStringNotContainsString('–</span><br>', $html);
+    }
+
+    /**
      * Test that every other item's row is shaded, and the last one is marked, in each style.
      *
      * @return void

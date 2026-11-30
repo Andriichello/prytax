@@ -212,17 +212,17 @@ class InvoiceControllerTest extends TestCase
         $this->actAs($profile);
         $this->createRequisiteSet($this->createAccount($profile));
         [$client, $contract] = $this->createClientWithContract($profile, ['abbreviation' => 'BL']);
-        $this->inProfile($profile, fn () => $contract->update(['invoice_file_name' => '{surname}_{name}_Invoice_{year}_{month}_{date} ({number})']));
+        $this->inProfile($profile, fn () => $contract->update(['invoice_file_name' => '{surname}_{name}_Invoice_{year}_{month}_{date}_{year_xx}{month_xx}{date_xx} ({number})']));
         $id = $this->postJson($this->profilePath($profile, 'invoices'), [
             'client_id' => $client->id, 'contract_id' => $contract->id,
-            'period_start' => '2026-10-01', 'period_end' => '2026-10-14', 'items' => [['quantity' => '1']],
+            'period_start' => '2026-02-01', 'period_end' => '2026-02-08', 'items' => [['quantity' => '1']],
         ])->json('data.id');
 
         $this->postJson($this->profilePath($profile, "invoices/$id/freeze"))->assertOk();
 
         $this->get($this->profilePath($profile, "invoices/$id/pdf"))
             ->assertOk()
-            ->assertDownload('Myrchuk_Mykola_Invoice_2026_10_14 (BL-2026-10-14-1).pdf');
+            ->assertDownload('Myrchuk_Mykola_Invoice_2026_2_8_260208 (BL-2026-02-08-1).pdf');
     }
 
     /**
@@ -238,9 +238,10 @@ class InvoiceControllerTest extends TestCase
         $this->actAs($profile);
         $this->createRequisiteSet($this->createAccount($profile));
         [$client, $contract] = $this->createClientWithContract($profile, ['abbreviation' => 'BL']);
-        $this->patchJson($this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}"), ['invoice_date_format' => 'dotted'])
+        $this->patchJson($this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}"), ['invoice_date_format' => 'dotted', 'invoice_period_wrapped' => false])
             ->assertOk()
-            ->assertJsonPath('data.invoice_date_format', 'dotted');
+            ->assertJsonPath('data.invoice_date_format', 'dotted')
+            ->assertJsonPath('data.invoice_period_wrapped', false);
         $id = $this->postJson($this->profilePath($profile, 'invoices'), [
             'client_id' => $client->id, 'contract_id' => $contract->id, 'payment_purpose_template' => 'Invoice of {invoice.date} for {period.start}–{period.end}',
             'period_start' => '2026-10-01', 'period_end' => '2026-10-14', 'items' => [['quantity' => '1']],
@@ -250,6 +251,7 @@ class InvoiceControllerTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('data.snapshot.presentation.date_format', 'dotted')
+            ->assertJsonPath('data.snapshot.presentation.period_wrapped', false)
             ->assertJsonPath('data.snapshot.presentation.payment_purpose', 'Invoice of 14.10.2026 for 01.10.2026–14.10.2026');
         $this->assertSame('14.10.2026', app(InvoicePdfRenderer::class)->document($response->json('data.snapshot'))->issuedAt);
         $this->patchJson($this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}"), ['invoice_date_format' => 'weekly'])
@@ -715,6 +717,7 @@ class InvoiceControllerTest extends TestCase
                 'payment_note' => 'Вкажіть номер інвойсу.',
                 'other_note' => 'Дякуємо.',
                 'date_format' => null,
+                'period_wrapped' => true,
             ])
             ->json('data.snapshot');
         $this->assertArrayNotHasKey('footer_note', $snapshot);

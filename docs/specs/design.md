@@ -656,8 +656,9 @@ PDF file name (`InvoiceFileNamer`, per contract, `contracts.invoice_file_name`, 
 and downloads, under the template filled in the invoice's language: `{name}` and `{surname}` (`InvoiceFileNamer::nameAndSurname`:
 the Ukrainian name is written surname first, «Мирчук Микола Петрович», so its first two words; the English one first
 name first, «Mykola Myrchuk», so its first and last word; an English invoice without the English name takes the
-Ukrainian one), `{year}` (`2025`), `{year_xx}` (`25`), `{month}` (1–12), `{month_xx}` (`02`), `{date}` (1–31),
-`{date_xx}` (`08`) of `issued_at`,
+Ukrainian one), `{year}` (`2025`), `{year_xx}` (`25`), `{month}` (1–12), `{month_xx}` (`02`) of `period_end` (the
+month the invoice is for: a December issued in January is still December), `{date}` (1–31), `{date_xx}` (`08`) of
+`issued_at`,
 and `{number}`. `/ \ : * ? " < > |` and unknown placeholders are 422 on save; the filled name has forbidden characters
 (from the number) turned into `-`, spaces collapsed, a typed `.pdf` dropped and `.pdf` added. Without a template, or
 when it leaves nothing, the name is the number. A PDF rendered again (its file missing) keeps its stored name.

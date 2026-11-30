@@ -10,6 +10,7 @@ describe('invoiceFileName', () => {
         expect(invoiceFileName(template, fileNameValues(profile, 'en', '2026-10-04', 'BL-2026-10-04-1')))
             .toBe('Myrchuk_Mykola_Invoice_2026_10_4 (BL-2026-10-04-1).pdf');
         expect(invoiceFileName('{name} {surname} {month}', fileNameValues(profile, 'uk', '2026-02-18', 'BL-1'))).toBe('Микола Мирчук 2.pdf');
+        expect(invoiceFileName('{year_xx}{month_xx}{date_xx}', fileNameValues(profile, 'en', '2026-02-08', 'BL-1'))).toBe('260208.pdf');
     });
 
     it('takes the English name first name first, and the Ukrainian one, also for English without it, surname first', () => {

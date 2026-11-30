@@ -3,11 +3,11 @@ import type { InvoiceLocale, Profile } from '@/api/types';
 /**
  * The name of an invoice's PDF, as the API's InvoiceFileNamer gives it from its contract's template (design.md
  * §4.1), for the preview of the contract's form: the ФОП's name and surname in the invoice's language, the year,
- * month (1–12) and day (1–31) of its issue date, and its number.
+ * month (1–12) and day (1–31) of its issue date, each also in two digits (`25`, `02`, `08`), and its number.
  */
 
 /** The placeholders a template may use, in the order the form offers them. */
-export const FILE_NAME_PLACEHOLDERS = ['name', 'surname', 'year', 'month', 'date', 'number'] as const;
+export const FILE_NAME_PLACEHOLDERS = ['name', 'surname', 'year', 'year_xx', 'month', 'month_xx', 'date', 'date_xx', 'number'] as const;
 
 export type FileNamePlaceholder = (typeof FILE_NAME_PLACEHOLDERS)[number];
 
@@ -49,7 +49,17 @@ export function fileNameValues(
     const [name, surname] = nameAndSurname((english ? profile?.full_name_en : profile?.full_name) ?? '', !english);
     const [year = '', month = '', day = ''] = issuedAt.slice(0, 10).split('-');
 
-    return { name, surname, year, month: String(Number(month)), date: String(Number(day)), number };
+    return {
+        name,
+        surname,
+        year,
+        year_xx: year.slice(-2),
+        month: String(Number(month)),
+        month_xx: month,
+        date: String(Number(day)),
+        date_xx: day,
+        number,
+    };
 }
 
 /** The placeholders of the template, which aren't in the whitelist. */

@@ -223,6 +223,7 @@ const generalError = computed(() => (saveError.value && !Object.values(errors.va
                 <AccordionGroup id="document" :title="t('clients.contract.documentGroup')" :editable="canSave" :saving="saving" :error="generalError" @open="open" @save="saveGroup('document')">
                     <ReadRow :label="t('clients.contract.fileNameShort')"><span class="num break-all">{{ savedFileName }}</span></ReadRow>
                     <ReadRow :label="t('clients.contract.dateFormatShort')" :value="documentDate(today(), invoiceLocale, saved.invoice_date_format)" />
+                    <ReadRow :label="t('clients.contract.periodShort')" :value="saved.invoice_period_wrapped ? t('clients.contract.periodWrappedShort') : t('clients.contract.periodOneLineShort')" />
                     <template #edit>
                         <ContractDocumentFields v-model="form" :errors="errors" :locale="invoiceLocale" :profile="profile" :abbreviation="data.client.abbreviation" />
                     </template>

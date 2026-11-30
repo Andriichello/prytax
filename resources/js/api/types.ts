@@ -1012,6 +1012,8 @@ export interface Contract {
     invoice_file_name: string | null;
     /** How its invoices write dates; null writes the month as a word (`Feb 18, 2025`, `18 лютого 2025`). */
     invoice_date_format: InvoiceDateFormat | null;
+    /** Whether its invoices print the period on two lines, its end under its start (the default), or on one. */
+    invoice_period_wrapped: boolean;
     /** The company, which pays the invoices instead of the client: they are billed to it; null bills the client. */
     payer_name: string | null;
     payer_name_uk: string | null;

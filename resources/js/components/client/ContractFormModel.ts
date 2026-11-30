@@ -29,6 +29,8 @@ export interface ContractForm {
     invoice_file_name: string;
     /** How the invoices write dates; `written` (the month as a word) is the default, saved as none. */
     invoice_date_format: InvoiceDateFormat;
+    /** Whether the invoices print the period on two lines (the default) or on one. */
+    invoice_period_wrapped: boolean;
     /** The company, which pays the invoices instead of the client; empty bills the client. */
     payer_name: string;
     payer_name_uk: string;
@@ -67,6 +69,7 @@ export function contractForm(contract: Contract | null, currency: string): Contr
         })),
         invoice_file_name: contract?.invoice_file_name ?? '',
         invoice_date_format: contract?.invoice_date_format ?? 'written',
+        invoice_period_wrapped: contract?.invoice_period_wrapped ?? true,
         payer_name: contract?.payer_name ?? '',
         payer_name_uk: contract?.payer_name_uk ?? '',
         payer_country: contract?.payer_country ?? '',
@@ -116,6 +119,7 @@ export function contractFields(form: ContractForm, group: ContractGroup | 'all')
         document: {
             invoice_file_name: form.invoice_file_name.trim() || null,
             invoice_date_format: form.invoice_date_format === 'written' ? null : form.invoice_date_format,
+            invoice_period_wrapped: form.invoice_period_wrapped,
         },
         payer: payerFields(form),
     };

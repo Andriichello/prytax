@@ -200,8 +200,8 @@ class InvoiceControllerTest extends TestCase
     }
 
     /**
-     * Test that the PDF of a contract with a file name template is named by it, in the invoice's language, and
-     * downloads under that name.
+     * Test that the PDF of a contract with a file name template is named by it, in the invoice's language, with the
+     * year and month of its period's last day and the day of its issue date, and downloads under that name.
      *
      * @return void
      */
@@ -215,14 +215,14 @@ class InvoiceControllerTest extends TestCase
         $this->inProfile($profile, fn () => $contract->update(['invoice_file_name' => '{surname}_{name}_Invoice_{year}_{month}_{date}_{year_xx}{month_xx}{date_xx} ({number})']));
         $id = $this->postJson($this->profilePath($profile, 'invoices'), [
             'client_id' => $client->id, 'contract_id' => $contract->id,
-            'period_start' => '2026-02-01', 'period_end' => '2026-02-08', 'items' => [['quantity' => '1']],
+            'period_start' => '2026-01-01', 'period_end' => '2026-01-31', 'issued_at' => '2026-02-08', 'items' => [['quantity' => '1']],
         ])->json('data.id');
 
-        $this->postJson($this->profilePath($profile, "invoices/$id/freeze"))->assertOk();
+        $number = $this->postJson($this->profilePath($profile, "invoices/$id/freeze"))->assertOk()->json('data.number');
 
         $this->get($this->profilePath($profile, "invoices/$id/pdf"))
             ->assertOk()
-            ->assertDownload('Myrchuk_Mykola_Invoice_2026_2_8_260208 (BL-2026-02-08-1).pdf');
+            ->assertDownload("Myrchuk_Mykola_Invoice_2026_1_8_260108 ($number).pdf");
     }
 
     /**

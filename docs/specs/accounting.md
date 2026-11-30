@@ -128,7 +128,7 @@ its service agreements as contracts: a name, an optional number, an optional `su
 as "IT services", used in the payment purpose below), a required start date, an optional end date, the contract
 currency, the payment terms in days (an invoice is due that many days after its issue date), hourly rates, each in force
 from its own date and optionally for one charge type (a new invoice takes the one in force at the end of its service
-period), and a `description_template` such as "IT services in accordance to the Service Agreement {name} dated
+period), and a `description_template` such as "IT services in accordance with the Service Agreement {name} dated
 {started_at:F j, Y}", which is expanded into the line-item description when an item is created (the item keeps the
 expanded text). Also under a client live two small lookups the client uses for its own bookkeeping: projects with an
 inner code like "PROTO" and charge types like "Billable" or "Overhead". Invoice items reference both by id and copy
@@ -229,7 +229,7 @@ that I choose — the draft holds it, no other invoice may hold it, automatic nu
 moves the counter past it; and Власний, my own number, which bypasses the generator. `UNIQUE(profile_id, number)` guards
 collisions either way. Line items carry `position`, the project and charge type (id + text copy), the description, a
 `unit` of `hour`, `fixed` or `item`, `quantity` (two decimals), `unit_price` and the computed `amount`; in my case it is
-almost always `PROTO · Billable · "IT services in accordance to the Service Agreement dated April 13, 2023" · 86.50 h ×
+almost always `PROTO · Billable · "IT services in accordance with the Service Agreement dated April 13, 2023" · 86.50 h ×
 45.00 = 3 892.50`, and from the code and charge type the client knows whom to bill on their end and how time was spent
 per project.
 

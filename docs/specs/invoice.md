@@ -203,7 +203,7 @@ A4 portrait, in points; the body is DejaVu Sans 7.5 pt on 11.5 pt lines, the ink
 │ └──────────────────────────────────────────────────────────────────────────┘ │
 │ #   DESCRIPTION                              QTY    PRICE, USD   AMOUNT, USD │ items
 │ 1   CRONE · Billable                                                         │  even rows shaded
-│     IT services in accordance to …         80.00 h       45.00       3600.00 │
+│     IT services in accordance with …       80.00 h       45.00       3600.00 │
 │                                                  SUBTOTAL / ADJUSTMENT …     │ only with an adjustment
 │                                            TOTAL                 5213.00 USD │
 │ ┌ PAYMENT DETAILS ───────────────────┬ ACT OF ACCEPTANCE ──────────────────┐ │ card 50 | 50 %

@@ -385,7 +385,7 @@ clients             [P] name, abbreviation VARCHAR(10), legal_name, name_uk NULL
 contracts           [P] client_id, name, number NULL, subject VARCHAR(100) NULL,   -- subject → {services} (§4.1)
                     started_at DATE NOT NULL, ends_at DATE NULL, currency,
                     payment_terms_days SMALLINT NULL, description_template, is_active
-                    -- template: "IT services in accordance to the Service Agreement {name} dated {started_at:F j, Y}"
+                    -- template: "IT services in accordance with the Service Agreement {name} dated {started_at:F j, Y}"
 contract_rates      [child] contract_id, charge_type_id NULL, effective_from DATE, hourly_rate DECIMAL(15,2)
                     UNIQUE(contract_id, effective_from, (COALESCE(charge_type_id, 0)))   -- NULL charge_type = contract default
 projects            [child of clients] client_id, code ("PROTO"), name, is_active

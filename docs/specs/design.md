@@ -386,6 +386,9 @@ contracts           [P] client_id, name, number NULL, subject VARCHAR(100) NULL,
                     started_at DATE NOT NULL, ends_at DATE NULL, currency,
                     payment_terms_days SMALLINT NULL, description_template, is_active
                     -- template: "IT services in accordance with the Service Agreement {name} dated {started_at:F j, Y}"
+                    invoice_file_name VARCHAR(150) NULL,   -- its invoices' PDF name, "{surname}_{name}_Invoice_{year}_{month}";
+                                                           -- NULL = the number (InvoiceFileNamer, §4.1)
+                    invoice_date_format VARCHAR(16) NULL,  -- InvoiceDateFormat; NULL = written ("Feb 18, 2025") (§4.1)
                     payer_name NULL, payer_name_uk NULL, payer_country CHAR(2) NULL, payer_vat_number NULL,
                     payer_address JSON NULL ({text}), payer_tax_id NULL, payer_email NULL
                     -- the company paying the contract's invoices instead of the client (an agency, say): with a
@@ -634,6 +637,20 @@ Built-in texts (`lang/en/invoice.php`, `lang/uk/invoice.php`):
 
 The English default uses `No.`, not `№`: `№` is outside the SWIFT X character set (MT103 field 70) and the SEPA
 Latin set, and is dropped, transliterated to `?` or rejected by the payer's bank.
+
+Date format (`InvoiceDateFormat`, per contract, `contracts.invoice_date_format`): every date the PDF prints (issue,
+due, period, contract) and the purpose's date placeholders are written by `DocumentDate::format($date, $locale,
+$format)`: `written` (the default, `NULL`) is `Feb 18, 2025` / `18 лютого 2025`; `day_month_year` `18 Feb 2025` / `18
+лют 2025`; `dotted` `18.02.2025`; `slashed` `18/02/2025`; `us_slashed` `02/18/2025`; `iso` `2025-02-18`. The freeze
+keeps it as `presentation.date_format`, so an issued PDF keeps its dates when the contract's format changes; a
+snapshot without it (or with an unknown one) prints `written`. No new `schema_version`: the key is optional.
+
+PDF file name (`InvoiceFileNamer`, per contract, `contracts.invoice_file_name`, max 150): the generated PDF is stored,
+and downloads, under the template filled in the invoice's language: `{name}` and `{surname}` (the second and first
+word of the ФОП's name, written surname first), `{year}` (`2025`), `{month}` (1–12), `{date}` (1–31) of `issued_at`,
+and `{number}`. `/ \ : * ? " < > |` and unknown placeholders are 422 on save; the filled name has forbidden characters
+(from the number) turned into `-`, spaces collapsed, a typed `.pdf` dropped and `.pdf` added. Without a template, or
+when it leaves nothing, the name is the number. A PDF rendered again (its file missing) keeps its stored name.
 
 Payment purpose placeholders (`PaymentPurposeRenderer`, pattern `/\{([a-z_]+(?:\.[a-z_]+)?)\}/`):
 

@@ -2,8 +2,9 @@ import type { InvoiceLocale, Profile } from '@/api/types';
 
 /**
  * The name of an invoice's PDF, as the API's InvoiceFileNamer gives it from its contract's template (design.md
- * §4.1), for the preview of the contract's form: the ФОП's name and surname in the invoice's language, the year,
- * month (1–12) and day (1–31) of its issue date, each also in two digits (`25`, `02`, `08`), and its number.
+ * §4.1), for the preview of the contract's form: the ФОП's name and surname in the invoice's language, the year and
+ * month (1–12) of the last day of its period, the day (1–31) of its issue date, each also in two digits (`25`, `02`,
+ * `08`), and its number.
  */
 
 /** The placeholders a template may use, in the order the form offers them. */
@@ -37,17 +38,20 @@ function nameAndSurname(fullName: string, surnameFirst: boolean): [string, strin
 
 /**
  * The values of the placeholders: the ФОП's name in the invoice's language, the English one when the invoice is
- * English and it is filled in, else the Ukrainian one.
+ * English and it is filled in, else the Ukrainian one; the year and month of the period's last day, so a December
+ * issued in January is still December; the day of the issue date.
  */
 export function fileNameValues(
     profile: Pick<Profile, 'full_name' | 'full_name_en'> | null,
     locale: InvoiceLocale,
+    periodEnd: string,
     issuedAt: string,
     number: string,
 ): Record<FileNamePlaceholder, string> {
     const english = locale !== 'uk' && Boolean(profile?.full_name_en?.trim());
     const [name, surname] = nameAndSurname((english ? profile?.full_name_en : profile?.full_name) ?? '', !english);
-    const [year = '', month = '', day = ''] = issuedAt.slice(0, 10).split('-');
+    const [year = '', month = ''] = periodEnd.slice(0, 10).split('-');
+    const day = issuedAt.slice(8, 10);
 
     return {
         name,

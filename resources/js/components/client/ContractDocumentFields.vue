@@ -24,8 +24,11 @@ const { errors = {}, locale = 'en', profile = null, abbreviation = 'BL' } = defi
 
 const form = defineModel<ContractForm>({ required: true });
 
-/** The date the examples are written for. */
+/** The date the examples are written for: the date formats', and the issue date of the file name's example. */
 const SAMPLE_DATE = '2025-02-18';
+
+/** The last day of the period of the file name's example, which its year and month come from. */
+const SAMPLE_PERIOD_END = '2025-01-31';
 
 const input = ref<HTMLInputElement | null>(null);
 
@@ -67,7 +70,7 @@ function insertToken(name: FileNamePlaceholder): void {
 /** The example's number, as the default numbering would give it on the date. */
 const sampleNumber = computed(() => `${abbreviation}-${SAMPLE_DATE}-1`);
 
-const fileName = computed(() => invoiceFileName(form.value.invoice_file_name, fileNameValues(profile, locale, SAMPLE_DATE, sampleNumber.value)));
+const fileName = computed(() => invoiceFileName(form.value.invoice_file_name, fileNameValues(profile, locale, SAMPLE_PERIOD_END, SAMPLE_DATE, sampleNumber.value)));
 
 /** The period as the invoices print it: «1 Feb 2025 –» above «28 Feb 2025», or on one line. */
 const periodExample = computed(() => {
@@ -123,7 +126,7 @@ const dateFormats = computed(() => INVOICE_DATE_FORMATS.map((format) => ({
             </button>
         </div>
         <div class="flex flex-col gap-1 rounded-control bg-muted px-3.5 py-3">
-            <span class="text-12 text-ink-3">{{ t('clients.contract.fileNameExample', { date: documentDate(SAMPLE_DATE, locale) }) }}</span>
+            <span class="text-12 text-ink-3">{{ t('clients.contract.fileNameExample', { end: documentDate(SAMPLE_PERIOD_END, locale), date: documentDate(SAMPLE_DATE, locale) }) }}</span>
             <span class="num text-15 leading-[1.45] break-all">{{ fileName }}</span>
         </div>
     </div>

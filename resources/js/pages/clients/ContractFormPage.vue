@@ -89,7 +89,7 @@ const savedDescription = computed(() => describeContract(saved.value.description
 const typeName = (id: number | null): string => data.value?.chargeTypes.find((type) => type.id === id)?.name ?? t('clients.contract.default');
 /** The language of the client's invoices, which the file name and the dates are shown in. */
 const invoiceLocale = computed(() => data.value?.client.effective_settings?.locale.value ?? 'en');
-const savedFileName = computed(() => invoiceFileName(saved.value.invoice_file_name, fileNameValues(profile.value, invoiceLocale.value, today(), `${data.value?.client.abbreviation ?? 'BL'}-${today()}-1`)));
+const savedFileName = computed(() => invoiceFileName(saved.value.invoice_file_name, fileNameValues(profile.value, invoiceLocale.value, today(), today(), `${data.value?.client.abbreviation ?? 'BL'}-${today()}-1`)));
 
 /** Whom the invoices are billed to, when the contract has no payer: the client's legal name. */
 const clientBilled = computed(() => data.value?.client.legal_name || data.value?.client.name || '');

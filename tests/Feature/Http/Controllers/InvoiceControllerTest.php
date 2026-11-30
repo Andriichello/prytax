@@ -208,7 +208,7 @@ class InvoiceControllerTest extends TestCase
     public function testNamesThePdfByTheContractsFileNameTemplate(): void
     {
         Storage::fake('local');
-        $profile = $this->createProfile(null, ['full_name' => 'Мирчук Микола', 'full_name_en' => 'Myrchuk Mykola']);
+        $profile = $this->createProfile(null, ['full_name' => 'Мирчук Микола Петрович', 'full_name_en' => 'Mykola Myrchuk']);
         $this->actAs($profile);
         $this->createRequisiteSet($this->createAccount($profile));
         [$client, $contract] = $this->createClientWithContract($profile, ['abbreviation' => 'BL']);

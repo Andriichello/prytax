@@ -46,9 +46,10 @@ class InvoiceFileNamer
     public const int MAX_LENGTH = 150;
 
     /**
-     * Get the values of the placeholders for the invoice in the language: the name and surname of the ФОП, whose full
-     * name is written surname first («Мирчук Микола»), the year, month (1–12) and day (1–31) of its issue date, and
-     * its number (the preview number of a draft).
+     * Get the values of the placeholders for the invoice in the language: the name and surname of the ФОП, whose
+     * Ukrainian name is written surname first («Мирчук Микола Петрович») and English one first name first («Mykola
+     * Myrchuk», its last word the surname), the year, month (1–12) and day (1–31) of its issue date, and its number
+     * (the preview number of a draft).
      *
      * @param Invoice $invoice
      * @param string $locale
@@ -58,16 +59,39 @@ class InvoiceFileNamer
     public function values(Invoice $invoice, string $locale): array
     {
         $invoice->loadMissing('profile');
-        $words = preg_split('/\s+/u', trim($invoice->profile->nameIn($locale))) ?: [];
+        // An English invoice without the English name prints the Ukrainian one, written surname first
+        $surnameFirst = $locale === 'uk' || blank($invoice->profile->full_name_en);
+        [$name, $surname] = self::nameAndSurname($invoice->profile->nameIn($locale), $surnameFirst);
 
         return [
-            'name' => $words[1] ?? '',
-            'surname' => $words[0] ?? '',
+            'name' => $name,
+            'surname' => $surname,
             'year' => $invoice->issued_at->format('Y'),
             'month' => $invoice->issued_at->format('n'),
             'date' => $invoice->issued_at->format('j'),
             'number' => (string) ($invoice->number ?? $invoice->number_preview),
         ];
+    }
+
+    /**
+     * Split a full name into the first name and the surname: one written surname first (Ukrainian: «Мирчук Микола
+     * Петрович») has them as its first two words; one written first name first (English: «Mykola Myrchuk») as its
+     * first and last.
+     *
+     * @param string $fullName
+     * @param bool $surnameFirst
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function nameAndSurname(string $fullName, bool $surnameFirst): array
+    {
+        $words = preg_split('/\s+/u', trim($fullName), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        if ($surnameFirst) {
+            return [$words[1] ?? '', $words[0] ?? ''];
+        }
+
+        return [$words[0] ?? '', count($words) > 1 ? (string) end($words) : ''];
     }
 
     /**

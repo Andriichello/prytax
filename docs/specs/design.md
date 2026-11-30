@@ -389,6 +389,7 @@ contracts           [P] client_id, name, number NULL, subject VARCHAR(100) NULL,
                     invoice_file_name VARCHAR(150) NULL,   -- its invoices' PDF name, "{surname}_{name}_Invoice_{year}_{month}";
                                                            -- NULL = the number (InvoiceFileNamer, §4.1)
                     invoice_date_format VARCHAR(16) NULL,  -- InvoiceDateFormat; NULL = written ("Feb 18, 2025") (§4.1)
+                    invoice_period_wrapped BOOL DEFAULT TRUE,  -- the PDF's period on two lines, or on one (§4.1)
                     payer_name NULL, payer_name_uk NULL, payer_country CHAR(2) NULL, payer_vat_number NULL,
                     payer_address JSON NULL ({text}), payer_tax_id NULL, payer_email NULL
                     -- the company paying the contract's invoices instead of the client (an agency, say): with a
@@ -645,11 +646,18 @@ $format)`: `written` (the default, `NULL`) is `Feb 18, 2025` / `18 лютого 
 keeps it as `presentation.date_format`, so an issued PDF keeps its dates when the contract's format changes; a
 snapshot without it (or with an unknown one) prints `written`. No new `schema_version`: the key is optional.
 
+Period line (per contract, `contracts.invoice_period_wrapped`, default true): the strip of every v3 style
+(`v3/strip.blade.php`) prints the period on two lines, `Oct 1, 2026 –` above `Oct 31, 2026`, or, switched off, on one,
+`Oct 1, 2026 – Oct 31, 2026` (the widest, `1 вересня 2026 – 30 вересня 2026`, fits the column of all 13 styles). The
+freeze keeps it as `presentation.period_wrapped`; a snapshot without it prints two lines. Template v1 (snapshots of
+version 1) always printed one line and isn't changed.
+
 PDF file name (`InvoiceFileNamer`, per contract, `contracts.invoice_file_name`, max 150): the generated PDF is stored,
 and downloads, under the template filled in the invoice's language: `{name}` and `{surname}` (`InvoiceFileNamer::nameAndSurname`:
 the Ukrainian name is written surname first, «Мирчук Микола Петрович», so its first two words; the English one first
 name first, «Mykola Myrchuk», so its first and last word; an English invoice without the English name takes the
-Ukrainian one), `{year}` (`2025`), `{month}` (1–12), `{date}` (1–31) of `issued_at`,
+Ukrainian one), `{year}` (`2025`), `{year_xx}` (`25`), `{month}` (1–12), `{month_xx}` (`02`), `{date}` (1–31),
+`{date_xx}` (`08`) of `issued_at`,
 and `{number}`. `/ \ : * ? " < > |` and unknown placeholders are 422 on save; the filled name has forbidden characters
 (from the number) turned into `-`, spaces collapsed, a typed `.pdf` dropped and `.pdf` added. Without a template, or
 when it leaves nothing, the name is the number. A PDF rendered again (its file missing) keeps its stored name.

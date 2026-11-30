@@ -1898,5 +1898,8 @@ own. design.md §4.1 has the rules.
   us_slashed, iso; `NULL` = written), through `DocumentDate::format($date, $locale, $format)`; the freeze keeps it as
   `presentation.date_format` (no new `schema_version`). The SPA's `documentDate()` mirrors it (Ukrainian short months
   as Carbon's `M`: the first three letters of the month's name).
-- Backups: all ten columns additive and exported as they are; no new format version.
+- **Period line** (branch `feat/period-wrap`): `contracts.invoice_period_wrapped` (default true), frozen as
+  `presentation.period_wrapped`; `v3/strip.blade.php` prints the period on two lines or one (checked in all 13
+  styles with the widest Ukrainian period: it fits). The file name also takes `{year_xx}` `{month_xx}` `{date_xx}`.
+- Backups: all eleven columns additive and exported as they are; no new format version.
 

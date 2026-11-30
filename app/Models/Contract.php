@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use PryTax\Enums\InvoiceDateFormat;
 use PryTax\Models\Traits\BelongsToProfile;
 use PryTax\Queries\TenantQuery;
 
@@ -24,6 +25,8 @@ use PryTax\Queries\TenantQuery;
  * such as "IT services", is the {services} of the invoices' payment purpose (design.md §4.1). A contract paid by
  * another company than the client, such as an agency, names that payer: its invoices are billed to the payer, with
  * the payer's details, while the client, its abbreviation and its invoice numbers stay the same.
+ * Its invoice file name, such as "{surname}_{name}_Invoice_{year}_{month}", names the PDFs of its invoices
+ * (InvoiceFileNamer), and its date format writes their dates (InvoiceDateFormat).
  *
  * @property int $id
  * @property int $profile_id
@@ -37,6 +40,8 @@ use PryTax\Queries\TenantQuery;
  * @property string $currency
  * @property int|null $payment_terms_days
  * @property string|null $description_template
+ * @property string|null $invoice_file_name The template of its invoices' PDF names; null names them by the number.
+ * @property InvoiceDateFormat|null $invoice_date_format How its invoices write dates; null writes the month as a word.
  * @property string|null $payer_name The company, which pays the invoices instead of the client; null bills the client.
  * @property string|null $payer_name_uk
  * @property string|null $payer_country
@@ -80,6 +85,8 @@ class Contract extends BaseModel
         'currency',
         'payment_terms_days',
         'description_template',
+        'invoice_file_name',
+        'invoice_date_format',
         'payer_name',
         'payer_name_uk',
         'payer_country',
@@ -109,6 +116,7 @@ class Contract extends BaseModel
         'ends_at' => 'date:Y-m-d',
         'payment_terms_days' => 'int',
         'payer_address' => 'array',
+        'invoice_date_format' => InvoiceDateFormat::class,
         'is_active' => 'boolean',
     ];
 

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Storage;
 use PryTax\Models\Invoice;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
+use PryTax\Services\Invoices\InvoicePdfRenderer;
 use PryTax\Services\Invoices\InvoiceWriter;
 use PryTax\Services\Payments\PaymentRecorder;
 use Tests\Concerns\ActsInProfiles;
@@ -196,6 +197,86 @@ class InvoiceControllerTest extends TestCase
                 'email' => null,
             ])
             ->assertJsonPath('data.snapshot.presentation.payment_purpose', 'Services for Second Ltd');
+    }
+
+    /**
+     * Test that the PDF of a contract with a file name template is named by it, in the invoice's language, and
+     * downloads under that name.
+     *
+     * @return void
+     */
+    public function testNamesThePdfByTheContractsFileNameTemplate(): void
+    {
+        Storage::fake('local');
+        $profile = $this->createProfile(null, ['full_name' => 'Мирчук Микола', 'full_name_en' => 'Myrchuk Mykola']);
+        $this->actAs($profile);
+        $this->createRequisiteSet($this->createAccount($profile));
+        [$client, $contract] = $this->createClientWithContract($profile, ['abbreviation' => 'BL']);
+        $this->inProfile($profile, fn () => $contract->update(['invoice_file_name' => '{surname}_{name}_Invoice_{year}_{month}_{date} ({number})']));
+        $id = $this->postJson($this->profilePath($profile, 'invoices'), [
+            'client_id' => $client->id, 'contract_id' => $contract->id,
+            'period_start' => '2026-10-01', 'period_end' => '2026-10-14', 'items' => [['quantity' => '1']],
+        ])->json('data.id');
+
+        $this->postJson($this->profilePath($profile, "invoices/$id/freeze"))->assertOk();
+
+        $this->get($this->profilePath($profile, "invoices/$id/pdf"))
+            ->assertOk()
+            ->assertDownload('Myrchuk_Mykola_Invoice_2026_10_14 (BL-2026-10-14-1).pdf');
+    }
+
+    /**
+     * Test that the contract's date format writes the dates of the payment purpose and is kept in the snapshot, which
+     * the PDF prints them by.
+     *
+     * @return void
+     */
+    public function testFreezesTheDatesInTheContractsDateFormat(): void
+    {
+        Storage::fake('local');
+        $profile = $this->createProfile();
+        $this->actAs($profile);
+        $this->createRequisiteSet($this->createAccount($profile));
+        [$client, $contract] = $this->createClientWithContract($profile, ['abbreviation' => 'BL']);
+        $this->patchJson($this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}"), ['invoice_date_format' => 'dotted'])
+            ->assertOk()
+            ->assertJsonPath('data.invoice_date_format', 'dotted');
+        $id = $this->postJson($this->profilePath($profile, 'invoices'), [
+            'client_id' => $client->id, 'contract_id' => $contract->id, 'payment_purpose_template' => 'Invoice of {invoice.date} for {period.start}–{period.end}',
+            'period_start' => '2026-10-01', 'period_end' => '2026-10-14', 'items' => [['quantity' => '1']],
+        ])->json('data.id');
+
+        $response = $this->postJson($this->profilePath($profile, "invoices/$id/freeze?append=snapshot"));
+
+        $response->assertOk()
+            ->assertJsonPath('data.snapshot.presentation.date_format', 'dotted')
+            ->assertJsonPath('data.snapshot.presentation.payment_purpose', 'Invoice of 14.10.2026 for 01.10.2026–14.10.2026');
+        $this->assertSame('14.10.2026', app(InvoicePdfRenderer::class)->document($response->json('data.snapshot'))->issuedAt);
+        $this->patchJson($this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}"), ['invoice_date_format' => 'weekly'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['invoice_date_format']);
+    }
+
+    /**
+     * Test that a contract's file name template is refused with an unknown placeholder or a character, which a file
+     * name can't have.
+     *
+     * @return void
+     */
+    public function testReturns422ForAFileNameTemplateWithAnUnknownPlaceholderOrCharacter(): void
+    {
+        $profile = $this->createProfile();
+        $this->actAs($profile);
+        [$client, $contract] = $this->createClientWithContract($profile);
+        $path = $this->profilePath($profile, "clients/{$client->id}/contracts/{$contract->id}");
+
+        $this->patchJson($path, ['invoice_file_name' => 'Invoice_{client}_{year}'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['invoice_file_name' => 'The file name has unknown placeholders: {client}.']);
+        $this->patchJson($path, ['invoice_file_name' => 'Invoices/{year}'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['invoice_file_name']);
+        $this->patchJson($path, ['invoice_file_name' => 'Invoice_{year}-{month}'])->assertOk();
     }
 
     /**
@@ -633,6 +714,7 @@ class InvoiceControllerTest extends TestCase
                 'show_contract' => true,
                 'payment_note' => 'Вкажіть номер інвойсу.',
                 'other_note' => 'Дякуємо.',
+                'date_format' => null,
             ])
             ->json('data.snapshot');
         $this->assertArrayNotHasKey('footer_note', $snapshot);

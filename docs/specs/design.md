@@ -646,8 +646,10 @@ keeps it as `presentation.date_format`, so an issued PDF keeps its dates when th
 snapshot without it (or with an unknown one) prints `written`. No new `schema_version`: the key is optional.
 
 PDF file name (`InvoiceFileNamer`, per contract, `contracts.invoice_file_name`, max 150): the generated PDF is stored,
-and downloads, under the template filled in the invoice's language: `{name}` and `{surname}` (the second and first
-word of the ФОП's name, written surname first), `{year}` (`2025`), `{month}` (1–12), `{date}` (1–31) of `issued_at`,
+and downloads, under the template filled in the invoice's language: `{name}` and `{surname}` (`InvoiceFileNamer::nameAndSurname`:
+the Ukrainian name is written surname first, «Мирчук Микола Петрович», so its first two words; the English one first
+name first, «Mykola Myrchuk», so its first and last word; an English invoice without the English name takes the
+Ukrainian one), `{year}` (`2025`), `{month}` (1–12), `{date}` (1–31) of `issued_at`,
 and `{number}`. `/ \ : * ? " < > |` and unknown placeholders are 422 on save; the filled name has forbidden characters
 (from the number) turned into `-`, spaces collapsed, a typed `.pdf` dropped and `.pdf` added. Without a template, or
 when it leaves nothing, the name is the number. A PDF rendered again (its file missing) keeps its stored name.

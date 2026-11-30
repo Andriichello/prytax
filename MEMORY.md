@@ -1890,8 +1890,8 @@ own. design.md §4.1 has the rules.
   `Invoice::billedPartyIn()` gives the payer's details only (never mixed with the client's) to the snapshot's `client`
   and `{client.name}`; the client, abbreviation and numbering stay. Emptying `payer_name` empties the details
   (`ContractRules::overrides`). SPA: Договір → «Платник»; «Платник: …» under the client's contracts.
-- **File name:** `contracts.invoice_file_name` (max 150), `InvoiceFileNamer`: `{name}` `{surname}` (second and first
-  word of the ФОП's name, in the invoice's language), `{year}` `{month}` (1–12) `{date}` (1–31) of `issued_at`,
+- **File name:** `contracts.invoice_file_name` (max 150), `InvoiceFileNamer`: `{name}` `{surname}` (in the invoice's
+  language: the Ukrainian name surname first, the English one first name first, its last word the surname), `{year}` `{month}` (1–12) `{date}` (1–31) of `issued_at`,
   `{number}`; forbidden characters 422 on save. The generated PDF is stored under it at the freeze; one rendered
   again keeps its name. SPA: Договір → «Файл і дати інвойсу», with chips and an example (`utils/invoiceFileName.ts`).
 - **Date format:** `contracts.invoice_date_format`, `InvoiceDateFormat` (written, day_month_year, dotted, slashed,

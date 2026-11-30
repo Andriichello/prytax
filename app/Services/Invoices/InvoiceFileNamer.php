@@ -9,8 +9,8 @@ use PryTax\Models\Invoice;
  * Class InvoiceFileNamer.
  *
  * Names the PDF of an invoice by its contract's template (design.md §4.1), such as `{surname}_{name}_Invoice_{year}_
- * {month}`, so the file arrives named as the client wants it: the ФОП's name and surname in the invoice's language,
- * the year, month and day of its issue date, and its number. Without a template, the file is named by the number.
+ * {month_xx}`, so the file arrives named as the client wants it: the ФОП's name and surname in the invoice's language,
+ * the year, month and day of its issue date (`2025`, `2`, `8`, or in two digits `25`, `02`, `08`), and its number. Without a template, the file is named by the number.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Services\Invoices
@@ -29,7 +29,7 @@ class InvoiceFileNamer
      *
      * @var array<int, string>
      */
-    public const array PLACEHOLDERS = ['name', 'surname', 'year', 'month', 'date', 'number'];
+    public const array PLACEHOLDERS = ['name', 'surname', 'year', 'year_xx', 'month', 'month_xx', 'date', 'date_xx', 'number'];
 
     /**
      * Characters, which a file name can't have on Windows, macOS or Linux.
@@ -48,8 +48,8 @@ class InvoiceFileNamer
     /**
      * Get the values of the placeholders for the invoice in the language: the name and surname of the ФОП, whose
      * Ukrainian name is written surname first («Мирчук Микола Петрович») and English one first name first («Mykola
-     * Myrchuk», its last word the surname), the year, month (1–12) and day (1–31) of its issue date, and its number
-     * (the preview number of a draft).
+     * Myrchuk», its last word the surname), the year, month (1–12) and day (1–31) of its issue date, each also in two
+     * digits (`25`, `02`, `08`), and its number (the preview number of a draft).
      *
      * @param Invoice $invoice
      * @param string $locale
@@ -67,8 +67,11 @@ class InvoiceFileNamer
             'name' => $name,
             'surname' => $surname,
             'year' => $invoice->issued_at->format('Y'),
+            'year_xx' => $invoice->issued_at->format('y'),
             'month' => $invoice->issued_at->format('n'),
+            'month_xx' => $invoice->issued_at->format('m'),
             'date' => $invoice->issued_at->format('j'),
+            'date_xx' => $invoice->issued_at->format('d'),
             'number' => (string) ($invoice->number ?? $invoice->number_preview),
         ];
     }

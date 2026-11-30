@@ -96,7 +96,7 @@ class PaymentPurposeRenderer
             'contract.name' => $contract?->name,
             'contract.number' => $contract?->number ?: null,
             'contract.date' => $contract ? DocumentDate::format($contract->started_at, $locale) : null,
-            'client.name' => $invoice->client->legalNameIn($locale),
+            'client.name' => $invoice->billedPartyIn($locale)['name'],
             'profile.name' => $invoice->profile->nameIn($locale),
         ];
     }

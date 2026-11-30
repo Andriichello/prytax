@@ -227,7 +227,6 @@ class InvoiceFreezer
     public function snapshot(Profile $profile, Invoice $invoice): array
     {
         $invoice->loadMissing(['client', 'contract', 'receivingAccount', 'items']);
-        $client = $invoice->client;
         $contract = $invoice->contract;
         $account = $invoice->receivingAccount;
         $signature = $profile->filesIn($profile::SIGNATURE_COLLECTION)->latest('id')->first();
@@ -249,14 +248,8 @@ class InvoiceFreezer
                 'phone' => $profile->phone,
                 'signature_file_id' => $signature?->getKey(),
             ],
-            'client' => [
-                'name' => $client->legalNameIn($locale),
-                'country' => $client->country,
-                'vat_number' => $client->vat_number,
-                'tax_id' => $client->tax_id,
-                'address' => $client->address,
-                'email' => $client->email,
-            ],
+            // The contract's payer, when it has one, is the party billed (design.md §4.1)
+            'client' => $invoice->billedPartyIn($locale),
             'contract' => $contract ? [
                 'name' => $contract->name,
                 'number' => $contract->number,

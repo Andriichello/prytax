@@ -623,7 +623,8 @@ Added on 2026-10-31, at the owner's request: Claude (Claude Code, Claude Desktop
 through PryTax's own MCP server, **off until an owner turns it on** in Налаштування → Інтеграції (the owner's
 correction of the first plan, which worked once a config was pasted). Built on `laravel/mcp` (^1.0, now a dependency of
 the app, no longer only Boost's).
-- **The integration** (`integrations`, `Integration`, one per organization and kind, `claude`): who turned it on
+- **The integration** (`integrations`, `Integration`, one per organization and kind, `claude`; `terminal` since round
+  2 of §8, which shares the service, `IntegrationLifecycle`, and the page's Доступ): who turned it on
   (`enabled_at`, `enabled_by_user_id`) or off (`disabled_*`), the acting user (null: the one who turned it on), the
   ФОП it sees (`profile_ids`, null: all), its key (`key`, encrypted, `prytax_` + 40 characters; `key_hash`, SHA-256,
   which finds it), and what Claude last did (`last_connected_at`, `last_client` {name, version}, `last_used_at`,
@@ -724,14 +725,48 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   once as a plain aligned table (`PlainOverview`, `PlainTable`: columns by display width), or with `--json` the same
   data on one line; no escape codes off a terminal. `prytax:declaration` prints a quarter as the form reads
   (`PlainDeclaration`) or JSON. Errors go to stderr with a failure and say what to do (`TerminalException`).
-- **Who it reads as** (`TerminalSession`): `--user` (an e-mail); else the one user of one person's installation
-  (`SingleOrganization::account()`); else the only user who can sign in; else, on a terminal, a select of them, and
-  without one an error listing them and naming `--user`. A suspended user is refused; each read is authorized by the
-  user's policies as the API's is. **The ФОП:** `--profile` (an id or part of a name, matched as `ReadTool` does); else
-  the only (or only active) one; else the app's ФОП picker, and in plain output an error listing them. **The
+- **The gate** (round 2, `storage/handoff/terminal-round-2-build.md` R1; built 2026-12-05): the terminal is an
+  integration of its own, `Integration::TERMINAL` beside Claude's, one per organization: off until an owner turns it on
+  in Налаштування → Інтеграції (who, when), «Дозволити зміни» apart (who, when), an acting user (chosen, else the one
+  who turned it on), the ФОП it sees (all, unless some); no key, since it runs inside the app. `IntegrationLifecycle`
+  (Claude's `ClaudeIntegration` renamed) turns either kind on and off, allows changes and configures it, a key only
+  for Claude's; `GET`/`PUT organization/integrations/terminal` (owners only, `configure models.integrations`, as
+  Claude's), whose `IntegrationResource` leaves out Claude's key, connection and probe. The page's «Термінал» card
+  (`TerminalIntegrationCard`, under Claude's, not in the desktop app by `context`): what it is, the switch (off asks),
+  who and when, «Дозволити зміни» (asks), Доступ (`IntegrationAccess`, which Claude's card now shares), how to run it
+  (`./start terminal` beside the Docker app, `php artisan prytax:terminal` elsewhere) and the last run.
+- **Who it reads as** (`TerminalSession::open`): only through a terminal integration that is on, in whichever
+  organization; none on: exit 1 with where an owner turns it on. It acts as the integration's actor (the chosen user,
+  else the one who turned it on, as `McpSession`); `--user=<e-mail>` only chooses among the actors when several
+  organizations have it on (a select on a terminal; without one an error listing them and naming `--user`), and
+  naming anyone else is refused with whom it acts as; an actor who is gone or can't sign in is refused with what the
+  owner does. Each read is authorized by the user's policies as the API's is. **The ФОП:** those the user may see and
+  the integration allows (`profiles()`; `read()` refuses another), `--profile` (an id or part of a name, matched as
+  `ReadTool` does); else the only (or only active) one; else the app's ФОП picker, and in plain output an error listing
+  them. Each run is recorded on the integration (`recordUse()`: `last_used_at`, `last_tool` = the command's name),
+  at the start, outside any read, not audited. The integration is read afresh (`refresh()`) on each overview load
+  (the start, `r`, another ФОП) and before each write: turned off, acting as another user or its user unable to sign in
+  meanwhile, it throws `SessionEnded`, which the full-screen app doesn't catch (it leaves, the terminal restored, and the
+  command prints the message on stderr, exit 1). `allowsWrites()` is the state as last read. **The
   language:** `--locale`, else the user's; `lang/{uk,en}/terminal.php` through `trans()` (not `__()`, which
   `LocalizationTest` holds to `uk.json`); English keeps ФОП, ЄП, ВЗ and ЄСВ. Each read runs in the organization and the
   ФОП **in a transaction always rolled back** (the services ensure tax periods and ЄСВ months as they go).
+- **The way to write** (R3; no command writes yet): `InProcessApi` (`app/Services/Api`), the part of Claude's
+  `ApiDispatcher` that builds a request to `/api/…` and hands it to `app()->handle()` as a user, now shared: JSON or a
+  form with uploads, the user agent given, the guards made afresh with the user signed in, and after it the locale, the
+  signed-in user and default guard, the container's request, the current organization and ФОП as before; while it runs,
+  every audit entry it makes carries `metadata.user_agent` (`AuditLog::creating`, `InProcessApi::tag`), since the API's
+  routes have no request audit and a model's entry otherwise names no client: so Claude's writes now say «Claude
+  (PryTax MCP)» there too. Its helpers tell a file (`isFile`), its name, size and bytes (a streamed one through its
+  callback). `ApiDispatcher` keeps its blocked paths, its ФОП check and its answers (a file described, never its
+  bytes). `TerminalApi` sends as `PryTax Terminal` with `Accept-Language` of the locale set (the session's), and answers
+  an `ApiAnswer` (status; the JSON without a debug trace, a server error's message only: `data()`, `message()`,
+  `errors()`; or a file's name, type and bytes). `TerminalSession::apiRead($path, $query, $method = 'GET', $body)`: what
+  only the API computes (`invoices/defaults`; `payments/preview`, a POST), in a transaction always rolled back, no
+  changes needed. `TerminalSession::apiWrite($method, $path, $body, $query, $headers)`: POST/PUT/PATCH/DELETE, after
+  `refresh()`, refused (`terminal.errors.read_only`, nothing sent) while changes aren't allowed; the API's refusals
+  (403, 409 a locked quarter, 422) come back as the answer, with their messages in the session's language. Both refuse
+  a path of a ФОП the integration doesn't allow; `organization/integrations` is never reached.
 - **The data** (plain arrays): `OverviewData` (years from the first with data to the current one, newest first, each
   with its income, cap, taxes, amounts received per currency and its quarters: income, the reconciler's owed, paid,
   balance, deadline and state of each tax, the status and deadlines) and `QuarterData` (the declaration's readings since
@@ -826,7 +861,7 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   touched), `SIGKILL` to any still there 2 s later, waits a second for the client, then restores the terminal itself
   (the screen, the cursor, `stty` as it was) and exits 143, 129 or 130; when the client ends by a signal (it was
   killed: 137), the same with `SIGTERM`. Seen: each takes about 0.2 s, and nothing is left in the container.
-- **Not covered:** writes; the desktop app; a hosted server; a native Windows launcher (the README gives the one-line
+- **Not covered:** writes in any screen or command (round 2's sessions 2–4 build them on `apiWrite`); the desktop app; a hosted server; a native Windows launcher (the README gives the one-line
   `docker compose … exec` command instead).
 - **Checked** in a pseudo-terminal (a harness on `pyte`) on the scratch demo data at 120×40, 80×24, 200×50 and 50×12,
   in uk and en, 24-bit, 256, `NO_COLOR` and `--ascii`, a light and a dark answer and none, after resizes, and quitting by
@@ -844,8 +879,12 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   last heard (asked 4), one answering 1.5 s late is asked every ~11 s and stays, one that never answers is asked once
   and stays. `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
   silence as above where the terminal answers the device attributes.
-- **Tests:** `TerminalSessionTest`, `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session
-  1); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
+- **Tests:** `TerminalSessionTest` (round 2: off, the actor, another user named, an actor who can't sign in, several
+  organizations, the ФОП allowed, the use recorded, read afresh), `TerminalApiTest` (a write through the API with the
+  terminal's user agent in its audit entry, a viewer refused by the API, a locked quarter's message in both languages,
+  a file's bytes, the process as it was, nothing sent without changes allowed or once off), `TerminalIntegrationTest`
+  (the endpoints), `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session 1; the integration
+  turned on through `TerminalFixtures::turnTerminalOn()`, off refused, the run recorded); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
   ASCII: exactly the rows, no line wider; only ASCII and Cyrillic in ASCII on every screen in both languages; the
   panel, the comparisons and their narrowest fit, the panel at every height from 15 to 40 rows, the columns given up at 60×15, the help's keys and scroll and its
   wrapping, the quarter at 60 columns and scrolled whole in a short window (saying it goes on below, without blank
@@ -855,4 +894,5 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   `AppTerminalTest` (unit: the input ended, a lost answer made up for by the next ask, a terminal that stops
   answering asked three times before it is gone, a first answer later than the start-up wait, one that never
   answered, the patient defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
-  `r`, the chart, the picker, the help, quitting, the terminal restored, an exception).
+  `r`, the chart, the picker, the help, quitting, the terminal restored, an exception, leaving once turned off); SPA
+  `integrations.test.ts` (the terminal's card).

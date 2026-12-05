@@ -105,7 +105,7 @@ docker compose --env-file .env.docker.local exec -e TERM -e COLORTERM app php ar
 ```
 
 Quit it with `q` there: a signal to `docker` doesn't reach it, and if the window is closed or `docker` killed, the
-terminal ends by itself a few seconds later. `./start terminal` stops it on a signal and restores your terminal.
+terminal ends by itself within about 40 seconds (it waits that long so a slow link isn't taken for a closed window). `./start terminal` stops it on a signal and restores your terminal.
 `docs/specs/builds.md` §8 has the details.
 
 ### The starter: `./prytax`

@@ -66,7 +66,7 @@ class ScreensTest extends TestCase
             }
 
             if ($ascii) {
-                $this->assertMatchesRegularExpression('/^[\x20-\x7e\x{0400}-\x{04ff}\x{202f}—–·×№%]*$/u', Cells::strip(implode('', $frame)), $screen);
+                $this->assertMatchesRegularExpression('/^[\x20-\x7e\x{0400}-\x{04ff}]*$/u', Cells::strip(implode('', $frame)), $screen);
             }
         }
     }
@@ -86,6 +86,52 @@ class ScreensTest extends TestCase
             '80×24 in ASCII' => [80, 24, true, 'truecolor'],
             'the smallest, 60×15' => [60, 15, false, ''],
         ];
+    }
+
+    /**
+     * Test that in ASCII every screen (the overview with its panel, a quarter, the picker, the help, too small) writes
+     * only ASCII and Cyrillic letters, in each language: no dash, dot, times sign, quote, ellipsis or narrow no-break
+     * space of the texts and the money format.
+     *
+     * @param string $locale
+     *
+     * @return void
+     */
+    #[DataProvider('locales')]
+    public function testWritesOnlyAsciiAndCyrillicInAscii(string $locale): void
+    {
+        App::setLocale($locale);
+        $app = $this->app(120, 40, true, ['TERM' => 'xterm-256color', 'COLORTERM' => 'truecolor']);
+        $app->anchor = 1;
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 30)];
+        $app->opened = [[2026, 3]];
+        $frames = [];
+
+        foreach ([TerminalApp::Overview, TerminalApp::Quarter, TerminalApp::Picker, TerminalApp::Help] as $screen) {
+            $app->screen = $screen;
+            $frames[$screen] = $app->frame();
+        }
+
+        $app->size = [50, 12];
+        $frames['too small'] = $app->frame();
+        $this->assertStringContainsString('60x15', Cells::strip(implode('', $frames['too small'])));
+        $this->assertStringContainsString('#', Cells::strip(implode('', $frames[TerminalApp::Overview])));
+
+        foreach ($frames as $screen => $frame) {
+            foreach ($frame as $index => $line) {
+                $this->assertMatchesRegularExpression('/^[\x20-\x7e\x{0400}-\x{04ff}]*$/u', Cells::strip($line), "$locale, $screen, line $index");
+            }
+        }
+    }
+
+    /**
+     * Get the languages.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function locales(): array
+    {
+        return ['Ukrainian' => ['uk'], 'English' => ['en']];
     }
 
     /**

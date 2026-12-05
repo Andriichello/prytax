@@ -311,6 +311,62 @@ class ScreensTest extends TestCase
     }
 
     /**
+     * Test that the panel fits its height on purpose at every height: the chart gets lower first, then what was
+     * received and the cap are left out, and the deadlines are never cut without a line saying how many more there
+     * are, for one quarter (three deadlines) and a range of three (ten, of which four are listed).
+     *
+     * @param string $locale
+     * @param string $received
+     * @param string $more
+     *
+     * @return void
+     */
+    #[DataProvider('panelLanguages')]
+    public function testFitsThePanelToItsHeight(string $locale, string $received, string $more): void
+    {
+        App::setLocale($locale);
+
+        foreach ([[null, 3], [2, 10]] as [$anchor, $deadlines]) {
+            foreach (range(15, 40) as $rows) {
+                $app = $this->app(120, $rows);
+                $app->anchor = $anchor;
+                $frame = $this->text($app->frame());
+                $panel = array_map(fn (string $line) => preg_replace('/^.*│ ?/u', '', $line), array_slice($frame, 2, $rows - 3));
+                $listed = count(preg_grep('/^(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) /u', $panel));
+                $left = preg_grep('/^' . preg_quote($more, '/') . '$/u', array_map(fn (string $line) => preg_replace('/\d+/', 'N', $line), $panel));
+                $count = $left === [] ? 0 : (int) preg_replace('/\D/', '', $panel[array_key_first($left)]);
+                $context = "$locale, " . ($anchor === null ? 'one quarter' : 'a range') . ", 120×$rows";
+
+                $this->assertCount($rows, $frame, $context);
+                $this->assertGreaterThan(0, $listed, $context);
+                $this->assertSame($deadlines, $listed + $count, $context);
+
+                if ($rows >= ($anchor === null ? 30 : 34)) {
+                    $this->assertContains($received, $panel, $context);
+                }
+
+                if ($rows <= 24) {
+                    $this->assertNotContains($received, $panel, $context);
+                }
+            }
+        }
+
+    }
+
+    /**
+     * Get the languages with the panel's label of what was received and the line of the deadlines left out.
+     *
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
+    public static function panelLanguages(): array
+    {
+        return [
+            'Ukrainian' => ['uk', 'Отримано', 'і ще N'],
+            'English' => ['en', 'Received', 'and N more'],
+        ];
+    }
+
+    /**
      * Test that the quarter shows its declaration, its deadlines and the receipts in view, which say where they are.
      *
      * @return void

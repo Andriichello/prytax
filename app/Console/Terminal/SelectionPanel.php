@@ -9,10 +9,10 @@ use PryTax\Helpers\Decimal;
  *
  * The overview's side panel, which describes the selection (the cursor's quarter or a range): a column chart of the
  * income by quarter (or by year), the selected bars in the accent; the selection's income and taxes; its change
- * against the same span a year earlier and against the span just before, only where the overview has every quarter
- * of that span and the selection has no quarter in progress (never a part against a whole); the cursor's year's use
- * of the income cap (a bar, the percent, what is left); what was received per currency; and the deadlines ahead (or
- * overdue) of the selected quarters. The sums only add up the overview's figures.
+ * against the same span a year earlier and against the span just before (the percent alone where the amount doesn't
+ * fit beside it), only where the overview has every quarter of that span and the selection has no quarter in progress
+ * (never a part against a whole); the cursor's year's use of the income cap (a bar, the percent, what is left); what
+ * was received per currency; and the deadlines ahead (or overdue) of the selected quarters. The sums only add up the overview's figures.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -197,23 +197,24 @@ final class SelectionPanel
             $previous = Decimal::sum(array_column($span, 'income'));
             $difference = $income->minus($previous);
             $sign = $difference->isPositive() ? '+' : '';
-            $value = $sign . $this->text->money(Decimal::money($difference));
+            $values = [$sign . $this->text->money(Decimal::money($difference))];
 
             if (!$previous->isZero()) {
                 $percent = Decimal::percent($difference, $previous);
-                $percent = ($difference->isPositive() ? '+' : '') . str_replace('-', "\u{2212}", $percent);
-                $value = trans('terminal.app.panel.percent', ['percent' => $percent]) . ' · ' . $value;
+                $percent = trans('terminal.app.panel.percent', ['percent' => $sign . str_replace('-', "\u{2212}", $percent)]);
+                $values = [$percent . ' · ' . $values[0], $percent];
             }
 
             $role = $difference->isNegative() ? 'danger' : ($difference->isPositive() ? 'success' : null);
             $label = trans("terminal.app.panel.$label");
-            $value = $role === null ? $value : $this->style->color($value, $role);
+            $paint = fn (string $value) => $role === null ? $value : $this->style->color($value, $role);
+            $fitting = array_find($values, fn (string $value) => Cells::width($label) + 1 + Cells::width($value) <= $width);
 
-            // Where the label and the change don't fit on a line, the change goes under its label
-            if (Cells::width($label) + 1 + Cells::width($value) > $width) {
-                array_push($lines, $label, Cells::pad($value, $width, true, $this->style->glyphs->ellipsis));
+            // The change beside its label, without the amount where only the percent fits; else under its label
+            if ($fitting !== null) {
+                $lines[] = $this->pair($label, $paint($fitting), $width);
             } else {
-                $lines[] = $this->pair($label, $value, $width);
+                array_push($lines, $label, Cells::pad($paint($values[0]), $width, true, $this->style->glyphs->ellipsis));
             }
         }
 

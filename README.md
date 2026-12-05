@@ -92,6 +92,20 @@ it runs, it shows what the app holds (its organizations, their ФОПs, their do
 backup), then offers an ngrok tunnel for a phone, the logs, or stopping it; quitting leaves it running. It tells the
 last run of either starter, too. Commands of its own: `docker compose --env-file .env.docker.local …`.
 
+### The terminal: `./start terminal`
+
+Once `./start` runs your local app, `./start terminal` shows a ФОП's quarters and taxes full-screen in the terminal,
+read-only: a row per year and quarter (income, ЄП, ВЗ, ЄСВ, the status), a side panel with a chart and the
+selection's totals, a quarter's declaration and receipts on Enter. `?` lists the keys, `q` quits. Options:
+`--profile=<id or part of a name>`, `--locale=uk|en`, `--theme=auto|light|dark`, `--ascii`, `--json` (piped, it prints
+a plain table). Without bash (Windows), the same command from PryTax's folder:
+
+```
+docker compose --env-file .env.docker.local exec -e TERM -e COLORTERM app php artisan prytax:terminal
+```
+
+`docs/specs/builds.md` §8 has the details.
+
 ### The starter: `./prytax`
 
 `./prytax` opens a menu that starts PryTax and does the chores around it; `./prytax <action>` does one thing

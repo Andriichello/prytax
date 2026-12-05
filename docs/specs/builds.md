@@ -3,7 +3,7 @@
 Companion to `docs/specs/design.md` (v5.2). How PryTax runs besides a PHP server on MySQL: as a container image for
 the web (§2), on SQLite (§3), and as a desktop app for Linux, Windows and macOS, made with NativePHP (§4). The
 commands that run each are in `README.md`, and the starter, `./prytax`, runs them (§6). Claude reads the books over a
-local MCP server, which an owner turns on (§7).
+local MCP server, which an owner turns on (§7). A full-screen terminal overview runs inside the Docker local app (§8).
 
 **State:** as built on 2026-10-29/30, on the branches `feat/docker`, `feat/sqlite` and `feat/desktop`, merged into
 `dev`. **History:** this document was the plan `APP-BUILDS-PLAN.md`, kept in the repository's root while it was built
@@ -710,3 +710,87 @@ the app, no longer only Boost's).
   `artisan serve` under `php.ini-development` (`variables_order` without E) ignores `LARAVEL_STORAGE_PATH`.
 - **Tests:** `IntegrationControllerTest` (9), `McpSessionTest` (8), `PryTaxServerTest` (8), `ClaudeConnectionTest`
   (2), `StartTest` (Tools → Claude; refused in the container); SPA `integrations.test.ts`.
+
+## 8. The terminal (`prytax:terminal`, read-only)
+
+Added on 2026-12-05, at the owner's request: a full-screen overview of a ФОП's quarters and taxes in the terminal, like
+[quarterback](https://github.com/boatri/quarterback), for the Docker local app (`./start`). It is part of the app's
+image: artisan commands in PHP, reading through the app's own services in-process, as the MCP server's read tools do
+(§7). **Read-only.** Built on branch `feat/terminal` in two sessions (the data and the commands; the full-screen app).
+- **The commands** (`app/Console/Commands`, on `TerminalCommand`): `prytax:terminal {--user=} {--profile=} {--locale=}
+  {--theme=auto} {--ascii} {--json}` and `prytax:declaration {period?} {--user=} {--profile=} {--locale=} {--json}`
+  (`2026Q3`; the last completed quarter by default, the one normally declared). On a terminal (stdin and stdout TTYs,
+  interaction allowed) `prytax:terminal` is the full-screen app; piped or with `--no-interaction`, the overview printed
+  once as a plain aligned table (`PlainOverview`, `PlainTable`: columns by display width), or with `--json` the same
+  data on one line; no escape codes off a terminal. `prytax:declaration` prints a quarter as the form reads
+  (`PlainDeclaration`) or JSON. Errors go to stderr with a failure and say what to do (`TerminalException`).
+- **Who it reads as** (`TerminalSession`): `--user` (an e-mail); else the one user of one person's installation
+  (`SingleOrganization::account()`); else the only user who can sign in; else, on a terminal, a select of them, and
+  without one an error listing them and naming `--user`. A suspended user is refused; each read is authorized by the
+  user's policies as the API's is. **The ФОП:** `--profile` (an id or part of a name, matched as `ReadTool` does); else
+  the only (or only active) one; else the app's ФОП picker, and in plain output an error listing them. **The
+  language:** `--locale`, else the user's; `lang/{uk,en}/terminal.php` through `trans()` (not `__()`, which
+  `LocalizationTest` holds to `uk.json`); English keeps ФОП, ЄП, ВЗ and ЄСВ. Each read runs in the organization and the
+  ФОП **in a transaction always rolled back** (the services ensure tax periods and ЄСВ months as they go).
+- **The data** (plain arrays): `OverviewData` (years from the first with data to the current one, newest first, each
+  with its income, cap, taxes, amounts received per currency and its quarters: income, the reconciler's owed, paid,
+  balance, deadline and state of each tax, the status and deadlines) and `QuarterData` (the declaration's readings since
+  1 January, previously declared and this quarter, ЄСВ, the cap, what is left to pay, deadlines, the receipts). Every
+  figure is the services' (`AccountingBooks`, `TaxReconciler`, `DeadlineScheduler`, `DeclarationFigures`,
+  `TaxLiabilityCalculator`, `AccountingView`); `QuarterStatus` turns the reconciler's states into in progress, overdue,
+  due, paid or none; `ReceivedAmounts` sums receipts less refunds per currency. The overview takes 50–90 ms on the
+  demo data, a quarter about 170 ms: the app loads the overview at start and each quarter when it is opened, and keeps
+  what it loaded until `r`.
+- **The screens** (`TerminalApp`, drawing through `Frame` and a class per screen): a header (`PryTax`, the ФОП's short
+  name, «ФОП 3 група»; on the right when the data was loaded, or «Завантаження…»), a rule, the body, a footer of keys,
+  which drops the least needed where they don't fit. **Overview** (`OverviewScreen`): a row per year (its totals, its
+  use of the cap) and its quarters, newest first: period, income, ЄП, ВЗ, ЄСВ, a coloured dot and the status in words
+  (shortened in a narrow column: «до 19.11.2026», «борг з 20.04.2026»); a dash for a tax not tracked; the table scrolls
+  to keep the cursor in view. From 100 columns, when the table leaves 32, the selection's panel (`SelectionPanel`): a
+  column chart of income by quarter or by year (`Chart`, eighths of a cell, the selected bars in the accent), the
+  selection's income and taxes, its change against the same span a year earlier and the span just before (only where
+  the overview has every quarter of it and the selection has none in progress), the cursor's year's cap (a bar, the
+  percent, what is left), the amounts received per currency, the deadlines ahead and overdue. **Quarter**
+  (`QuarterScreen`; a range lists every quarter's receipts, the declaration is the last one's): the period, the
+  status, what is left to pay, its dates; the declaration as the form has it (the last column in bold), ЄСВ, the cap,
+  what is left of each tax, the deadlines; the receipts (date, amount, currency, NBU rate, UAH, from whom), scrolled,
+  saying which are in view. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
+  (`HelpScreen`). **Too small** (under 60×15): a centred message asking for a larger window.
+- **The keys:** overview: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn, Home/End (g/G); J/K or Shift+↑/↓ extend the selection to a
+  range, Esc drops it; Enter, → or l open; `c` the chart by quarter or year (shown while the panel is); `f` the picker
+  (several ФОП). Quarter: ↑/↓, k/j, PgUp/PgDn (Space), Home/End scroll; Esc, ←, h or Backspace back. Picker: ↑/↓,
+  Home/End, Enter; Esc back once a ФОП is open. Everywhere: `r` reload, `?` help (Esc, `?`, Enter close it), `q`,
+  Ctrl+C or Ctrl+D quit.
+- **Drawing** (`Cells`, `Glyphs`, `Theme`, `Style`): each frame is exactly the terminal's rows of at most its columns,
+  built by pure functions, written from the top with each line placed and cleared to its end (not after a full-width
+  line), inside synchronized output, with the line wrap off; the alternate screen and a hidden cursor while it runs.
+  Width is `mb_strwidth` without escape codes (U+202F, the money format's group separator, is one cell); cells are
+  padded and cut by width with `…`. **Colour depth:** none with `NO_COLOR`, output not decorated or `TERM=dumb`; 24-bit
+  with `COLORTERM=truecolor|24bit`; 256 when `TERM` has `256color`; else the 16 (the nearest hue, bright on dark).
+  **Theme:** text keeps the terminal's own foreground, secondary text is dim, colour is for the accent, the selection
+  (the accent's soft shade as a background) and the statuses, from the app's tokens (`app.css`, `theme-dark.css`).
+  Light or dark: `--theme`, else `PRYTAX_TERMINAL_THEME`, else the terminal's background asked by OSC 11 followed by a
+  device-attributes request (every terminal answers it, so a silent one costs at most 0.3 s, and late answers are
+  dropped as keys), else `COLORFGBG`, else dark. Without colour the selection is reverse video and the cursor's `›`, a
+  range's rows `│`, the chart's selected bars marked under them, statuses readable by their words. **`--ascii`** (or
+  `PRYTAX_TERMINAL_ASCII=1`): `#` bars, `>` cursor, `*` dots, `...`, `-` and `|` lines.
+- **Resize and restoring** (`AppTerminal`, on Laravel Prompts' `Terminal`): the size by `stty size` each time (Symfony
+  keeps the `COLUMNS`/`LINES` the console put at start); with `pcntl`, `SIGWINCH` re-measures and redraws, and a read
+  waits a second; without it, a read waits 0.25 s and the size is re-measured on every key and idle moment. Keys read
+  together are split (`Keys`). The terminal is always restored (colours, line wrap, cursor, the screen before, the
+  tty's mode, the signals' handlers): on `q`/Ctrl+C (exit 0), `SIGTERM` (143), `SIGHUP` (129), `SIGINT` (130), an
+  exception (rethrown) and a fatal error (a shutdown function).
+- **`./start terminal [options]`** (bash): when the local app runs, `docker compose --env-file .env.docker.local exec`
+  with `-e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII`, `-T` when stdin or stdout
+  isn't a terminal, `app php artisan prytax:terminal "$@"`; when it doesn't run, it says to run `./start` first.
+- **Not covered:** writes; the desktop app; a hosted server; a native Windows launcher (the README gives the one-line
+  `docker compose … exec` command instead).
+- **Checked** in a pseudo-terminal (a harness on `pyte`) on the scratch demo data at 120×40, 80×24, 200×50 and 50×12,
+  in uk and en, 24-bit, 256, `NO_COLOR` and `--ascii`, a light and a dark answer and none, after resizes, and quitting by
+  `q`, Ctrl+C, `SIGTERM` and `SIGHUP` (the screen, cursor and tty mode restored each time). `./start terminal` was
+  checked with a stub `docker` only.
+- **Tests:** `TerminalSessionTest`, `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session
+  1); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
+  ASCII: exactly the rows, no line wider; the panel, the comparisons, the scroll, too small, without colour),
+  `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until `r`, the chart, the
+  picker, the help, quitting, the terminal restored, an exception).

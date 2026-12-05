@@ -7,7 +7,8 @@ namespace PryTax\Console\Terminal;
  *
  * The body of the overview, the screen the app opens on: a table of a row per year (its totals, as a heading, and its
  * use of the income cap) and under it a row per quarter, newest first: the period, the income, ЄП, ВЗ, ЄСВ and the
- * status (a coloured dot and its words, shortened in a narrow column); the cursor's row marked (`›`), the rows of a
+ * status (a coloured dot and its words, shortened in a narrow column; under the narrowest, ЄСВ and then ВЗ are left
+ * out, so the status stays readable); the cursor's row marked (`›`), the rows of a
  * range on the selection's background; the table scrolled to keep the cursor in view. Beside it, when the terminal
  * is wide enough, the selection's panel (`SelectionPanel`).
  *
@@ -29,6 +30,13 @@ final class OverviewScreen
      * @var array{0: int, 1: int}
      */
     public const array PANEL_WIDTH = [32, 48];
+
+    /**
+     * The amounts' columns (indexes of a row's cells) shown, by preference: all, then without ЄСВ, then without ВЗ.
+     *
+     * @var list<list<int>>
+     */
+    public const array COLUMN_SETS = [[0, 1, 2, 3, 4], [0, 1, 2, 3], [0, 1, 2]];
 
     /**
      * The first table row shown, after the body is drawn.
@@ -210,17 +218,40 @@ final class OverviewScreen
     }
 
     /**
-     * Get the width of the table: the marker, the columns and the gaps between them.
+     * Get the width of the table: the marker, the columns (those shown, or all) and the gaps between them.
      *
      * @param array{cells: list<int>} $columns
      * @param int $status
      * @param int $gap
+     * @param list<int>|null $shown
      *
      * @return int
      */
-    protected function tableWidth(array $columns, int $status, int $gap): int
+    protected function tableWidth(array $columns, int $status, int $gap, ?array $shown = null): int
     {
-        return 2 + array_sum($columns['cells']) + $gap * count($columns['cells']) + $status;
+        $cells = $shown === null ? $columns['cells'] : array_intersect_key($columns['cells'], array_flip($shown));
+
+        return 2 + array_sum($cells) + $gap * count($cells) + $status;
+    }
+
+    /**
+     * Get the columns shown in the width and the gap between them: all where the short status fits beside them, else
+     * without ЄСВ, else without ВЗ too (two spaces apart, as the amounts' groups are one); the narrowest with one.
+     *
+     * @param array{cells: list<int>, status_short: int} $columns
+     * @param int $width
+     *
+     * @return array{0: list<int>, 1: int}
+     */
+    protected function layout(array $columns, int $width): array
+    {
+        foreach (self::COLUMN_SETS as $shown) {
+            if ($this->tableWidth($columns, $columns['status_short'], 2, $shown) <= $width) {
+                return [$shown, 2];
+            }
+        }
+
+        return [self::COLUMN_SETS[array_key_last(self::COLUMN_SETS)], 1];
     }
 
     /**
@@ -236,13 +267,13 @@ final class OverviewScreen
      */
     protected function table(array $rows, array $columns, int $width, int $height): array
     {
-        $gap = $this->tableWidth($columns, $columns['status_short'], 2) <= $width ? 2 : 1;
-        $statusWidth = max(1, $width - $this->tableWidth($columns, 0, $gap));
+        [$shown, $gap] = $this->layout($columns, $width);
+        $statusWidth = max(1, $width - $this->tableWidth($columns, 0, $gap, $shown));
         $useLong = $statusWidth >= $columns['status_long'];
         $selected = self::selection($this->cursor, $this->anchor);
         $visible = max(1, $height - 1);
         $this->offset = $this->scroll($rows, $visible);
-        $lines = [$this->style->dim($this->line(['', ...$this->headers()], $columns, $gap, $statusWidth))];
+        $lines = [$this->style->dim($this->line(['', ...$this->headers()], $columns, $shown, $gap, $statusWidth))];
 
         foreach (array_slice($rows, $this->offset, $visible) as $row) {
             $isCursor = $row['quarter'] === $this->cursor;
@@ -261,7 +292,7 @@ final class OverviewScreen
                 $cells[0] = $this->style->bold($cells[0]);
             }
 
-            $line = $this->line([$marker, ...$cells, $status], $columns, $gap, $statusWidth);
+            $line = $this->line([$marker, ...$cells, $status], $columns, $shown, $gap, $statusWidth);
             $lines[] = $isSelected ? $this->style->selected(Cells::pad($line, $width)) : $line;
         }
 
@@ -269,22 +300,23 @@ final class OverviewScreen
     }
 
     /**
-     * Get a line of the table from its cells: the marker, the period, the amounts aligned right, the status.
+     * Get a line of the table from its cells: the marker, the period, the amounts shown aligned right, the status.
      *
-     * @param list<string> $cells
+     * @param list<string> $cells The marker, the period, the income, ЄП, ВЗ, ЄСВ and the status.
      * @param array{cells: list<int>} $columns
+     * @param list<int> $shown
      * @param int $gap
      * @param int $statusWidth
      *
      * @return string
      */
-    protected function line(array $cells, array $columns, int $gap, int $statusWidth): string
+    protected function line(array $cells, array $columns, array $shown, int $gap, int $statusWidth): string
     {
         $spaces = str_repeat(' ', $gap);
         $line = Cells::pad($cells[0], 1) . ' ' . $this->style->pad($cells[1], $columns['cells'][0]);
 
-        foreach ([2, 3, 4, 5] as $index) {
-            $line .= $spaces . $this->style->pad($cells[$index], $columns['cells'][$index - 1], true);
+        foreach (array_slice($shown, 1) as $index) {
+            $line .= $spaces . $this->style->pad($cells[$index + 1], $columns['cells'][$index], true);
         }
 
         return $line . $spaces . $this->style->pad($cells[6], $statusWidth);

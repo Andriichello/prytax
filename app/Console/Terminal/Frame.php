@@ -6,7 +6,7 @@ namespace PryTax\Console\Terminal;
  * Class Frame.
  *
  * A whole screen of the full-screen app as lines: exactly `rows` lines of at most `cols` cells each, a header (the
- * title and, on the right, when the data was loaded), a rule, the screen's body, and a footer of keys, which drops
+ * title and, on the right where it fits beside it, when the data was loaded), a rule, the screen's body, and a footer of keys, which drops
  * the least needed keys where they don't fit. Under the smallest size it is one centred line asking for a larger
  * window instead.
  *
@@ -82,6 +82,11 @@ final class Frame
 
         $height = self::bodyHeight($rows);
         $body = array_slice($body, 0, $height);
+
+        // The right side gives way before the title is cut
+        if (Cells::width($title) + 1 + Cells::width($aside) > $cols - 2) {
+            $aside = '';
+        }
 
         return self::fit([
             ' ' . Cells::spread($style->accent('PryTax') . mb_substr($title, mb_strlen('PryTax')), $style->dim($aside), $cols - 2, $style->glyphs->ellipsis),

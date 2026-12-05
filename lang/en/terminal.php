@@ -2,7 +2,8 @@
 
 /*
  * Texts of the terminal (`prytax:terminal`, `prytax:declaration`) in English: the headers, the columns, the quarters'
- * statuses, the declaration and the errors, which say what to do. ФОП, ЄП, ВЗ and ЄСВ stay as they are.
+ * statuses, the declaration, the full-screen app (`app`: the keys, the side panel, a quarter, the ФОП picker, the help)
+ * and the errors, which say what to do. ФОП, ЄП, ВЗ and ЄСВ stay as they are.
  */
 return [
     'date_format' => 'Y-m-d',
@@ -62,6 +63,86 @@ return [
         'state' => 'Status: :status',
         'received' => 'Received: :amounts',
         'not_tracked' => 'PryTax doesn\'t track this quarter\'s taxes.',
+    ],
+
+    'app' => [
+        'loading' => 'Loading…',
+        'too_small' => 'Enlarge the window: at least :min_cols×:min_rows, now :cols×:rows.',
+        'error' => 'Couldn\'t read it: :message',
+        'status' => [
+            'in_progress' => 'in progress',
+            'overdue' => 'overdue :date',
+            'due' => 'due :date',
+            'paid' => 'paid',
+            'none' => '—',
+        ],
+        'keys' => [
+            'move' => 'move',
+            'range' => 'range',
+            'open' => 'open',
+            'back' => 'back',
+            'chart' => 'chart',
+            'profile' => 'ФОП',
+            'reload' => 'reload',
+            'help' => 'help',
+            'quit' => 'quit',
+            'scroll' => 'scroll',
+            'choose' => 'choose',
+            'close' => 'close',
+        ],
+        'panel' => [
+            'chart_quarters' => 'Income by quarter',
+            'chart_years' => 'Income by year',
+            'income' => 'Income',
+            'year_ago' => 'A year earlier',
+            'before' => 'The span before',
+            'cap' => 'Income cap :year',
+            'percent' => ':percent%',
+            'cap_left' => ':left left',
+            'received' => 'Received',
+            'due' => 'Due dates',
+            'nothing_due' => 'none ahead',
+            'due_declaration' => 'declaration, :quarter',
+            'due_taxes' => 'ЄП and ВЗ, :quarter',
+            'due_esv' => 'ЄСВ, :quarter',
+            'overdue' => 'overdue, :quarter',
+        ],
+        'quarter' => [
+            'left_to_pay' => ':amount left to pay',
+            'range' => 'Quarters :from – :to; the declaration is :quarter\'s',
+            'receipts' => 'Receipts',
+            'no_receipts' => 'No receipts.',
+            'refund' => 'refund',
+            'columns' => [
+                'date' => 'Date',
+                'amount' => 'Amount',
+                'currency' => 'Currency',
+                'rate' => 'NBU rate',
+                'uah' => 'UAH',
+                'client' => 'From',
+            ],
+        ],
+        'picker' => [
+            'title' => 'Choose a ФОП',
+        ],
+        'help' => [
+            'title' => 'Keys',
+            'overview' => 'Overview',
+            'quarter' => 'Quarter',
+            'everywhere' => 'Everywhere',
+            'move' => 'choose a quarter',
+            'ends' => 'the first / last quarter',
+            'range' => 'extend the selection to a range of quarters',
+            'drop' => 'drop the range',
+            'open' => 'open the quarter or the range',
+            'chart' => 'the chart by quarter or by year',
+            'profile' => 'choose another ФОП',
+            'scroll' => 'scroll the receipts',
+            'back' => 'back to the overview',
+            'reload' => 'read the data again',
+            'help' => 'this help',
+            'quit' => 'quit',
+        ],
     ],
 
     'errors' => [

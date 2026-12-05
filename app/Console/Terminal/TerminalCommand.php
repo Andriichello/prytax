@@ -139,11 +139,6 @@ abstract class TerminalCommand extends Command
      */
     protected function headerOf(array $profile, ?string $suffix = null): string
     {
-        return implode(' · ', array_filter([
-            'PryTax',
-            $profile['short_name'] . ($profile['is_active'] ? '' : ' (' . trans('terminal.closed') . ')'),
-            trans('terminal.group', ['group' => $profile['tax_group']]),
-            $suffix,
-        ]));
+        return TerminalText::title($profile, $suffix);
     }
 }

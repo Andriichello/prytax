@@ -135,4 +135,35 @@ final class TerminalText
     {
         return trans("terminal.status.$status", ['date' => $this->date($dueAt)]);
     }
+
+    /**
+     * Write a quarter's status (`QuarterStatus`) with its deadline, shortly, for a narrow column (`до 19.11.2026`).
+     *
+     * @param string $status
+     * @param string|null $dueAt
+     *
+     * @return string
+     */
+    public function shortStatus(string $status, ?string $dueAt): string
+    {
+        return trans("terminal.app.status.$status", ['date' => $this->date($dueAt)]);
+    }
+
+    /**
+     * Get the title of a ФОП's screen, such as `PryTax · Коваленко О. П. · ФОП 3 група`, with a suffix when given.
+     *
+     * @param array{short_name: string, tax_group: string, is_active: bool} $profile
+     * @param string|null $suffix
+     *
+     * @return string
+     */
+    public static function title(array $profile, ?string $suffix = null): string
+    {
+        return implode(' · ', array_filter([
+            'PryTax',
+            $profile['short_name'] . ($profile['is_active'] ? '' : ' (' . trans('terminal.closed') . ')'),
+            trans('terminal.group', ['group' => $profile['tax_group']]),
+            $suffix,
+        ]));
+    }
 }

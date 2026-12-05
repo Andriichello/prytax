@@ -9,19 +9,24 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use PryTax\Helpers\CurrentProfile;
+use PryTax\Models\Integration;
 use PryTax\Models\Profile;
-use PryTax\Services\Setup\SingleOrganization;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 
 /**
  * Class TerminalSession.
  *
- * Who the terminal (`prytax:terminal`, `prytax:declaration`) reads as, and how: the acting user (named by e-mail, or
- * the only user of one person's installation, or the only one who can sign in, or one chosen from them), the ФОП that
- * user may see and the one named (by id or part of its name, or the only one, or the only active one), each read
- * authorized by the user's policies as the API's is, and each read run in the organization and the ФОП **in a
- * transaction, which is always rolled back**: the services ensure tax periods and ЄСВ months as they go, and the
- * terminal keeps nothing (as the MCP server's `ReadTool`, whose matching of a ФОП's name it repeats with its own,
- * translated messages).
+ * Who the terminal (`prytax:terminal`, `prytax:declaration`) acts as, and how (builds.md §8): only through an
+ * organization's terminal integration, which is on (`Integration::TERMINAL`, which an owner turns on in Налаштування →
+ * Інтеграції), as its acting user (the one chosen, else the one who turned it on), who must be able to sign in; `--user`
+ * only chooses among the acting users when several organizations have it on. The ФОП are those the user may see and
+ * the integration allows, named by id or part of its name (or the only one, or the only active one). Each read is
+ * authorized by the user's policies as the API's is, and run in the organization and the ФОП **in a transaction,
+ * which is always rolled back**: the services ensure tax periods and ЄСВ months as they go, and a read keeps nothing
+ * (as the MCP server's `ReadTool`, whose matching of a ФОП's name it repeats with its own, translated messages). Each
+ * run is recorded on the integration (`recordUse()`), which is read afresh on each reload and before each write
+ * (`refresh()`); a write (`apiWrite()`) goes through the app's own API, in-process, only while the integration allows
+ * changes, as a read only the API computes does (`apiRead()`).
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -32,13 +37,15 @@ class TerminalSession
      * TerminalSession constructor.
      *
      * @param User $user The acting user, who can sign in.
+     * @param Integration $integration The organization's terminal integration, which is on, as last read.
      */
-    public function __construct(public readonly User $user) {}
+    public function __construct(public readonly User $user, protected Integration $integration) {}
 
     /**
-     * Open a session as the user named by e-mail; else the only user of one person's installation; else the only
-     * user who can sign in; else the one `$choose` picks of those who can (a select, on a terminal). Without a way to
-     * choose, it refuses with the list of users and `--user`.
+     * Open a session through the terminal integration, which is on: as its acting user; when several organizations
+     * have it on, as the one named by e-mail, else the one `$choose` picks (a select, on a terminal). It refuses
+     * while none is on, an e-mail of anyone else (saying whom it acts as), several without a way to choose (listing
+     * them and `--user`), and an acting user who can't sign in (saying what the owner does).
      *
      * @param string|null $email
      * @param (Closure(Collection<int, User>): User)|null $choose
@@ -48,30 +55,89 @@ class TerminalSession
      */
     public static function open(?string $email, ?Closure $choose = null): static
     {
-        $users = User::query()->withoutGlobalScopes()->whereNull('deleted_at')->orderBy('id')->get();
+        $integrations = Integration::enabledOf(Integration::TERMINAL);
+        $actors = $integrations->map(fn (Integration $integration) => self::actorOf($integration))->filter()->values();
         $email = mb_strtolower(trim((string) $email));
 
+        if ($integrations->isEmpty()) {
+            throw new TerminalException(trans('terminal.errors.off'));
+        }
+
         if ($email !== '') {
-            $user = $users->first(fn (User $user) => mb_strtolower((string) $user->email) === $email)
-                ?? throw new TerminalException(trans('terminal.errors.no_user', ['email' => $email, 'users' => self::listOfUsers($users)]));
-
-            return new static(self::ableToSignIn($user));
+            $integration = $integrations->first(fn (Integration $integration) => mb_strtolower((string) self::actorOf($integration)?->email) === $email)
+                ?? throw new TerminalException(trans('terminal.errors.not_actor', ['email' => $email, 'users' => self::listOfUsers($actors)]));
+        } elseif ($integrations->count() === 1) {
+            $integration = $integrations->first();
+        } elseif ($choose !== null && $actors->isNotEmpty()) {
+            $chosen = $choose($actors);
+            $integration = $integrations->first(fn (Integration $integration) => self::actorOf($integration)?->is($chosen));
+        } else {
+            throw new TerminalException(trans('terminal.errors.name_user', ['users' => self::listOfUsers($actors)]));
         }
 
-        $account = app(SingleOrganization::class)->account();
+        return new static(self::actorAbleToSignIn($integration), $integration);
+    }
 
-        if ($account !== null) {
-            return new static(self::ableToSignIn($account));
+    /**
+     * Get the integration the session acts through, as last read.
+     *
+     * @return Integration
+     */
+    public function integration(): Integration
+    {
+        return $this->integration;
+    }
+
+    /**
+     * Determine whether the integration allowed changes when it was last read (at the start, on a reload, before a
+     * write); a write reads it afresh anyway.
+     *
+     * @return bool
+     */
+    public function allowsWrites(): bool
+    {
+        return $this->integration->allowsWrites();
+    }
+
+    /**
+     * Read the integration afresh, refusing to go on (`SessionEnded`) once it's turned off, acts as another user now,
+     * or its user can't sign in any more.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    public function refresh(): void
+    {
+        $integration = Integration::of((int) $this->integration->organization_id, Integration::TERMINAL);
+
+        if (!$integration->isEnabled()) {
+            throw new SessionEnded(trans('terminal.errors.off'));
         }
 
-        $able = $users->filter(fn (User $user) => $user->canSignIn())->values();
+        $actor = self::actorOf($integration);
 
-        return new static(match (true) {
-            $able->isEmpty() => throw new TerminalException(trans('terminal.errors.no_users')),
-            $able->count() === 1 => $able->first(),
-            $choose !== null => self::ableToSignIn($choose($able)),
-            default => throw new TerminalException(trans('terminal.errors.name_user', ['users' => self::listOfUsers($able)])),
-        });
+        if ($actor === null || !$actor->canSignIn()) {
+            throw new SessionEnded($actor === null ? trans('terminal.errors.no_actor') : trans('terminal.errors.suspended', ['email' => $actor->email]));
+        }
+
+        if (!$actor->is($this->user)) {
+            throw new SessionEnded(trans('terminal.errors.actor_changed', ['email' => $actor->email]));
+        }
+
+        $this->integration = $integration;
+    }
+
+    /**
+     * Record a run of the terminal on its integration: when, and the command's name (`prytax:terminal`). Called
+     * outside any read, so that no rolled-back transaction takes it back; not audited, as Claude's calls aren't.
+     *
+     * @param string $command
+     *
+     * @return void
+     */
+    public function recordUse(string $command): void
+    {
+        app(IntegrationLifecycle::class)->recordUse($this->integration, $command);
     }
 
     /**
@@ -127,14 +193,18 @@ class TerminalSession
     }
 
     /**
-     * Get the ФОП of the organization, which the user may see: the active first, then by name.
+     * Get the ФОП of the organization, which the user may see and the integration allows: the active first, then by
+     * name.
      *
      * @return Collection<int, Profile>
      */
     public function profiles(): Collection
     {
+        $allowed = $this->integration->profile_ids;
+
         return CurrentOrganization::run((int) $this->user->organization_id, fn () => Profile::query()
             ->index($this->user)
+            ->when($allowed !== null, fn ($query) => $query->whereIn('id', $allowed))
             ->orderByDesc('is_active')
             ->orderBy('full_name')
             ->get());
@@ -192,9 +262,14 @@ class TerminalSession
      * @param Closure(Profile): TResult $read
      *
      * @return TResult
+     * @throws TerminalException When the integration doesn't allow the ФОП.
      */
     public function read(Profile $profile, Closure $read): mixed
     {
+        if (!$this->integration->allowsProfile((int) $profile->id)) {
+            throw new TerminalException(trans('terminal.errors.hidden_profile', ['id' => $profile->id]));
+        }
+
         $previous = Auth::user();
         Auth::setUser($this->user);
         $connection = DB::connection();
@@ -214,16 +289,31 @@ class TerminalSession
     }
 
     /**
-     * Get the user, unless they can't sign in.
+     * Get the user the integration acts as: the one chosen, else the one who turned it on; null when that user is
+     * gone.
      *
-     * @param User $user
+     * @param Integration $integration
+     *
+     * @return User|null
+     */
+    protected static function actorOf(Integration $integration): ?User
+    {
+        return $integration->acting_user_id !== null ? $integration->actingUser : $integration->enabledBy;
+    }
+
+    /**
+     * Get the user the integration acts as, unless there's none or they can't sign in.
+     *
+     * @param Integration $integration
      *
      * @return User
      * @throws TerminalException
      */
-    protected static function ableToSignIn(User $user): User
+    protected static function actorAbleToSignIn(Integration $integration): User
     {
-        return $user->canSignIn() ? $user : throw new TerminalException(trans('terminal.errors.suspended', ['email' => $user->email]));
+        $actor = self::actorOf($integration) ?? throw new TerminalException(trans('terminal.errors.no_actor'));
+
+        return $actor->canSignIn() ? $actor : throw new TerminalException(trans('terminal.errors.suspended', ['email' => $actor->email]));
     }
 
     /**

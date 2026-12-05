@@ -9,7 +9,7 @@ use PryTax\Models\Profile;
  * Class SessionSource.
  *
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
- * which is always rolled back (`TerminalSession::read()`).
+ * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -46,7 +46,8 @@ class SessionSource implements TerminalSource
     }
 
     /**
-     * Get a ФОП's overview.
+     * Get a ФОП's overview, at the start and on each reload, after reading the integration afresh (a `SessionEnded`
+     * once it's turned off meanwhile).
      *
      * @param int $profile
      *
@@ -55,6 +56,9 @@ class SessionSource implements TerminalSource
      */
     public function overview(int $profile): array
     {
+        $this->session->refresh();
+        $this->profiles = null;
+
         return $this->session->read($this->model($profile), fn (Profile $model) => app(OverviewData::class)->make($model));
     }
 

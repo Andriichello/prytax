@@ -161,10 +161,14 @@ return [
     ],
 
     'errors' => [
-        'no_users' => 'PryTax has no user who can sign in yet.',
-        'name_user' => 'Name the user: --user=<e-mail>. Users: :users.',
-        'no_user' => 'There\'s no user :email. Users: :users.',
-        'suspended' => 'The user :email can\'t sign in: they are suspended.',
+        'off' => 'The terminal is turned off: an owner of the organization turns it on in PryTax, Settings → Integrations → Terminal.',
+        'name_user' => 'The terminal is on in several organizations: name the user to act as, --user=<e-mail>. Users: :users.',
+        'not_actor' => 'The terminal acts as :users, not :email: an owner chooses whom it acts as in Settings → Integrations → Terminal.',
+        'no_actor' => 'The terminal has no user to act as: an owner chooses one in Settings → Integrations → Terminal.',
+        'suspended' => 'The user :email, whom the terminal acts as, can\'t sign in: an owner chooses another in Settings → Integrations → Terminal.',
+        'actor_changed' => 'The terminal now acts as :email: start it again.',
+        'read_only' => 'The terminal may only read: an owner allows changes in Settings → Integrations → Terminal.',
+        'hidden_profile' => 'The terminal doesn\'t see ФОП #:id: an owner chooses its ФОП in Settings → Integrations → Terminal.',
         'no_locale' => 'There\'s no language ":locale": there are :locales.',
         'forbidden' => 'The role of :user doesn\'t allow this.',
         'no_profiles' => 'There\'s no ФОП here yet.',

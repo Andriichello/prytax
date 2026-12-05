@@ -659,9 +659,11 @@ class TerminalApp
 
     /**
      * Load what is pending, showing the «loading» line meanwhile: the overview (keeping the cursor's quarter), and
-     * the quarters open, when a quarter is shown.
+     * the quarters open, when a quarter is shown. A refusal is said on the footer, but the session ended (the
+     * integration turned off meanwhile) ends the app: the terminal is restored and the command says why.
      *
      * @return void
+     * @throws SessionEnded
      */
     protected function settle(): void
     {
@@ -680,6 +682,8 @@ class TerminalApp
 
                     $this->pending = null;
                 }
+            } catch (SessionEnded $ended) {
+                throw $ended;
             } catch (TerminalException $exception) {
                 $this->pending = null;
                 $this->message = trans('terminal.app.error', ['message' => $exception->getMessage()]);

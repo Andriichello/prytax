@@ -13,9 +13,10 @@ use function Laravel\Prompts\select;
 /**
  * Class TerminalCommand.
  *
- * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language, the session as the
- * acting user (chosen with a select on a terminal, when several can sign in), the read authorized, the output as one
- * line of JSON, and the errors, which say what to do, on stderr with a failure.
+ * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language, the session through
+ * the terminal's integration as its acting user (chosen with a select on a terminal, when several organizations have
+ * it on), the run recorded on the integration, the read authorized, the output as one line of JSON, and the errors,
+ * which say what to do, on stderr with a failure.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -49,6 +50,7 @@ abstract class TerminalCommand extends Command
         try {
             App::setLocale(TerminalSession::localeOf($this->option('locale')) ?? (string) config('app.locale'));
             $session = TerminalSession::open($this->option('user'), $this->isOnTerminal() ? $this->chooseUser(...) : null);
+            $session->recordUse((string) $this->getName());
             App::setLocale($session->locale($this->option('locale')));
             $this->validateOptions();
 

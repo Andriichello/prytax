@@ -94,7 +94,7 @@ return [
                 ...$finance,
                 ...$backups,
                 BackupPolicy::class => ['viewAny', 'configure'],
-                // Integrations (Claude): owners turn them on and configure them; nobody else sees them
+                // Integrations (Claude, the terminal): owners turn them on and configure them; nobody else sees them
                 Integration::class => ['viewAny', 'configure'],
                 // Restoring a profile from its archive, as a new profile of the organization
                 Backup::class => ['viewAny', 'view', 'download', 'delete', 'import'],

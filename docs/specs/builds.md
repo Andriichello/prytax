@@ -742,25 +742,31 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   demo data, a quarter about 170 ms: the app loads the overview at start and each quarter when it is opened, and keeps
   what it loaded until `r`.
 - **The screens** (`TerminalApp`, drawing through `Frame` and a class per screen): a header (`PryTax`, the ФОП's short
-  name, «ФОП 3 група»; on the right when the data was loaded, or «Завантаження…»), a rule, the body, a footer of keys,
+  name, «ФОП 3 група»; on the right when the data was loaded, or «Завантаження…», left out where it doesn't fit beside
+  the title rather than cut the title), a rule, the body, a footer of keys,
   which drops the least needed where they don't fit. **Overview** (`OverviewScreen`): a row per year (its totals, its
   use of the cap) and its quarters, newest first: period, income, ЄП, ВЗ, ЄСВ, a coloured dot and the status in words
-  (shortened in a narrow column: «до 19.11.2026», «борг з 20.04.2026»); a dash for a tax not tracked; the table scrolls
-  to keep the cursor in view. From 100 columns, when the table leaves 32, the selection's panel (`SelectionPanel`): a
+  (shortened in a narrow column: «до 19.11.2026», «борг з 20.04.2026»); where even the short status doesn't fit beside
+  every column, ЄСВ is left out, then ВЗ (the amounts stay two spaces apart, as their groups are one), so the period,
+  the income, ЄП and the dot with its word remain; a dash for a tax not tracked; the table scrolls to keep the cursor in
+  view. From 100 columns, when the table leaves 32, the selection's panel (`SelectionPanel`): a
   column chart of income by quarter or by year (`Chart`, eighths of a cell, the selected bars in the accent), the
-  selection's income and taxes, its change against the same span a year earlier and the span just before (only where
-  the overview has every quarter of it and the selection has none in progress), the cursor's year's cap (a bar, the
+  selection's income and taxes, its change against the same span a year earlier («до того ж періоду торік», «vs a year
+  earlier») and the span just before («до попереднього періоду», «vs previous period»), the percent and the amount, or
+  the percent alone where both don't fit beside the label (only where the overview has every quarter of it and the
+  selection has none in progress), the cursor's year's cap (a bar, the
   percent, what is left), the amounts received per currency, the deadlines ahead and overdue. **Quarter**
   (`QuarterScreen`; a range lists every quarter's receipts, the declaration is the last one's): the period, the
   status, what is left to pay, its dates; the declaration as the form has it (the last column in bold), ЄСВ, the cap,
   what is left of each tax, the deadlines; the receipts (date, amount, currency, NBU rate, UAH, from whom), scrolled,
   saying which are in view. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
-  (`HelpScreen`). **Too small** (under 60×15): a centred message asking for a larger window.
+  (`HelpScreen`): every key below, by screen (the picker's when there are several ФОП), scrolled with ↑/↓, k/j,
+  PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window.
 - **The keys:** overview: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn, Home/End (g/G); J/K or Shift+↑/↓ extend the selection to a
   range, Esc drops it; Enter, → or l open; `c` the chart by quarter or year (shown while the panel is); `f` the picker
-  (several ФОП). Quarter: ↑/↓, k/j, PgUp/PgDn (Space), Home/End scroll; Esc, ←, h or Backspace back. Picker: ↑/↓,
-  Home/End, Enter; Esc back once a ФОП is open. Everywhere: `r` reload, `?` help (Esc, `?`, Enter close it), `q`,
-  Ctrl+C or Ctrl+D quit.
+  (several ФОП). Quarter: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll the receipts; Esc, ←, h
+  or Backspace back. Picker: ↑/↓ or k/j, Home/End; Enter, → or l open; Esc, ← or h back once a ФОП is open. Overview
+  and quarter: `r` reload. Everywhere: `?` help (Esc, `?`, Enter, ← or h close it), `q`, Ctrl+C or Ctrl+D quit.
 - **Drawing** (`Cells`, `Glyphs`, `Theme`, `Style`): each frame is exactly the terminal's rows of at most its columns,
   built by pure functions, written from the top with each line placed and cleared to its end (not after a full-width
   line), inside synchronized output, with the line wrap off; the alternate screen and a hidden cursor while it runs.
@@ -773,24 +779,45 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   device-attributes request (every terminal answers it, so a silent one costs at most 0.3 s, and late answers are
   dropped as keys), else `COLORFGBG`, else dark. Without colour the selection is reverse video and the cursor's `›`, a
   range's rows `│`, the chart's selected bars marked under them, statuses readable by their words. **`--ascii`** (or
-  `PRYTAX_TERMINAL_ASCII=1`): `#` bars, `>` cursor, `*` dots, `...`, `-` and `|` lines.
+  `PRYTAX_TERMINAL_ASCII=1`): `#` bars, `>` cursor, `*` dots, `...`, `-` and `|` lines, and every frame in ASCII and
+  Cyrillic letters alone: the rest (the texts' `—`, `–`, `·`, `×`, quotes and `…`, the money's U+202F) by one-cell
+  stand-ins as the frame is finished (`Glyphs::asciiOf`), so no layout changes.
 - **Resize and restoring** (`AppTerminal`, on Laravel Prompts' `Terminal`): the size by `stty size` each time (Symfony
   keeps the `COLUMNS`/`LINES` the console put at start); with `pcntl`, `SIGWINCH` re-measures and redraws, and a read
   waits a second; without it, a read waits 0.25 s and the size is re-measured on every key and idle moment. Keys read
   together are split (`Keys`). The terminal is always restored (colours, line wrap, cursor, the screen before, the
   tty's mode, the signals' handlers): on `q`/Ctrl+C (exit 0), `SIGTERM` (143), `SIGHUP` (129), `SIGINT` (130), an
-  exception (rethrown) and a fatal error (a shutdown function).
+  exception (rethrown) and a fatal error (a shutdown function), as far as the terminal is still there. The tty's mode
+  is `-icanon -isig -echo -ixon` (Ctrl+S doesn't stop the output). **The terminal gone:** the app ends by itself (129)
+  when its input ends or fails, and, when the terminal answered the device attributes (`ESC [ c`) at start, when it
+  stops answering them: after a second of silence it is asked, and 2 s without an answer end it. That is what notices
+  a `docker exec` whose client was killed or whose window was closed (the README's one-line command, or `./start`
+  itself killed): Docker keeps the container's pseudo-terminal open, so neither an end of input nor a hangup comes,
+  and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never given up on.
 - **`./start terminal [options]`** (bash): when the local app runs, `docker compose --env-file .env.docker.local exec`
   with `-e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII`, `-T` when stdin or stdout
-  isn't a terminal, `app php artisan prytax:terminal "$@"`; when it doesn't run, it says to run `./start` first.
+  isn't a terminal, `app php artisan prytax:terminal "$@"`; when it doesn't run, it says to run `./start` first. Not
+  `exec`'d: the client runs in the background with the terminal's input, in the same process group (keys, Ctrl+C and
+  resizes reach it as before), and the run is marked in its environment (`PRYTAX_TERMINAL_RUN`, a fresh id). On
+  `SIGTERM`, `SIGHUP` or `SIGINT` `./start` sends the same signal to the processes in the container with its mark
+  (found through `/proc/*/environ`; the image has no `ps`; another terminal's run in the same container is never
+  touched), `SIGKILL` to any still there 2 s later, waits a second for the client, then restores the terminal itself
+  (the screen, the cursor, `stty` as it was) and exits 143, 129 or 130; when the client ends by a signal (it was
+  killed: 137), the same with `SIGTERM`. Seen: each takes about 0.2 s, and nothing is left in the container.
 - **Not covered:** writes; the desktop app; a hosted server; a native Windows launcher (the README gives the one-line
   `docker compose … exec` command instead).
 - **Checked** in a pseudo-terminal (a harness on `pyte`) on the scratch demo data at 120×40, 80×24, 200×50 and 50×12,
   in uk and en, 24-bit, 256, `NO_COLOR` and `--ascii`, a light and a dark answer and none, after resizes, and quitting by
-  `q`, Ctrl+C, `SIGTERM` and `SIGHUP` (the screen, cursor and tty mode restored each time). `./start terminal` was
-  checked with a stub `docker` only.
+  `q`, Ctrl+C, `SIGTERM` and `SIGHUP` (the screen, cursor and tty mode restored each time). After the test run, the
+  overview at 60×15, 66×20, 72×20 and 80×24 in both languages, and `./start terminal` against a scratch Docker app (not
+  the owner's): `q`, Ctrl+C, a resize, piped, `SIGTERM`/`SIGHUP`/`SIGINT` to `./start`, its client killed, its window
+  closed, another run in the same container left alone; the README's command with its client killed or hung up (the
+  app gone about 2.7 s later). `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
+  silence as above where the terminal answers the device attributes.
 - **Tests:** `TerminalSessionTest`, `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session
   1); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
-  ASCII: exactly the rows, no line wider; the panel, the comparisons, the scroll, too small, without colour),
-  `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until `r`, the chart, the
-  picker, the help, quitting, the terminal restored, an exception).
+  ASCII: exactly the rows, no line wider; only ASCII and Cyrillic in ASCII on every screen in both languages; the
+  panel, the comparisons and their narrowest fit, the columns given up at 60×15, the help's keys and scroll, the
+  scroll, too small, without colour), `AppTerminalTest` (unit: the input ended, a terminal that stops answering, one
+  that never answered), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
+  `r`, the chart, the picker, the help, quitting, the terminal restored, an exception).

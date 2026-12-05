@@ -75,7 +75,11 @@ as built.
   under 60×15; narrow, the overview gives up ЄСВ then ВЗ rather than cut the status. Keys ↑↓/jk, J/K range, Enter, Esc,
   `c`, `f`, `r`, `?`, `q`. Alternate screen, whole frames, resize by SIGWINCH (pcntl) or polling, the terminal restored
   on q, Ctrl+C, SIGTERM/HUP/INT and exceptions; it ends by itself (129) when its input ends or the terminal stops
-  answering the device attributes (a `docker exec` keeps the container's pty open when its client dies). Colour depth by
+  answering the device attributes (a `docker exec` keeps the container's pty open when its client dies): asked after
+  10 s without input, gone after 30 s without an answer (`AppTerminal::PROBE_AFTER`, `GIVE_UP_AFTER`; it was 1 s/2 s,
+  too quick for a slow link). The quarter and the help fit from 60 columns: short headings, running text wrapped
+  (`Style::flow`), the receipts give up the NBU rate, the whole body scrolls in a short window; `NothingCutTest` fails
+  on any `…` but a name's, on every screen at six sizes. Colour depth by
   `NO_COLOR`/`COLORTERM`/`TERM`, light or dark by `--theme`, `PRYTAX_TERMINAL_THEME` or OSC 11; `--ascii` (frames in
   ASCII and Cyrillic only).
 - **`./start terminal [options]`** runs it in the local app's container, not exec'd: it marks the run
@@ -84,7 +88,7 @@ as built.
   owner's local app). The README gives the one-line `docker compose … exec` for Windows.
 - **Seen** through a pty harness (pyte) in the scratchpad, on the worktree's scratch demo database
   (`database/scratch.sqlite`, `--user=olena@example.com`, `--profile=1…4`). Not seen in a real terminal emulator yet.
-- **Last runs:** `composer test:sqlite` 811 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
+- **Last runs:** `composer test:sqlite` 842 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
 
 ## The dark theme (2026-11-07; branch `feat/dark-theme`, merged into `dev`, not pushed)
 

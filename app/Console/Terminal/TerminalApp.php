@@ -239,13 +239,18 @@ class TerminalApp
     public function run(): int
     {
         $this->profiles = $this->source->profiles();
-        $this->terminal->setTty('-icanon -isig -echo');
+        $this->terminal->setTty('-icanon -isig -echo -ixon');
         $this->active = true;
         register_shutdown_function($this->restore(...));
 
         try {
             $this->listen();
             $this->style = $this->styleOf($this->style->theme->depth);
+
+            if ($this->terminal instanceof AppTerminal) {
+                $this->terminal->probe();
+            }
+
             $this->write("\e[?1049h\e[?25l\e[?7l\e[2J");
             $this->measure();
 
@@ -267,11 +272,20 @@ class TerminalApp
                     break;
                 }
 
+                // The terminal is gone (its input ended, or it stopped answering): end as a hangup would
+                if ($this->terminal instanceof AppTerminal && !$this->terminal->alive()) {
+                    $this->quit(129);
+
+                    break;
+                }
+
                 // A resize is signalled with pcntl; without it, the size is measured on every key and idle moment
                 $resized = ($this->resized || !$watchesSignals) && $this->measure();
                 $this->resized = false;
+                $keys = $input === '' ? [] : Keys::split($input);
 
-                if ($input === '') {
+                // Nothing typed (or only a terminal's answer)
+                if ($keys === []) {
                     if ($resized) {
                         $this->draw();
                     }
@@ -279,7 +293,7 @@ class TerminalApp
                     continue;
                 }
 
-                foreach (Keys::split($input) as $key) {
+                foreach ($keys as $key) {
                     $this->handle($key);
 
                     if ($this->quitting) {
@@ -381,8 +395,14 @@ class TerminalApp
 
         try {
             $this->write("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l");
+        } catch (Throwable) {
+            // The terminal is gone: there is nothing left to restore on it
         } finally {
-            $this->terminal->restoreTty();
+            try {
+                $this->terminal->restoreTty();
+            } catch (Throwable) {
+                // As above
+            }
 
             if ($this->terminal instanceof AppTerminal && function_exists('pcntl_signal')) {
                 foreach ([SIGWINCH, SIGTERM, SIGHUP, SIGINT] as $signal) {

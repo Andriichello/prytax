@@ -168,7 +168,7 @@ final class Frame
     }
 
     /**
-     * Make the lines exactly `rows` lines of at most `cols` cells.
+     * Make the lines exactly `rows` lines of at most `cols` cells, in ASCII and Cyrillic letters alone in ASCII.
      *
      * @param list<string> $lines
      * @param int $cols
@@ -185,6 +185,9 @@ final class Frame
             $lines[] = '';
         }
 
-        return array_map(fn (string $line) => $style->truncate($line, $cols), $lines);
+        return array_map(
+            fn (string $line) => $style->truncate($style->glyphs->ascii ? Glyphs::asciiOf($line) : $line, $cols),
+            $lines,
+        );
     }
 }

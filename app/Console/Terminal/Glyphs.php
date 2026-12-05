@@ -66,6 +66,37 @@ final class Glyphs
     }
 
     /**
+     * The one-cell ASCII stand-ins of the symbols the texts and the formats write, in ASCII.
+     *
+     * @var array<string, string>
+     */
+    public const array ASCII = [
+        '—' => '-', '–' => '-', '−' => '-', '·' => '|', '×' => 'x', '«' => '"', '»' => '"', '„' => '"', '“' => '"',
+        '”' => '"', '’' => "'", '‘' => "'", 'ʼ' => "'", '№' => 'N', '…' => '.', "\u{202F}" => ' ', "\u{00A0}" => ' ',
+        "\u{2009}" => ' ', '≈' => '~',
+    ];
+
+    /**
+     * Get the text in ASCII and Cyrillic letters, each other character in one ASCII cell: its stand-in (a dash for a
+     * dash, a space for the money format's narrow no-break space), or `?`. An ellipsis followed by two spaces takes
+     * them as `...`. Every cell keeps its width, so a line laid out keeps its layout.
+     *
+     * @param string $text
+     *
+     * @return string
+     */
+    public static function asciiOf(string $text): string
+    {
+        $text = str_replace('…  ', '...', $text);
+
+        return (string) preg_replace_callback(
+            '/[^\x00-\x7f\x{0400}-\x{04ff}]/u',
+            fn (array $match) => self::ASCII[$match[0]] ?? str_repeat('?', max(1, mb_strwidth($match[0]))),
+            $text,
+        );
+    }
+
+    /**
      * Determine if the app draws in ASCII: `--ascii`, or `PRYTAX_TERMINAL_ASCII` set to a true value.
      *
      * @param bool $option

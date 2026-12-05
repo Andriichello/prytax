@@ -53,7 +53,7 @@ class TerminalSession
 
         if ($email !== '') {
             $user = $users->first(fn (User $user) => mb_strtolower((string) $user->email) === $email)
-                ?? throw new TerminalException(__('terminal.errors.no_user', ['email' => $email, 'users' => self::listOfUsers($users)]));
+                ?? throw new TerminalException(trans('terminal.errors.no_user', ['email' => $email, 'users' => self::listOfUsers($users)]));
 
             return new static(self::ableToSignIn($user));
         }
@@ -67,10 +67,10 @@ class TerminalSession
         $able = $users->filter(fn (User $user) => $user->canSignIn())->values();
 
         return new static(match (true) {
-            $able->isEmpty() => throw new TerminalException(__('terminal.errors.no_users')),
+            $able->isEmpty() => throw new TerminalException(trans('terminal.errors.no_users')),
             $able->count() === 1 => $able->first(),
             $choose !== null => self::ableToSignIn($choose($able)),
-            default => throw new TerminalException(__('terminal.errors.name_user', ['users' => self::listOfUsers($able)])),
+            default => throw new TerminalException(trans('terminal.errors.name_user', ['users' => self::listOfUsers($able)])),
         });
     }
 
@@ -107,7 +107,7 @@ class TerminalSession
 
         return in_array($asked, $locales, true)
             ? $asked
-            : throw new TerminalException(__('terminal.errors.no_locale', ['locale' => $asked, 'locales' => implode(', ', $locales)]));
+            : throw new TerminalException(trans('terminal.errors.no_locale', ['locale' => $asked, 'locales' => implode(', ', $locales)]));
     }
 
     /**
@@ -122,7 +122,7 @@ class TerminalSession
     public function authorize(string $ability, string $model): void
     {
         if (!$this->user->can($ability, $model)) {
-            throw new TerminalException(__('terminal.errors.forbidden', ['user' => $this->user->name]));
+            throw new TerminalException(trans('terminal.errors.forbidden', ['user' => $this->user->name]));
         }
     }
 
@@ -160,14 +160,14 @@ class TerminalSession
             return match (true) {
                 $profiles->count() === 1 => $profiles->first(),
                 $active->count() === 1 => $active->first(),
-                $profiles->isEmpty() => throw new TerminalException(__('terminal.errors.no_profiles')),
-                default => throw new TerminalException(__('terminal.errors.name_profile', ['profiles' => $this->listOfProfiles($profiles)])),
+                $profiles->isEmpty() => throw new TerminalException(trans('terminal.errors.no_profiles')),
+                default => throw new TerminalException(trans('terminal.errors.name_profile', ['profiles' => $this->listOfProfiles($profiles)])),
             };
         }
 
         if (ctype_digit($name)) {
             return $profiles->firstWhere('id', (int) $name)
-                ?? throw new TerminalException(__('terminal.errors.no_profile_id', ['id' => $name, 'profiles' => $this->listOfProfiles($profiles)]));
+                ?? throw new TerminalException(trans('terminal.errors.no_profile_id', ['id' => $name, 'profiles' => $this->listOfProfiles($profiles)]));
         }
 
         $needle = mb_strtolower($name);
@@ -177,8 +177,8 @@ class TerminalSession
 
         return match ($matches->count()) {
             1 => $matches->first(),
-            0 => throw new TerminalException(__('terminal.errors.no_profile_name', ['name' => $name, 'profiles' => $this->listOfProfiles($profiles)])),
-            default => throw new TerminalException(__('terminal.errors.several_profiles', ['name' => $name, 'profiles' => $this->listOfProfiles($matches->values())])),
+            0 => throw new TerminalException(trans('terminal.errors.no_profile_name', ['name' => $name, 'profiles' => $this->listOfProfiles($profiles)])),
+            default => throw new TerminalException(trans('terminal.errors.several_profiles', ['name' => $name, 'profiles' => $this->listOfProfiles($matches->values())])),
         };
     }
 
@@ -223,7 +223,7 @@ class TerminalSession
      */
     protected static function ableToSignIn(User $user): User
     {
-        return $user->canSignIn() ? $user : throw new TerminalException(__('terminal.errors.suspended', ['email' => $user->email]));
+        return $user->canSignIn() ? $user : throw new TerminalException(trans('terminal.errors.suspended', ['email' => $user->email]));
     }
 
     /**
@@ -248,7 +248,7 @@ class TerminalSession
     protected function listOfProfiles(Collection $profiles): string
     {
         return $profiles
-            ->map(fn (Profile $profile) => "#$profile->id $profile->full_name" . ($profile->is_active ? '' : ' (' . __('terminal.closed') . ')'))
+            ->map(fn (Profile $profile) => "#$profile->id $profile->full_name" . ($profile->is_active ? '' : ' (' . trans('terminal.closed') . ')'))
             ->implode(', ');
     }
 }

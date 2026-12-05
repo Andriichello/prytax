@@ -98,7 +98,7 @@ abstract class TerminalCommand extends Command
      */
     protected function chooseUser(Collection $users): User
     {
-        $id = select(__('terminal.choose_user'), $users->mapWithKeys(fn (User $user) => [$user->id => "$user->name <$user->email>"])->all());
+        $id = select(trans('terminal.choose_user'), $users->mapWithKeys(fn (User $user) => [$user->id => "$user->name <$user->email>"])->all());
 
         return $users->firstWhere('id', (int) $id);
     }
@@ -141,8 +141,8 @@ abstract class TerminalCommand extends Command
     {
         return implode(' · ', array_filter([
             'PryTax',
-            $profile['short_name'] . ($profile['is_active'] ? '' : ' (' . __('terminal.closed') . ')'),
-            __('terminal.group', ['group' => $profile['tax_group']]),
+            $profile['short_name'] . ($profile['is_active'] ? '' : ' (' . trans('terminal.closed') . ')'),
+            trans('terminal.group', ['group' => $profile['tax_group']]),
             $suffix,
         ]));
     }

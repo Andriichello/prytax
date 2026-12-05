@@ -31,7 +31,7 @@ final class PlainOverview
                 (string) $year['year'],
                 $text->money($year['income']),
                 ...array_map(fn (?string $owed) => $text->money($owed), array_values($year['taxes'])),
-                __('terminal.cap', ['percent' => $year['cap']['percent']]),
+                trans('terminal.cap', ['percent' => $year['cap']['percent']]),
             ];
 
             foreach ($year['quarters'] as $quarter) {
@@ -44,7 +44,7 @@ final class PlainOverview
             }
         }
 
-        $headers = array_map(fn (string $column) => __("terminal.columns.$column"), ['period', 'income', 'single_tax', 'military_levy', 'social_contribution', 'status']);
+        $headers = array_map(fn (string $column) => trans("terminal.columns.$column"), ['period', 'income', 'single_tax', 'military_levy', 'social_contribution', 'status']);
 
         return PlainTable::lines($headers, $rows, [1, 2, 3, 4]);
     }

@@ -53,7 +53,7 @@ final class TerminalText
      */
     public function money(?string $amount): string
     {
-        return $amount === null ? __('terminal.dash') : $this->money->amount($amount);
+        return $amount === null ? trans('terminal.dash') : $this->money->amount($amount);
     }
 
     /**
@@ -65,7 +65,7 @@ final class TerminalText
      */
     public function date(?string $date): string
     {
-        return $date === null ? __('terminal.dash') : CarbonImmutable::parse($date)->format(__('terminal.date_format'));
+        return $date === null ? trans('terminal.dash') : CarbonImmutable::parse($date)->format(trans('terminal.date_format'));
     }
 
     /**
@@ -77,7 +77,7 @@ final class TerminalText
      */
     public function moment(string $moment): string
     {
-        return CarbonImmutable::parse($moment)->format(__('terminal.date_format') . ' H:i');
+        return CarbonImmutable::parse($moment)->format(trans('terminal.date_format') . ' H:i');
     }
 
     /**
@@ -92,7 +92,7 @@ final class TerminalText
     {
         $replace = ['roman' => self::ROMAN[$quarter] ?? (string) $quarter, 'number' => $quarter, 'year' => $year];
 
-        return $year === null ? __('terminal.quarter', $replace) : __('terminal.quarter_of_year', $replace);
+        return $year === null ? trans('terminal.quarter', $replace) : trans('terminal.quarter_of_year', $replace);
     }
 
     /**
@@ -119,7 +119,7 @@ final class TerminalText
     public function amounts(array $amounts): string
     {
         return $amounts === []
-            ? __('terminal.dash')
+            ? trans('terminal.dash')
             : implode(', ', array_map(fn (array $item) => $this->money->amount($item['amount']) . ' ' . $item['currency'], $amounts));
     }
 
@@ -133,6 +133,6 @@ final class TerminalText
      */
     public function status(string $status, ?string $dueAt): string
     {
-        return __("terminal.status.$status", ['date' => $this->date($dueAt)]);
+        return trans("terminal.status.$status", ['date' => $this->date($dueAt)]);
     }
 }

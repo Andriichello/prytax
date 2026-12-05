@@ -61,7 +61,7 @@ class Terminal extends TerminalCommand
         $theme = (string) $this->option('theme');
 
         if (!in_array($theme, self::THEMES, true)) {
-            throw new TerminalException(__('terminal.errors.theme', ['theme' => $theme]));
+            throw new TerminalException(trans('terminal.errors.theme', ['theme' => $theme]));
         }
     }
 
@@ -133,7 +133,7 @@ class Terminal extends TerminalCommand
         $text = TerminalText::of($overview['profile']);
 
         $this->printLines([
-            $this->headerOf($overview['profile'], __('terminal.loaded_at', ['time' => $text->moment($overview['loaded_at'])])),
+            $this->headerOf($overview['profile'], trans('terminal.loaded_at', ['time' => $text->moment($overview['loaded_at'])])),
             '',
             ...PlainOverview::lines($overview),
         ]);

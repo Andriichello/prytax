@@ -57,7 +57,7 @@ class TerminalSessionTest extends TestCase
 
         $this->assertTrue(TerminalSession::open('Olena@Example.com')->user->is($olena));
 
-        $this->expectExceptionObject(new TerminalException(__('terminal.errors.no_user', [
+        $this->expectExceptionObject(new TerminalException(trans('terminal.errors.no_user', [
             'email' => 'nobody@example.com',
             'users' => User::query()->orderBy('id')->get()->map(fn (User $user) => "$user->email ($user->name)")->implode(', '),
         ])));
@@ -152,8 +152,8 @@ class TerminalSessionTest extends TestCase
         $this->assertTrue($session->profile('Коваленко О. П.')->is($olena));
 
         $refusals = [
-            '' => __('terminal.errors.name_profile', ['profiles' => "#$olena->id Коваленко Олена Петрівна, #$taras->id Коваленко Тарас Олегович, #$savchuk->id Савчук Ірина Олегівна (" . __('terminal.closed') . ')']),
-            'Коваленко' => __('terminal.errors.several_profiles', ['name' => 'Коваленко', 'profiles' => "#$olena->id Коваленко Олена Петрівна, #$taras->id Коваленко Тарас Олегович"]),
+            '' => trans('terminal.errors.name_profile', ['profiles' => "#$olena->id Коваленко Олена Петрівна, #$taras->id Коваленко Тарас Олегович, #$savchuk->id Савчук Ірина Олегівна (" . trans('terminal.closed') . ')']),
+            'Коваленко' => trans('terminal.errors.several_profiles', ['name' => 'Коваленко', 'profiles' => "#$olena->id Коваленко Олена Петрівна, #$taras->id Коваленко Тарас Олегович"]),
             'Бондар' => 'Бондар',
             '999' => '#999',
         ];
@@ -199,7 +199,7 @@ class TerminalSessionTest extends TestCase
         $user = User::factory()->create(['organization_id' => Organization::factory()->create()->id]);
         $session = new TerminalSession($user);
 
-        $this->expectExceptionObject(new TerminalException(__('terminal.errors.forbidden', ['user' => $user->name])));
+        $this->expectExceptionObject(new TerminalException(trans('terminal.errors.forbidden', ['user' => $user->name])));
 
         $session->authorize('viewAny', TaxPayment::class);
     }

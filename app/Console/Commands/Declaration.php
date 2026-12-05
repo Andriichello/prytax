@@ -104,7 +104,7 @@ class Declaration extends TerminalCommand
         }
 
         if (!preg_match('/^(\d{4})\s*-?\s*[Qq]([1-4])$/', $period, $matches) || (int) $matches[1] < 2000 || (int) $matches[1] > 2100) {
-            throw new TerminalException(__('terminal.errors.period', ['period' => $period]));
+            throw new TerminalException(trans('terminal.errors.period', ['period' => $period]));
         }
 
         return [(int) $matches[1], (int) $matches[2]];

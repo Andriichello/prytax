@@ -333,6 +333,86 @@ class ScreensTest extends TestCase
     }
 
     /**
+     * Test that at 60 columns the quarter cuts no number: the declaration takes its short headings (the last column
+     * whole and in bold), the running text wraps, and the receipts give up the NBU rate.
+     *
+     * @param string $locale
+     * @param list<string> $kept
+     * @param list<string> $dropped
+     *
+     * @return void
+     */
+    #[DataProvider('narrowQuarters')]
+    public function testFitsTheQuarterInSixtyColumns(string $locale, array $kept, array $dropped): void
+    {
+        App::setLocale($locale);
+        $app = $this->app(60, 40);
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 5)];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $frame = $app->frame();
+        $lines = str_replace("\u{202F}", ' ', implode("\n", $this->text($frame)));
+
+        foreach ($kept as $text) {
+            $this->assertStringContainsString($text, $lines);
+        }
+
+        foreach ($dropped as $text) {
+            $this->assertStringNotContainsString($text, $lines);
+        }
+
+        $this->assertMatchesRegularExpression('/\n {3}\S/u', $lines);
+        $this->assertStringContainsString("\e[1m1\u{202F}000\u{202F}000.00\e[22m", implode("\n", $frame));
+        $this->assertMatchesRegularExpression('/(02\.07\.2026|2026-07-02)\s+8 000\.00\s+USD\s+333 333\.33\s+Клієнт/u', $lines);
+    }
+
+    /**
+     * Get the languages, with what a quarter at 60 columns shows and gives up.
+     *
+     * @return array<string, array{0: string, 1: list<string>, 2: list<string>}>
+     */
+    public static function narrowQuarters(): array
+    {
+        return [
+            'Ukrainian' => ['uk', ['З поч. року', 'Попередньо', 'За квартал', 'Валюта', 'Від кого'], ['задекларовано', 'Курс НБУ', '41.6667']],
+            'English' => ['en', ['Since 1 January', 'Previously declared', 'This quarter', 'Currency', 'From'], ['NBU rate', '41.6667']],
+        ];
+    }
+
+    /**
+     * Test that where fewer than five receipts would fit under the declaration, the whole body scrolls as one, and
+     * its last line says which receipts are in view.
+     *
+     * @return void
+     */
+    public function testScrollsTheWholeQuarterWhenTheWindowIsShort(): void
+    {
+        $app = $this->app(60, 15);
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 10)];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $frame = $this->text($app->frame());
+
+        $this->assertStringContainsString('III кв. 2026', $frame[2]);
+        $this->assertSame('Надходження нижче: 10', trim($frame[13]));
+
+        $app->handle(Key::END[0]);
+        $frame = $this->text($app->frame());
+
+        $this->assertSame('Надходження 1–10 / 10', trim($frame[13]));
+        $this->assertStringContainsString('11.07.2026', $frame[12]);
+
+        $app->handle(Key::UP);
+        $app->handle(Key::UP);
+        $this->assertSame('Надходження 1–8 / 10', trim($this->text($app->frame())[13]));
+
+        $app->size = [80, 40];
+        $frame = $this->text($app->frame());
+        $this->assertContains(' Надходження', $frame);
+        $this->assertStringContainsString('11.07.2026', implode("\n", $frame));
+    }
+
+    /**
      * Test that English keeps ФОП, ЄП, ВЗ and ЄСВ, and writes the quarters as Q1–Q4.
      *
      * @return void
@@ -378,6 +458,32 @@ class ScreensTest extends TestCase
         $frame = $this->text($app->frame());
         $this->assertStringContainsString('Ctrl+D', $frame[13]);
         $this->assertSame(TerminalApp::Help, $app->screen);
+    }
+
+    /**
+     * Test that at 60 columns the help wraps a description under its own column instead of cutting it, and still
+     * scrolls to its end.
+     *
+     * @return void
+     */
+    public function testWrapsTheHelpUnderItsColumn(): void
+    {
+        App::setLocale('en');
+        $app = $this->app(60, 15);
+        $app->screen = TerminalApp::Help;
+        $app->handle(Key::DOWN);
+        $app->handle(Key::DOWN);
+        $app->handle(Key::DOWN);
+        $frame = $this->text($app->frame());
+        $range = array_search(true, array_map(fn (string $line) => str_contains($line, 'J/K  Shift+↑/↓'), $frame), true);
+
+        $this->assertIsInt($range);
+        $this->assertMatchesRegularExpression('/J\/K  Shift\+↑\/↓\s+extend the selection to a$/u', $frame[$range]);
+        $this->assertSame(mb_strpos($frame[$range], 'extend'), mb_strpos($frame[$range + 1], 'range'));
+        $this->assertStringNotContainsString('…', implode("\n", $frame));
+
+        $app->handle(Key::END[0]);
+        $this->assertStringContainsString('Ctrl+D', implode("\n", $this->text($app->frame())));
     }
 
     /**

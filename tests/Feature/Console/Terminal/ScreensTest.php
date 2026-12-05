@@ -3,6 +3,7 @@
 namespace Tests\Feature\Console\Terminal;
 
 use Illuminate\Support\Facades\App;
+use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
@@ -347,6 +348,36 @@ class ScreensTest extends TestCase
         $this->assertStringContainsString('● overdue 2026-11-19', $lines);
         $this->assertStringContainsString('Q4 2026', $lines);
         $this->assertStringContainsString('q quit', $lines);
+    }
+
+    /**
+     * Test that the help lists the keys as the app handles them, the picker's when there are several ФОП, and scrolls
+     * where it is taller than the body.
+     *
+     * @return void
+     */
+    public function testListsEveryKeyInTheHelp(): void
+    {
+        $app = $this->app(120, 40);
+        $app->screen = TerminalApp::Help;
+        $lines = implode("\n", $this->text($app->frame()));
+
+        foreach (['↑/↓  k/j  PgUp/PgDn', 'Home/End  g/G', 'J/K  Shift+↑/↓', 'Enter  →  l', '↑/↓  k/j  PgUp/PgDn  Space', 'Esc  ←  h  Backspace', 'Вибір ФОП', '↑/↓  k/j  Home/End', 'q  Ctrl+C  Ctrl+D'] as $key) {
+            $this->assertStringContainsString($key, $lines);
+        }
+
+        $this->assertMatchesRegularExpression('/Home\/End  g\/G\s+на початок \/ кінець надходжень/u', $lines);
+        $this->assertStringNotContainsString('гортати', $this->text($app->frame())[39]);
+
+        $app->size = [80, 15];
+        $frame = $this->text($app->frame());
+        $this->assertStringContainsString('Клавіші', $frame[2]);
+        $this->assertStringContainsString('гортати', $frame[14]);
+
+        $app->handle(Key::END[0]);
+        $frame = $this->text($app->frame());
+        $this->assertStringContainsString('Ctrl+D', $frame[13]);
+        $this->assertSame(TerminalApp::Help, $app->screen);
     }
 
     /**

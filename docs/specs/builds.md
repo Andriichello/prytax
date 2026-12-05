@@ -759,7 +759,17 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   (`QuarterScreen`; a range lists every quarter's receipts, the declaration is the last one's): the period, the
   status, what is left to pay, its dates; the declaration as the form has it (the last column in bold), ЄСВ, the cap,
   what is left of each tax, the deadlines; the receipts (date, amount, currency, NBU rate, UAH, from whom), scrolled,
-  saying which are in view. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
+  saying which are in view («Надходження 1–5 / 10», counting receipts, not a range's quarter headings). It fits from
+  60 columns without cutting a number, a date or a heading: the declaration takes short headings («З поч. року»,
+  «Попередньо», «Since 1 Jan», «Previously»; `terminal.declaration.columns_short`) where the full ones don't fit, and
+  puts them on two lines where even those don't; the running text (the heading line, a range's note, ЄСВ, the cap,
+  left to pay, the deadlines) wraps at words (`Style::flow`: never before a number or after a dash, nor inside a
+  quarter's name or a span of dates; first at a ` · `, which is left out there), the following lines indented; the
+  receipts give up the NBU rate, then the currency's column (put beside the amount), where «from whom» wouldn't get 12
+  columns, and only the name is cut with `…`, in a column at least as wide as its heading or left out. Where fewer
+  than five receipts would show under the declaration (a short window), the whole body scrolls as one (header and
+  footer fixed), its last line saying which receipts are in view, or how many are below («Надходження нижче: 10»).
+  The panel's deadlines wrap under their label the same way, and the help wraps a description under its own column. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
   (`HelpScreen`): every key below, by screen (the picker's when there are several ФОП), scrolled with ↑/↓, k/j,
   PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window.
 - **The keys:** overview: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn, Home/End (g/G); J/K or Shift+↑/↓ extend the selection to a
@@ -790,7 +800,10 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   exception (rethrown) and a fatal error (a shutdown function), as far as the terminal is still there. The tty's mode
   is `-icanon -isig -echo -ixon` (Ctrl+S doesn't stop the output). **The terminal gone:** the app ends by itself (129)
   when its input ends or fails, and, when the terminal answered the device attributes (`ESC [ c`) at start, when it
-  stops answering them: after a second of silence it is asked, and 2 s without an answer end it. That is what notices
+  stops answering them: after 10 s without any input it is asked (`AppTerminal::PROBE_AFTER`; an idle app asks about
+  every 10 s), and 30 s without an answer end it (`GIVE_UP_AFTER`), so a slow link or a busy machine is never taken
+  for a terminal gone (it was 1 s and 2 s, and answers 2–2.5 s late ended the app). It is the last resort, for a run
+  left without its window outside `./start terminal`, which stops its own run at once on a signal. That is what notices
   a `docker exec` whose client was killed or whose window was closed (the README's one-line command, or `./start`
   itself killed): Docker keeps the container's pseudo-terminal open, so neither an end of input nor a hangup comes,
   and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never given up on.
@@ -812,12 +825,18 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   overview at 60×15, 66×20, 72×20 and 80×24 in both languages, and `./start terminal` against a scratch Docker app (not
   the owner's): `q`, Ctrl+C, a resize, piped, `SIGTERM`/`SIGHUP`/`SIGINT` to `./start`, its client killed, its window
   closed, another run in the same container left alone; the README's command with its client killed or hung up (the
-  app gone about 2.7 s later). `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
+  app gone about 2.7 s later, with the first constants). After the second test run, the quarter (one, a range of two
+  and of three) and the help at 60×15, 60×20, 66×20, 72×20, 80×24, 100×30 and 120×40 in both languages and in ASCII,
+  no text cut but a name; with the patient constants an idle app asked the device attributes every ~10 s, and ended
+  32 s after its terminal stopped answering. `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
   silence as above where the terminal answers the device attributes.
 - **Tests:** `TerminalSessionTest`, `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session
   1); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
   ASCII: exactly the rows, no line wider; only ASCII and Cyrillic in ASCII on every screen in both languages; the
-  panel, the comparisons and their narrowest fit, the columns given up at 60×15, the help's keys and scroll, the
-  scroll, too small, without colour), `AppTerminalTest` (unit: the input ended, a terminal that stops answering, one
-  that never answered), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
+  panel, the comparisons and their narrowest fit, the columns given up at 60×15, the help's keys and scroll and its
+  wrapping, the quarter at 60 columns and scrolled whole in a short window, the scroll, too small, without colour),
+  `NothingCutTest` (every screen, at each cursor and scroll, at 60×15, 66×20, 72×20, 80×24, 100×30 and 120×40, uk and
+  en, Unicode and ASCII: no `…`/`...` but at the end of a name), `StyleTest` (unit: wrapping running text),
+  `AppTerminalTest` (unit: the input ended, a terminal that stops answering, one that never answered, the patient
+  defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
   `r`, the chart, the picker, the help, quitting, the terminal restored, an exception).

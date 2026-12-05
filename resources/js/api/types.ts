@@ -2579,32 +2579,38 @@ export interface IntegrationUser {
 /** Where PryTax runs, which decides how Claude starts its server. */
 export type IntegrationContext = 'desktop' | 'local' | 'docker' | 'server';
 
-/** The organization's Claude integration (`organization/integrations/claude`), off until an owner turns it on. */
-export interface ClaudeIntegration {
-    kind: 'claude';
+/** What every integration of the organization has: off until an owner turns it on; who and when; its access. */
+export interface IntegrationState {
+    kind: 'claude' | 'terminal';
     enabled: boolean;
     enabled_at: DateTimeString | null;
     enabled_by: IntegrationUser | null;
     disabled_at: DateTimeString | null;
     disabled_by: IntegrationUser | null;
-    /** The user chosen to read as, or null: the one who turned it on. */
+    /** The user chosen to act as, or null: the one who turned it on. */
     acting_user_id: number | null;
     acting_user: IntegrationUser | null;
-    /** The ФОП Claude sees, or null: every one. */
+    /** The ФОП it sees, or null: every one. */
     profile_ids: number[] | null;
-    /** Whether Claude may change data too (api-write), which an owner allows; who and when. */
+    /** Whether it may change data too, which an owner allows; who and when. */
     writes_enabled: boolean;
     writes_enabled_at: DateTimeString | null;
     writes_enabled_by: IntegrationUser | null;
+    last_used_at: DateTimeString | null;
+    /** Claude's last tool, or the terminal's last command (`prytax:terminal`). */
+    last_tool: string | null;
+    context: IntegrationContext;
+}
+
+/** The organization's Claude integration (`organization/integrations/claude`), off until an owner turns it on. */
+export interface ClaudeIntegration extends IntegrationState {
+    kind: 'claude';
     /** The key's last 4 characters, or null before it has one. */
     key_hint: string | null;
     key_created_at: DateTimeString | null;
     last_connected_at: DateTimeString | null;
     /** Claude's client when it last connected: `claude-code`, `claude-ai` (Claude Desktop), and its version. */
     last_client: { name?: string; version?: string } | null;
-    last_used_at: DateTimeString | null;
-    last_tool: string | null;
-    context: IntegrationContext;
     /** Whether this computer is the person's own, whose Claude configs can be probed. */
     probe_available: boolean;
 }

@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { api } from '@/api/client';
 import type { Paginated } from '@/api/types';
-import AccordionGroup from '@/components/form/AccordionGroup.vue';
-import ReadRow from '@/components/form/ReadRow.vue';
-import SelectField from '@/components/form/SelectField.vue';
 import SwitchCard from '@/components/form/SwitchCard.vue';
 import SubScreen from '@/components/layout/SubScreen.vue';
+import IntegrationAccess from '@/components/settings/IntegrationAccess.vue';
 import ConfirmSheet from '@/components/ui/ConfirmSheet.vue';
 import Icon from '@/components/ui/Icon.vue';
 import LoadState from '@/components/ui/LoadState.vue';
@@ -15,19 +13,17 @@ import SegmentedControl from '@/components/ui/SegmentedControl.vue';
 import SideNote from '@/components/ui/SideNote.vue';
 import { provideAccordion } from '@/composables/useAccordion';
 import { useClaudeIntegration } from '@/composables/useClaudeIntegration';
-import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { t } from '@/i18n';
 import { kyivFullDate } from '@/utils/backups';
 import { errorMessage } from '@/utils/errors';
 import { connectedLine, nearMoment, probeText, switchedLine, writesLine } from '@/utils/integrations';
-import { roleName } from '@/utils/statuses';
 
 /**
- * Інтеграції (builds.md §7): the organization's integrations, now Claude, for its owners. Claude is off until one turns
- * it on, which records who and when; it only reads until one allows changes too (asked first; who and when shown).
- * While it's on: Доступ (the user it reads as, the one who turned it on by default;
- * the ФОП it sees, all by default), Підключення (`claude mcp add …` for Claude Code, the JSON for Claude Desktop, to
+ * Інтеграції (builds.md §7): the organization's integrations, now Claude, for its owners. Claude is off until one turns it on, which records who and when; it
+ * only reads until one allows changes too (asked first; who and when shown). While it's on: Доступ
+ * (`IntegrationAccess`: the user it reads as, the one who turned it on by default; the ФОП it sees, all by default),
+ * Підключення (`claude mcp add …` for Claude Code, the JSON for Claude Desktop, to
  * copy, with the key, and a new key, which stops the old one), and Стан (Claude's last connection and call, and, on
  * the person's own computer, a probe of its Claude configs). Turning it off and a new key ask first.
  */
@@ -37,11 +33,7 @@ interface OrganizationUser {
     roles: string[];
 }
 
-/** The «who turned it on» choice of the acting user, which the API stores as null. */
-const ENABLER = 0;
-
 const accordion = provideAccordion();
-const { profiles } = useCurrentProfile();
 const { integration, error, loading, reload, connection, probe, busy, failure, configure, rekey, runProbe } = useClaudeIntegration();
 const { data: users } = useLoader(async (signal) => (await api.get<Paginated<OrganizationUser>>('users', { page: { size: 100 } }, signal)).data, []);
 
@@ -88,56 +80,9 @@ async function disableConfirmed(): Promise<void> {
 }
 
 /* Доступ */
-const form = reactive({ acting_user_id: ENABLER as number | null, mode: 'all' as 'all' | 'chosen', profile_ids: [] as number[] });
-const MODES = computed(() => [
-    { value: 'all' as const, label: t('settings.integrations.profilesAll') },
-    { value: 'chosen' as const, label: t('settings.integrations.profilesChosen') },
-]);
+const accessFailure = computed(() => (busy.value === null ? failureText.value : null));
 
-const userOptions = computed(() => [
-    { value: ENABLER, label: t('settings.integrations.whoEnabled', { name: integration.value?.enabled_by?.name ?? '—' }) },
-    ...(users.value ?? []).map((user) => ({ value: user.id, label: `${user.name} · ${user.roles.map(roleName).join(', ')}` })),
-]);
-
-const actingUserText = computed(() => {
-    const chosen = integration.value?.acting_user_id;
-
-    return chosen === null || chosen === undefined
-        ? t('settings.integrations.whoEnabled', { name: integration.value?.enabled_by?.name ?? '—' })
-        : (userOptions.value.find((option) => option.value === chosen)?.label ?? integration.value?.acting_user?.name ?? '—');
-});
-
-const profilesText = computed(() => (integration.value?.profile_ids
-    ? t('settings.integrations.profilesChosenCount', { count: integration.value.profile_ids.length })
-    : t('settings.integrations.profilesAll')));
-
-const noneChosen = computed(() => form.mode === 'chosen' && form.profile_ids.length === 0);
-const accessError = computed(() => (noneChosen.value ? t('settings.integrations.noneChosen') : busy.value === null ? failureText.value : null));
-
-function openAccess(): void {
-    form.acting_user_id = integration.value?.acting_user_id ?? ENABLER;
-    form.mode = integration.value?.profile_ids ? 'chosen' : 'all';
-    form.profile_ids = [...(integration.value?.profile_ids ?? [])];
-}
-
-function toggleProfile(id: number): void {
-    form.profile_ids = form.profile_ids.includes(id) ? form.profile_ids.filter((item) => item !== id) : [...form.profile_ids, id];
-}
-
-async function saveAccess(): Promise<void> {
-    if (noneChosen.value) {
-        return;
-    }
-
-    const saved = await configure({
-        acting_user_id: form.acting_user_id === ENABLER ? null : form.acting_user_id,
-        profile_ids: form.mode === 'chosen' ? form.profile_ids : null,
-    });
-
-    if (saved) {
-        accordion.open.value = null;
-    }
-}
+const saveAccess = (fields: { acting_user_id: number | null; profile_ids: number[] | null }) => configure(fields);
 
 /* Підключення */
 const client = ref<'code' | 'desktop'>('code');
@@ -210,35 +155,16 @@ async function rekeyConfirmed(): Promise<void> {
                 </section>
 
                 <template v-if="integration.enabled">
-                    <AccordionGroup
+                    <IntegrationAccess
                         id="access"
-                        :title="t('settings.integrations.accessGroup')"
+                        :integration="integration"
+                        :users="users"
                         :saving="busy === 'access'"
-                        :error="accessError"
-                        @open="openAccess"
-                        @save="saveAccess"
-                    >
-                        <ReadRow :label="t('settings.integrations.actingUser')" :value="actingUserText" />
-                        <ReadRow :label="t('settings.integrations.profiles')" :value="profilesText" />
-                        <template #edit>
-                            <SelectField
-                                v-model="form.acting_user_id"
-                                :label="t('settings.integrations.actingUser')"
-                                :options="userOptions"
-                                :hint="t('settings.integrations.actingUserHint')"
-                            />
-                            <div class="flex flex-col gap-1.5">
-                                <span class="text-13 font-medium text-ink-2">{{ t('settings.integrations.profiles') }}</span>
-                                <SegmentedControl v-model="form.mode" :label="t('settings.integrations.profiles')" :options="MODES" />
-                            </div>
-                            <div v-if="form.mode === 'chosen'" class="flex flex-col gap-1">
-                                <label v-for="item in profiles" :key="item.id" class="flex min-h-11 items-center gap-3">
-                                    <input type="checkbox" class="size-5 accent-accent" :checked="form.profile_ids.includes(item.id)" @change="toggleProfile(item.id)">
-                                    <span class="truncate text-15">{{ item.full_name }}</span>
-                                </label>
-                            </div>
-                        </template>
-                    </AccordionGroup>
+                        :failure="accessFailure"
+                        :acting-user-label="t('settings.integrations.actingUser')"
+                        :acting-user-hint="t('settings.integrations.actingUserHint')"
+                        :save="saveAccess"
+                    />
 
                     <section :aria-label="t('settings.integrations.connectionGroup')" class="flex flex-col gap-3 rounded-card border border-line bg-surface px-4 pt-3 pb-4">
                         <h2 class="m-0 flex min-h-10 items-center text-16 font-semibold">{{ t('settings.integrations.connectionGroup') }}</h2>

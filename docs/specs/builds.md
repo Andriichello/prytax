@@ -755,7 +755,10 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   earlier») and the span just before («до попереднього періоду», «vs previous period»), the percent and the amount, or
   the percent alone where both don't fit beside the label (only where the overview has every quarter of it and the
   selection has none in progress), the cursor's year's cap (a bar, the
-  percent, what is left), the amounts received per currency, the deadlines ahead and overdue. **Quarter**
+  percent, what is left), the amounts received per currency, the deadlines ahead and overdue (at most four, then «і ще
+  2», "and 2 more"). Where the panel is taller than the window, it fits on purpose: the chart gets lower first (from 7
+  or 5 rows down to 2), then what was received is left out, then the cap, the chart and the comparisons, and at last
+  the deadlines are cut, with the line saying how many more there are (never part of a list without it). **Quarter**
   (`QuarterScreen`; a range lists every quarter's receipts, the declaration is the last one's): the period, the
   status, what is left to pay, its dates; the declaration as the form has it (the last column in bold), ЄСВ, the cap,
   what is left of each tax, the deadlines; the receipts (date, amount, currency, NBU rate, UAH, from whom), scrolled,
@@ -768,7 +771,9 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   receipts give up the NBU rate, then the currency's column (put beside the amount), where «from whom» wouldn't get 12
   columns, and only the name is cut with `…`, in a column at least as wide as its heading or left out. Where fewer
   than five receipts would show under the declaration (a short window), the whole body scrolls as one (header and
-  footer fixed), its last line saying which receipts are in view, or how many are below («Надходження нижче: 10»).
+  footer fixed), without the blank lines between its blocks, its last line saying which receipts are in view and
+  whether it goes on below the window («Надходження 1–8 / 10 · далі нижче», «Далі нижче · надходжень: 10», «Далі
+  нижче»; "More below"), and empty once its end is in view without receipts («Надходжень немає.» is said once).
   The panel's deadlines wrap under their label the same way, and the help wraps a description under its own column. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
   (`HelpScreen`): every key below, by screen (the picker's when there are several ФОП), scrolled with ↑/↓, k/j,
   PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window.
@@ -801,12 +806,16 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   is `-icanon -isig -echo -ixon` (Ctrl+S doesn't stop the output). **The terminal gone:** the app ends by itself (129)
   when its input ends or fails, and, when the terminal answered the device attributes (`ESC [ c`) at start, when it
   stops answering them: after 10 s without any input it is asked (`AppTerminal::PROBE_AFTER`; an idle app asks about
-  every 10 s), and 30 s without an answer end it (`GIVE_UP_AFTER`), so a slow link or a busy machine is never taken
-  for a terminal gone (it was 1 s and 2 s, and answers 2–2.5 s late ended the app). It is the last resort, for a run
+  every 10 s), and asked again every 10 s while nothing comes, so one lost answer is made up for by the next; the ask
+  made after 30 s of silence (`GIVE_UP_AFTER`) is the last, and 5 s more without an answer (`ANSWER_WITHIN`) end it,
+  about 35 s after the terminal was last heard. A slow link or a busy machine is never taken for a terminal gone (it
+  was 1 s and 2 s, and answers 2–2.5 s late ended the app; then one ask and 30 s, and one lost answer ended a live
+  app). Any answer, also one later than the 0.3 s start-up wait, marks the terminal as one that answers. It is the last resort, for a run
   left without its window outside `./start terminal`, which stops its own run at once on a signal. That is what notices
   a `docker exec` whose client was killed or whose window was closed (the README's one-line command, or `./start`
   itself killed): Docker keeps the container's pseudo-terminal open, so neither an end of input nor a hangup comes,
-  and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never given up on.
+  and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never asked again
+  nor given up on.
 - **`./start terminal [options]`** (bash): when the local app runs, `docker compose --env-file .env.docker.local exec`
   with `-e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII`, `-T` when stdin or stdout
   isn't a terminal, `app php artisan prytax:terminal "$@"`; when it doesn't run, it says to run `./start` first. Not
@@ -828,15 +837,22 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   app gone about 2.7 s later, with the first constants). After the second test run, the quarter (one, a range of two
   and of three) and the help at 60×15, 60×20, 66×20, 72×20, 80×24, 100×30 and 120×40 in both languages and in ASCII,
   no text cut but a name; with the patient constants an idle app asked the device attributes every ~10 s, and ended
-  32 s after its terminal stopped answering. `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
+  32 s after its terminal stopped answering. After the third test run, the panel at 100×20, 110×24, 110×30, 120×30
+  and 120×40 in both languages, one quarter and a range of three, ФОП 1 and 4 (every deadline listed, or the line
+  saying how many more); the short quarter at 60×15 and 60×20 (ASCII too); and the terminal gone: a terminal silent
+  for 20 s and answering again stays (asked 5, answered 3), one silent for good ends with 129 about 35 s after it was
+  last heard (asked 4), one answering 1.5 s late is asked every ~11 s and stays, one that never answers is asked once
+  and stays. `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
   silence as above where the terminal answers the device attributes.
 - **Tests:** `TerminalSessionTest`, `OverviewDataTest`, `QuarterDataTest`, `TerminalTest`, `DeclarationTest` (session
   1); `CellsTest`, `ThemeTest` (unit), `ScreensTest` (every screen at 120×40, 80×24, 200×50 and 60×15, Unicode and
   ASCII: exactly the rows, no line wider; only ASCII and Cyrillic in ASCII on every screen in both languages; the
-  panel, the comparisons and their narrowest fit, the columns given up at 60×15, the help's keys and scroll and its
-  wrapping, the quarter at 60 columns and scrolled whole in a short window, the scroll, too small, without colour),
+  panel, the comparisons and their narrowest fit, the panel at every height from 15 to 40 rows, the columns given up at 60×15, the help's keys and scroll and its
+  wrapping, the quarter at 60 columns and scrolled whole in a short window (saying it goes on below, without blank
+  lines, «no receipts» once), the scroll, too small, without colour),
   `NothingCutTest` (every screen, at each cursor and scroll, at 60×15, 66×20, 72×20, 80×24, 100×30 and 120×40, uk and
   en, Unicode and ASCII: no `…`/`...` but at the end of a name), `StyleTest` (unit: wrapping running text),
-  `AppTerminalTest` (unit: the input ended, a terminal that stops answering, one that never answered, the patient
-  defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
+  `AppTerminalTest` (unit: the input ended, a lost answer made up for by the next ask, a terminal that stops
+  answering asked three times before it is gone, a first answer later than the start-up wait, one that never
+  answered, the patient defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until
   `r`, the chart, the picker, the help, quitting, the terminal restored, an exception).

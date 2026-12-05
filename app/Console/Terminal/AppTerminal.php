@@ -14,10 +14,12 @@ use Throwable;
  * the query is followed by a request for the device attributes, which every terminal answers, so a terminal that
  * doesn't know the query is not waited for long, and its answer never reaches the app as keys.
  *
- * It also tells when the terminal is gone: its input ended or failed (`gone`), or, for a terminal that answered the
- * device attributes at start, it stopped answering them (`alive()`): a `docker exec` keeps the container's
- * pseudo-terminal open after its client was killed or its window closed, so neither an end of input nor a hangup ever
- * comes there, and only the silence tells.
+ * It also tells when the terminal is gone: its input ended or failed (`gone`), or, for a terminal that answers the
+ * device attributes (at start, or any time later: a slow link's answer comes after the start-up wait), it stopped
+ * answering them (`alive()`): while it is silent it is asked again and again, and it is gone only after a long
+ * silence with neither a key nor an answer. A `docker exec` keeps the container's pseudo-terminal open after its
+ * client was killed or its window closed, so neither an end of input nor a hangup ever comes there, and only the
+ * silence tells.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -25,21 +27,30 @@ use Throwable;
 class AppTerminal extends Terminal
 {
     /**
-     * How long the terminal may stay silent (no key, no answer) before it is asked for its device attributes, in
-     * seconds: an idle app asks about this often.
+     * How long the terminal may stay silent (no key, no answer) before it is asked for its device attributes, and
+     * then how often it is asked again while it stays silent, in seconds: an idle app asks about this often, and a
+     * lost answer is made up for by the next.
      *
      * @var float
      */
     public const float PROBE_AFTER = 10.0;
 
     /**
-     * How long an answer to the device attributes is waited for before the terminal counts as gone, in seconds: a
-     * slow link or a busy machine answers well within it. It is the last resort for a process left without its
-     * window (`./start terminal` stops its own run at once on a signal).
+     * How long the terminal may stay silent before it is asked for the last time, in seconds: when that ask isn't
+     * answered either (`ANSWER_WITHIN`), the terminal counts as gone. A slow link or a busy machine answers one of
+     * the asks well within it. It is the last resort for a process left without its window (`./start terminal`
+     * stops its own run at once on a signal).
      *
      * @var float
      */
     public const float GIVE_UP_AFTER = 30.0;
+
+    /**
+     * How long the answer to the last ask is waited for, in seconds.
+     *
+     * @var float
+     */
+    public const float ANSWER_WITHIN = 5.0;
 
     /**
      * The measured columns and rows, or null before measuring.
@@ -56,7 +67,7 @@ class AppTerminal extends Terminal
     public bool $gone = false;
 
     /**
-     * Whether the terminal answered the device attributes (`ESC [ c`) at start, so its silence later means it's gone.
+     * Whether the terminal ever answered the device attributes (`ESC [ c`), so its silence later means it's gone.
      *
      * @var bool
      */
@@ -77,7 +88,8 @@ class AppTerminal extends Terminal
     protected float $heard;
 
     /**
-     * When the device attributes were last asked while nothing came, or null.
+     * When the device attributes were last asked while nothing came, or null; an ask before the terminal was last
+     * heard doesn't count.
      *
      * @var float|null
      */
@@ -89,8 +101,9 @@ class AppTerminal extends Terminal
      * @param float $timeout How long a read waits for a key, in seconds, before it gives up with an empty string.
      * @param resource $input The terminal's input.
      * @param resource $output The terminal's output, for the queries.
-     * @param float $probeAfter How long the terminal may stay silent before it is asked for its device attributes.
-     * @param float $giveUpAfter How long an answer is waited for before the terminal counts as gone.
+     * @param float $probeAfter How long the terminal may stay silent before it is asked (again) for its device attributes.
+     * @param float $giveUpAfter How long the terminal may stay silent before it is asked for the last time.
+     * @param float $answerWithin How long the answer to the last ask is waited for.
      */
     public function __construct(
         public float $timeout = 0.25,
@@ -98,6 +111,7 @@ class AppTerminal extends Terminal
         protected mixed $output = STDOUT,
         public float $probeAfter = self::PROBE_AFTER,
         public float $giveUpAfter = self::GIVE_UP_AFTER,
+        public float $answerWithin = self::ANSWER_WITHIN,
     ) {
         parent::__construct();
         $this->heard = microtime(true);
@@ -140,15 +154,18 @@ class AppTerminal extends Terminal
             return '';
         }
 
+        // Any answer to the device attributes, also one later than the start-up wait, tells that the terminal answers
+        $this->answers = $this->answers || (bool) preg_match('/\e\[\?[0-9;]*c/', $input);
         $this->heard = microtime(true);
 
         return $input;
     }
 
     /**
-     * Tell if the terminal is still there: its input hasn't ended and, when it answered the device attributes at
-     * start, it answers them still. Call it between reads: after a silence of `probeAfter` it asks them, and the
-     * terminal is gone when nothing came `giveUpAfter` later.
+     * Tell if the terminal is still there: its input hasn't ended and, when it ever answered the device attributes, it
+     * answers them still. Call it between reads: after a silence of `probeAfter` it asks them, and again every
+     * `probeAfter` while nothing comes; the ask made after a silence of `giveUpAfter` is the last, and the terminal
+     * is gone when nothing came `answerWithin` after it.
      *
      * @return bool
      */
@@ -164,21 +181,30 @@ class AppTerminal extends Terminal
             return true;
         }
 
-        if ($this->probed === null || $this->probed < $this->heard) {
+        $asked = $this->probed !== null && $this->probed >= $this->heard;
+
+        if ($asked && $this->wasLastAsk() && $now - $this->probed >= $this->answerWithin) {
+            $this->gone = true;
+        } elseif (!$asked || (!$this->wasLastAsk() && $now - $this->probed >= $this->probeAfter)) {
             $this->probed = $now;
 
             if (@fwrite($this->output, "\e[c") === false || !@fflush($this->output)) {
                 $this->gone = true;
             }
-
-            return !$this->gone;
-        }
-
-        if ($now - $this->probed >= $this->giveUpAfter) {
-            $this->gone = true;
         }
 
         return !$this->gone;
+    }
+
+    /**
+     * Tell if the latest ask, made since the terminal was last heard, was the last one: made after a silence of
+     * `giveUpAfter`.
+     *
+     * @return bool
+     */
+    protected function wasLastAsk(): bool
+    {
+        return $this->probed !== null && $this->probed - $this->heard >= $this->giveUpAfter;
     }
 
     /**
@@ -231,9 +257,11 @@ class AppTerminal extends Terminal
             return $this->timeout;
         }
 
-        $due = $this->probed === null || $this->probed < $this->heard
-            ? $this->heard + $this->probeAfter
-            : $this->probed + $this->giveUpAfter;
+        $due = match (true) {
+            $this->probed === null || $this->probed < $this->heard => $this->heard + $this->probeAfter,
+            $this->wasLastAsk() => $this->probed + $this->answerWithin,
+            default => $this->probed + $this->probeAfter,
+        };
 
         return max(0.05, $due - microtime(true));
     }

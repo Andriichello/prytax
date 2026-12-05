@@ -7,6 +7,7 @@ use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\Chart;
+use PryTax\Console\Terminal\OverviewScreen;
 use PryTax\Console\Terminal\Style;
 use PryTax\Console\Terminal\TerminalApp;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -252,20 +253,60 @@ class ScreensTest extends TestCase
         $app = $this->app(120, 40);
         $panel = implode("\n", $this->text($app->frame()));
 
-        $this->assertStringNotContainsString('До року раніше', $panel);
+        $this->assertStringNotContainsString('до того ж періоду торік', $panel);
 
         $app->cursor = 1;
+        $app->size = [200, 50];
         $panel = str_replace("\u{202F}", ' ', implode("\n", $this->text($app->frame())));
 
         // III кв. 2026: 1 750 000 against 700 000 a year earlier, and 1 500 000 the quarter before
-        $this->assertMatchesRegularExpression('/До року раніше[\s│]+\+150\.0 % · \+1 050 000\.00/u', $panel);
-        $this->assertMatchesRegularExpression('/До попередніх[\s│]+\+16\.7 % · \+250 000\.00/u', $panel);
+        $this->assertMatchesRegularExpression('/до того ж періоду торік[\s│]+\+150\.0 % · \+1 050 000\.00/u', $panel);
+        $this->assertMatchesRegularExpression('/до попереднього періоду[\s│]+\+16\.7 % · \+250 000\.00/u', $panel);
 
         $app->cursor = 7;
         $panel = implode("\n", $this->text($app->frame()));
 
-        $this->assertStringNotContainsString('До року раніше', $panel);
-        $this->assertStringNotContainsString('До попередніх', $panel);
+        $this->assertStringNotContainsString('до того ж періоду торік', $panel);
+        $this->assertStringNotContainsString('до попереднього періоду', $panel);
+    }
+
+    /**
+     * Test that the comparisons say plainly what they compare, and in the narrowest panel each fits on its line, with
+     * the percent alone where the amount doesn't fit beside it.
+     *
+     * @param string $locale
+     * @param string $yearAgo
+     * @param string $before
+     *
+     * @return void
+     */
+    #[DataProvider('comparisons')]
+    public function testFitsTheComparisonsInTheNarrowestPanel(string $locale, string $yearAgo, string $before): void
+    {
+        App::setLocale($locale);
+        $app = $this->app(120, 40);
+        $app->cursor = 1;
+        $frame = $this->text($app->frame());
+        $panel = implode("\n", array_map(fn (string $line) => preg_replace('/^.*│ /u', '', $line), $frame));
+
+        $this->assertSame(OverviewScreen::PANEL_WIDTH[0], max(array_map(fn (string $line) => mb_strwidth(preg_replace('/^.*│ /u', '', $line)), array_slice($frame, 2, 30))));
+
+        $this->assertMatchesRegularExpression('/' . preg_quote($yearAgo, '/') . ' +\+150\.0 ?%$/mu', $panel);
+        $this->assertMatchesRegularExpression('/' . preg_quote($before, '/') . ' +\+16\.7 ?%$/mu', $panel);
+        $this->assertStringNotContainsString('…', $panel);
+    }
+
+    /**
+     * Get the languages with their comparisons' labels.
+     *
+     * @return array<string, array{0: string, 1: string, 2: string}>
+     */
+    public static function comparisons(): array
+    {
+        return [
+            'Ukrainian' => ['uk', 'до того ж періоду торік', 'до попереднього періоду'],
+            'English' => ['en', 'vs a year earlier', 'vs previous period'],
+        ];
     }
 
     /**

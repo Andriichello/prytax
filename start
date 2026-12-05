@@ -18,19 +18,30 @@ key=LOCAL
 usage() {
     cat <<'TEXT'
 Usage: ./start
+       ./start terminal [options]
 
 Starts your local PryTax in Docker on SQLite, at http://localhost:8090: the web app, its queue worker and its
 scheduler, as one person's installation (its first visit chooses the password). Its settings (.env.docker.local), its
 containers and its data (the prytax-local project's volume) are its own, so ./prytax's development never touches
 them. Then: an ngrok tunnel for a phone, the logs, or stopping it. ./prytax does more (the desktop app, the tools).
+
+./start terminal shows the local app's quarters and taxes full-screen in this terminal (prytax:terminal, read-only),
+once ./start runs it. Its options are the command's: --profile=<id or part of a name>, --locale=uk|en,
+--theme=auto|light|dark, --ascii, --json; NO_COLOR, PRYTAX_TERMINAL_THEME and PRYTAX_TERMINAL_ASCII reach it too.
 TEXT
 }
+
+terminal=''
 
 case "${1:-}" in
     '') ;;
     -h | --help)
         usage
         exit 0
+        ;;
+    terminal)
+        terminal=1
+        shift
         ;;
     *)
         usage >&2
@@ -95,6 +106,25 @@ foreground() {
 if ! docker compose version >/dev/null 2>&1; then
     echo "Docker with its compose plugin isn't installed: https://docs.docker.com/get-docker/" >&2
     exit 1
+fi
+
+# ./start terminal: prytax:terminal in the running local app's container, with the terminal's settings, and without a
+# terminal of its own when this one isn't (piped: the plain table, or --json)
+if [ -n "$terminal" ]; then
+    if [ ! -f "$file" ] || ! docker compose --env-file "$file" ps --status running --services 2>/dev/null | grep -qx app; then
+        echo "The local app doesn't run: run ./start first, then ./start terminal." >&2
+        exit 1
+    fi
+
+    no_tty=()
+
+    if [ ! -t 0 ] || [ ! -t 1 ]; then
+        no_tty=(-T)
+    fi
+
+    exec docker compose --env-file "$file" exec "${no_tty[@]}" \
+        -e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII \
+        app php artisan prytax:terminal "$@"
 fi
 
 # The settings: the example's SQLite ones, with a key, a file, a port and a compose project of their own, which every

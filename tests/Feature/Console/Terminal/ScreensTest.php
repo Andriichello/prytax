@@ -436,8 +436,9 @@ class ScreensTest extends TestCase
     }
 
     /**
-     * Test that where fewer than five receipts would fit under the declaration, the whole body scrolls as one, and
-     * its last line says which receipts are in view.
+     * Test that where fewer than five receipts would fit under the declaration, the whole body scrolls as one, without
+     * the blank lines between its blocks, and its last line says which receipts are in view and whether it goes on
+     * below the window.
      *
      * @return void
      */
@@ -450,7 +451,8 @@ class ScreensTest extends TestCase
         $frame = $this->text($app->frame());
 
         $this->assertStringContainsString('III кв. 2026', $frame[2]);
-        $this->assertSame('Надходження нижче: 10', trim($frame[13]));
+        $this->assertNotContains('', array_map(trim(...), array_slice($frame, 2, 12)));
+        $this->assertSame('Далі нижче · надходжень: 10', trim($frame[13]));
 
         $app->handle(Key::END[0]);
         $frame = $this->text($app->frame());
@@ -460,12 +462,44 @@ class ScreensTest extends TestCase
 
         $app->handle(Key::UP);
         $app->handle(Key::UP);
-        $this->assertSame('Надходження 1–8 / 10', trim($this->text($app->frame())[13]));
+        $this->assertSame('Надходження 1–8 / 10 · далі нижче', trim($this->text($app->frame())[13]));
 
+        App::setLocale('en');
+        $app->handle(Key::HOME[0]);
+        $this->assertSame('More below · receipts: 10', trim($this->text($app->frame())[13]));
+
+        // Where the declaration and five receipts fit, the layout keeps its blank lines
+        App::setLocale('uk');
         $app->size = [80, 40];
         $frame = $this->text($app->frame());
         $this->assertContains(' Надходження', $frame);
+        $this->assertContains('', array_map(trim(...), array_slice($frame, 2, 6)));
         $this->assertStringContainsString('11.07.2026', implode("\n", $frame));
+    }
+
+    /**
+     * Test that a quarter without receipts, scrolled whole in a short window, says so once, and its last line says
+     * the body goes on below until its end is in view.
+     *
+     * @return void
+     */
+    public function testSaysOnceThatAShortQuarterHasNoReceipts(): void
+    {
+        $app = $this->app(60, 15);
+        $app->quarters = ['2026-3' => [...$this->quarterFixture(2026, 3), 'receipts' => []]];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $frame = $this->text($app->frame());
+
+        $this->assertSame('Далі нижче', trim($frame[13]));
+        $this->assertStringNotContainsString('Надходжень немає.', implode("\n", $frame));
+
+        $app->handle(Key::END[0]);
+        $frame = $this->text($app->frame());
+
+        $this->assertSame(1, substr_count(implode("\n", $frame), 'Надходжень немає.'));
+        $this->assertSame('Надходжень немає.', trim($frame[12]));
+        $this->assertSame('', trim($frame[13]));
     }
 
     /**

@@ -5,6 +5,7 @@ import type { Paginated } from '@/api/types';
 import SwitchCard from '@/components/form/SwitchCard.vue';
 import SubScreen from '@/components/layout/SubScreen.vue';
 import IntegrationAccess from '@/components/settings/IntegrationAccess.vue';
+import TerminalIntegrationCard from '@/components/settings/TerminalIntegrationCard.vue';
 import ConfirmSheet from '@/components/ui/ConfirmSheet.vue';
 import Icon from '@/components/ui/Icon.vue';
 import LoadState from '@/components/ui/LoadState.vue';
@@ -20,7 +21,8 @@ import { errorMessage } from '@/utils/errors';
 import { connectedLine, nearMoment, probeText, switchedLine, writesLine } from '@/utils/integrations';
 
 /**
- * Інтеграції (builds.md §7): the organization's integrations, now Claude, for its owners. Claude is off until one turns it on, which records who and when; it
+ * Інтеграції (builds.md §7, §8): the organization's integrations, Claude and, under it, the terminal
+ * (`TerminalIntegrationCard`), for its owners. Claude is off until one turns it on, which records who and when; it
  * only reads until one allows changes too (asked first; who and when shown). While it's on: Доступ
  * (`IntegrationAccess`: the user it reads as, the one who turned it on by default; the ФОП it sees, all by default),
  * Підключення (`claude mcp add …` for Claude Code, the JSON for Claude Desktop, to
@@ -214,6 +216,8 @@ async function rekeyConfirmed(): Promise<void> {
                 </template>
             </template>
         </LoadState>
+
+        <TerminalIntegrationCard :users="users" />
 
         <ConfirmSheet
             v-model:open="disableOpen"

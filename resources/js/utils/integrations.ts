@@ -1,4 +1,4 @@
-import type { ClaudeIntegration, ClaudeProbeStatus } from '@/api/types';
+import type { ClaudeIntegration, ClaudeProbeStatus, IntegrationContext, IntegrationState, TerminalIntegration } from '@/api/types';
 import { t } from '@/i18n';
 import { kyivFullDate, kyivTime, relativeDay } from '@/utils/backups';
 
@@ -20,7 +20,7 @@ export function nearMoment(timestamp: string | null | undefined): string {
 }
 
 /** Who turned the integration on or off, and when, or null before anyone did. */
-export function switchedLine(integration: ClaudeIntegration): string | null {
+export function switchedLine(integration: IntegrationState): string | null {
     const [at, by] = integration.enabled ? [integration.enabled_at, integration.enabled_by] : [integration.disabled_at, integration.disabled_by];
 
     if (!at) {
@@ -32,8 +32,8 @@ export function switchedLine(integration: ClaudeIntegration): string | null {
     return integration.enabled ? t('settings.integrations.enabledLine', values) : t('settings.integrations.disabledLine', values);
 }
 
-/** Who allowed Claude to change data, and when, or null while it only reads. */
-export function writesLine(integration: ClaudeIntegration): string | null {
+/** Who allowed the integration to change data, and when, or null while it only reads. */
+export function writesLine(integration: IntegrationState): string | null {
     const at = integration.writes_enabled_at;
 
     return integration.writes_enabled && at
@@ -66,4 +66,21 @@ export function probeText(status: ClaudeProbeStatus): string {
         default:
             return t('settings.integrations.probeNoConfig');
     }
+}
+
+/** Whether the terminal's card is shown: not in the desktop app, which has no terminal of its own. */
+export function showsTerminal(context: IntegrationContext): boolean {
+    return context !== 'desktop';
+}
+
+/** How the terminal is started where PryTax runs: `./start terminal` beside the Docker app, artisan elsewhere. */
+export function terminalCommand(context: IntegrationContext): string {
+    return context === 'docker' ? './start terminal' : 'php artisan prytax:terminal';
+}
+
+/** When the terminal was last run, and with which command, or that it never was. */
+export function lastRunLine(integration: TerminalIntegration): string {
+    return integration.last_used_at
+        ? t('settings.integrations.terminal.lastRun', { command: integration.last_tool ?? '', when: nearMoment(integration.last_used_at) })
+        : t('settings.integrations.terminal.neverRun');
 }

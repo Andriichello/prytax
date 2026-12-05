@@ -2615,6 +2615,11 @@ export interface ClaudeIntegration extends IntegrationState {
     probe_available: boolean;
 }
 
+/** The organization's terminal integration (`organization/integrations/terminal`): no key, it runs inside the app. */
+export interface TerminalIntegration extends IntegrationState {
+    kind: 'terminal';
+}
+
 /** How Claude starts the server (`organization/integrations/claude/connection`), with the key, while it's on. */
 export interface ClaudeConnection {
     context: IntegrationContext;

@@ -278,7 +278,8 @@ final class SelectionPanel
     }
 
     /**
-     * Get the selected quarters' deadlines from today on, and the overdue ones, soonest first.
+     * Get the selected quarters' deadlines from today on, and the overdue ones, soonest first, each wrapped under its
+     * label where the panel is narrow.
      *
      * @param list<array<string, mixed>> $chosen
      * @param int $width
@@ -293,15 +294,15 @@ final class SelectionPanel
 
         foreach ($chosen as $quarter) {
             // Within one year (the title's) a quarter is named without it, which leaves the line room
-            $name = $this->text->quarter($quarter['quarter'], $oneYear ? null : $quarter['year']);
+            $name = str_replace(' ', "\u{00A0}", $this->text->quarter($quarter['quarter'], $oneYear ? null : $quarter['year']));
 
             if ($quarter['status'] === QuarterStatus::Overdue) {
-                $items[] = [$quarter['due_at'], $this->style->color(trans('terminal.app.panel.overdue', ['quarter' => $name]), 'danger')];
+                $items[] = [$quarter['due_at'], trans('terminal.app.panel.overdue', ['quarter' => $name]), 'danger'];
             }
 
             foreach (['declaration' => 'due_declaration', 'taxes' => 'due_taxes', 'esv' => 'due_esv'] as $key => $label) {
                 if ($quarter['due'][$key] >= $today) {
-                    $items[] = [$quarter['due'][$key], trans("terminal.app.panel.$label", ['quarter' => $name])];
+                    $items[] = [$quarter['due'][$key], trans("terminal.app.panel.$label", ['quarter' => $name]), null];
                 }
             }
         }
@@ -313,8 +314,10 @@ final class SelectionPanel
             return [...$lines, trans('terminal.app.panel.nothing_due')];
         }
 
-        foreach (array_slice($items, 0, 4) as [$date, $label]) {
-            $lines[] = $this->text->date($date) . '  ' . $label;
+        // Where a deadline doesn't fit, it goes on under its label, past the date
+        foreach (array_slice($items, 0, 4) as [$date, $label, $role]) {
+            $date = $this->text->date($date);
+            array_push($lines, ...$this->style->flow([[$date . "\u{00A0}"], [' ' . $label, $role]], $width, Cells::width($date) + 2));
         }
 
         return $lines;

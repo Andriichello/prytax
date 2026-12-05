@@ -118,7 +118,9 @@ return [
             'left_to_pay' => 'до сплати :amount',
             'range' => 'Квартали :from – :to; декларація — за :quarter',
             'receipts' => 'Надходження',
-            'below' => 'Надходження нижче: :count',
+            'below' => 'Далі нижче · надходжень: :count',
+            'more_below' => 'Далі нижче',
+            'in_view_below' => ':position · далі нижче',
             'no_receipts' => 'Надходжень немає.',
             'refund' => 'повернення',
             'columns' => [

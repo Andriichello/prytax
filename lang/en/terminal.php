@@ -118,7 +118,9 @@ return [
             'left_to_pay' => ':amount left to pay',
             'range' => 'Quarters :from – :to; the declaration is :quarter\'s',
             'receipts' => 'Receipts',
-            'below' => 'Receipts below: :count',
+            'below' => 'More below · receipts: :count',
+            'more_below' => 'More below',
+            'in_view_below' => ':position · more below',
             'no_receipts' => 'No receipts.',
             'refund' => 'refund',
             'columns' => [

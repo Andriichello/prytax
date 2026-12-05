@@ -69,8 +69,8 @@ final class QuarterScreen
 
     /**
      * Get the lines of the body: the declaration fixed and the receipts scrolled under it, or, where fewer than
-     * `MIN_RECEIPTS` of them would be in view, the whole body scrolled as one above a line saying which receipts are
-     * in view.
+     * `MIN_RECEIPTS` of them would be in view, the whole body scrolled as one (without the blank lines between its
+     * blocks) above a line saying which receipts are in view and whether it goes on below the window.
      *
      * @param int $width
      * @param int $height
@@ -101,19 +101,47 @@ final class QuarterScreen
             return $this->fit([...$top, $this->style->bold($position), $header, ...$shown], $width);
         }
 
+        // Scrolled as one, the body leaves out the blank lines between its blocks, so more of it is in view
+        $top = array_values(array_filter($top, fn (string $line) => $line !== ''));
         $body = [...$top, $this->style->bold($title), $header, ...$receipts];
         $this->page = max(1, $height - 1);
         $this->offset = max(0, min($this->offset, count($body) - $this->page));
         $inView = array_slice([...array_fill(0, count($top) + 2, null), ...$numbers], $this->offset, $this->page);
+        $below = $this->offset + $this->page < count($body);
 
         return $this->fit([
             ...array_slice($body, $this->offset, $this->page),
-            $total === 0 ? $header : $this->style->bold($this->position($inView, $total)),
+            $this->style->bold($this->bottom($inView, $total, $below)),
         ], $width);
     }
 
     /**
-     * Get which receipts are in view, as `Надходження 1–5 / 10`, or how many are below when none is.
+     * Get the last line of the body scrolled as one: which receipts are in view, and whether it goes on below the
+     * window (how many receipts there are, when none is in view yet); empty when neither.
+     *
+     * @param list<int|null> $numbers The number of each receipt's line in view (null for the other lines).
+     * @param int $total
+     * @param bool $below Whether any line is below the window.
+     *
+     * @return string
+     */
+    protected function bottom(array $numbers, int $total, bool $below): string
+    {
+        if (array_filter($numbers, fn (?int $number) => $number !== null) !== []) {
+            $position = $this->position($numbers, $total);
+
+            return $below ? trans('terminal.app.quarter.in_view_below', ['position' => $position]) : $position;
+        }
+
+        if (!$below) {
+            return '';
+        }
+
+        return $total > 0 ? trans('terminal.app.quarter.below', ['count' => $total]) : trans('terminal.app.quarter.more_below');
+    }
+
+    /**
+     * Get which receipts are in view, as `Надходження 1–5 / 10` (or `Надходження 1 / 10` for one).
      *
      * @param list<int|null> $numbers The number of each receipt's line in view (null for the other lines).
      * @param int $total
@@ -124,9 +152,9 @@ final class QuarterScreen
     {
         $numbers = array_values(array_filter($numbers, fn (?int $number) => $number !== null));
 
-        return $numbers === []
-            ? trans('terminal.app.quarter.below', ['count' => $total])
-            : trans('terminal.app.quarter.receipts') . ' ' . $numbers[0] . '–' . $numbers[array_key_last($numbers)] . ' / ' . $total;
+        $last = $numbers[array_key_last($numbers)];
+
+        return trans('terminal.app.quarter.receipts') . ' ' . ($last === $numbers[0] ? $last : $numbers[0] . '–' . $last) . ' / ' . $total;
     }
 
     /**

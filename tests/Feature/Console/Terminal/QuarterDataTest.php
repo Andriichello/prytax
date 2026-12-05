@@ -12,6 +12,7 @@ use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use PryTax\Services\Reports\DeclarationFigures;
 use Tests\Concerns\ActsInProfiles;
+use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
 
 /**
@@ -28,6 +29,7 @@ class QuarterDataTest extends TestCase
 {
     use ActsInProfiles;
     use RefreshDatabase;
+    use TerminalFixtures;
 
     /**
      * Test that the declaration's figures are the service's, the income's readings add up, and the receipts are
@@ -42,9 +44,10 @@ class QuarterDataTest extends TestCase
         $this->receive($profile, '2026-02-10', '1000.00', 'USD');
         $receipt = $this->receive($profile, '2026-08-12', '500.00', 'EUR');
         $counts = fn () => collect(['tax_periods', 'esv_obligations', 'audit_logs'])->mapWithKeys(fn (string $table) => [$table => DB::table($table)->count()])->all();
+        $session = $this->terminalSession($this->userOf($profile->organization));
         $before = $counts();
 
-        $quarter = $this->quarterOf($profile, 2026, 3);
+        $quarter = $this->quarterOf($profile, 2026, 3, $session);
 
         $this->assertSame($before, $counts());
 
@@ -114,17 +117,18 @@ class QuarterDataTest extends TestCase
     }
 
     /**
-     * Read the ФОП's quarter as its owner.
+     * Read the ФОП's quarter as its owner, through the session given or a new one.
      *
      * @param Profile $profile
      * @param int $year
      * @param int $quarter
+     * @param TerminalSession|null $session
      *
      * @return array<string, mixed>
      */
-    protected function quarterOf(Profile $profile, int $year, int $quarter): array
+    protected function quarterOf(Profile $profile, int $year, int $quarter, ?TerminalSession $session = null): array
     {
-        $session = new TerminalSession($this->userOf($profile->organization));
+        $session ??= $this->terminalSession($this->userOf($profile->organization));
 
         return $session->read($profile, fn (Profile $current) => app(QuarterData::class)->make($current, $year, $quarter, CarbonImmutable::now()));
     }

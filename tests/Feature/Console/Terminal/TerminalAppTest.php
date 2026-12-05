@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\App;
 use Laravel\Prompts\Key;
 use Laravel\Prompts\Prompt;
 use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\SessionEnded;
 use PryTax\Console\Terminal\TerminalApp;
+use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalSource;
 use RuntimeException;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -17,8 +19,8 @@ use Tests\TestCase;
  * Class TerminalAppTest.
  *
  * The full-screen app driven by keys (`Prompt::fake()`): moving, a range, opening it and going back, quarters kept
- * until `r` reloads, the chart's switch, the ФОП picker, the help and quitting; and the terminal restored on every
- * way out, an exception too.
+ * until `r` reloads, the chart's switch, the ФОП picker, the help and quitting; the app left once its integration is
+ * turned off; and the terminal restored on every way out, an exception too.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -190,6 +192,57 @@ class TerminalAppTest extends TestCase
         }
 
         $this->assertStringEndsWith("\e[?25h\e[?1049l", $this->output->fetch());
+    }
+
+    /**
+     * Test that a reload, which finds the terminal's integration turned off meanwhile, ends the app: the terminal
+     * restored, and the session's end passed on with its message, for the command to print; another refusal is only
+     * said on the footer.
+     *
+     * @return void
+     */
+    public function testLeavesWhenTheIntegrationIsTurnedOffMeanwhile(): void
+    {
+        $source = new class($this) implements TerminalSource
+        {
+            public int $overviews = 0;
+
+            public function __construct(protected object $test) {}
+
+            public function profiles(): array
+            {
+                return [['id' => 1, 'full_name' => 'ФОП', 'short_name' => 'ФОП', 'is_active' => true]];
+            }
+
+            public function overview(int $profile): array
+            {
+                return match (++$this->overviews) {
+                    1 => throw new TerminalException('Not now.'),
+                    2 => (fn () => $this->overviewFixture())->call($this->test),
+                    default => throw new SessionEnded(trans('terminal.errors.off')),
+                };
+            }
+
+            public function quarter(int $profile, int $year, int $quarter): array
+            {
+                return [];
+            }
+        };
+        Prompt::fake(['r', 'r']);
+        Prompt::terminal()->shouldReceive('restoreTty')->once();
+        $app = $this->app($source, 1);
+
+        try {
+            $app->run();
+            $this->fail('The app went on after the terminal was turned off.');
+        } catch (SessionEnded $ended) {
+            $this->assertSame(trans('terminal.errors.off'), $ended->getMessage());
+        }
+
+        $output = $this->output->fetch();
+        $this->assertSame(3, $source->overviews);
+        $this->assertStringContainsString('Not now.', Cells::strip($output));
+        $this->assertStringEndsWith("\e[?25h\e[?1049l", $output);
     }
 
     /**

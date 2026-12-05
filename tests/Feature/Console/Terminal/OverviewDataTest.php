@@ -17,6 +17,7 @@ use PryTax\Models\TaxPayment;
 use PryTax\Services\Reports\AccountingBooks;
 use PryTax\Services\Taxes\TaxReconciler;
 use Tests\Concerns\ActsInProfiles;
+use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
 
 /**
@@ -33,6 +34,7 @@ class OverviewDataTest extends TestCase
 {
     use ActsInProfiles;
     use RefreshDatabase;
+    use TerminalFixtures;
 
     /**
      * Test that every quarter's income and taxes are the services', the year's totals add them up, and a quarter
@@ -162,23 +164,25 @@ class OverviewDataTest extends TestCase
         $profile = $this->createProfile();
         $this->receive($profile, '2026-02-10', '1000.00', 'USD');
         $counts = fn () => collect(['tax_periods', 'esv_obligations', 'audit_logs'])->mapWithKeys(fn (string $table) => [$table => DB::table($table)->count()])->all();
+        $session = $this->terminalSession($this->userOf($profile->organization));
         $before = $counts();
 
-        $this->overviewOf($profile);
+        $this->overviewOf($profile, $session);
 
         $this->assertSame($before, $counts());
     }
 
     /**
-     * Read the ФОП's overview as its owner.
+     * Read the ФОП's overview as its owner, through the session given or a new one.
      *
      * @param Profile $profile
+     * @param TerminalSession|null $session
      *
      * @return array<string, mixed>
      */
-    protected function overviewOf(Profile $profile): array
+    protected function overviewOf(Profile $profile, ?TerminalSession $session = null): array
     {
-        $session = new TerminalSession($this->userOf($profile->organization));
+        $session ??= $this->terminalSession($this->userOf($profile->organization));
 
         return $session->read($profile, fn (Profile $current) => app(OverviewData::class)->make($current, CarbonImmutable::now()));
     }

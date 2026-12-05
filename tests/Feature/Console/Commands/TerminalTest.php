@@ -8,14 +8,15 @@ use Illuminate\Support\Facades\Artisan;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use Tests\Concerns\ActsInProfiles;
+use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
 
 /**
  * Class TerminalTest.
  *
  * `prytax:terminal` off a terminal: the overview as JSON on one line and as a plain aligned table in the user's
- * language (or `--locale`), without escape codes; the user and the ФОП it reads as, and the errors, which name them
- * and the option to give.
+ * language (or `--locale`), without escape codes; only through its integration, as its user, the run recorded; the
+ * ФОП it reads, and the errors, which name them and the option to give.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Commands
@@ -24,6 +25,7 @@ class TerminalTest extends TestCase
 {
     use ActsInProfiles;
     use RefreshDatabase;
+    use TerminalFixtures;
 
     /**
      * Set up the test: an installation of several organizations, on 5 October 2026.
@@ -47,6 +49,7 @@ class TerminalTest extends TestCase
     {
         $profile = $this->createProfile();
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
         $this->receive($profile, '2026-08-12', '500.00');
 
         $code = Artisan::call('prytax:terminal', ['--user' => $user->email, '--json' => true, '--no-interaction' => true]);
@@ -70,6 +73,7 @@ class TerminalTest extends TestCase
     {
         $profile = $this->createProfile(attributes: ['full_name' => 'Коваленко Олена Петрівна']);
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
         $user->forceFill(['locale' => 'uk'])->save();
         $this->receive($profile, '2026-08-12', '500.00');
 
@@ -87,27 +91,30 @@ class TerminalTest extends TestCase
     }
 
     /**
-     * Test that several users without `--user` are refused with their e-mails, an unknown one too, and one person's
-     * installation reads as its account.
+     * Test that the terminal refuses while its integration is off, saying where an owner turns it on; that it then
+     * acts as the integration's user without `--user`, recording the run; and that naming anyone else is refused
+     * with whom it acts as.
      *
      * @return void
      */
-    public function testNamesTheUser(): void
+    public function testActsOnlyThroughItsIntegration(): void
     {
+        $this->travelTo('2026-10-05 10:15:00');
         $organization = Organization::factory()->create();
         $this->createProfile($organization);
-        $first = $this->userOf($organization);
-        $this->userOf($organization);
+        $owner = $this->userOf($organization);
+        $accountant = $this->userOf($organization, 'accountant');
 
-        $code = Artisan::call('prytax:terminal', ['--no-interaction' => true, '--locale' => 'en']);
-        $output = Artisan::output();
+        $this->assertSame(1, Artisan::call('prytax:terminal', ['--no-interaction' => true, '--locale' => 'en']));
+        $this->assertStringContainsString('Settings → Integrations', Artisan::output());
 
-        $this->assertSame(1, $code);
-        $this->assertStringContainsString('--user=', $output);
-        $this->assertStringContainsString($first->email, $output);
+        $integration = $this->turnTerminalOn($owner);
 
-        $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => 'nobody@example.com', '--no-interaction' => true]));
-        $this->assertStringContainsString('nobody@example.com', Artisan::output());
+        $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => $accountant->email, '--no-interaction' => true, '--locale' => 'en']));
+        $this->assertStringContainsString("acts as $owner->email", Artisan::output());
+        $this->assertSame(0, Artisan::call('prytax:terminal', ['--json' => true, '--no-interaction' => true]));
+        $this->assertSame('prytax:terminal', $integration->fresh()->last_tool);
+        $this->assertSame('2026-10-05 10:15:00', $integration->fresh()->last_used_at->format('Y-m-d H:i:s'));
     }
 
     /**
@@ -121,6 +128,7 @@ class TerminalTest extends TestCase
         $olena = $this->createProfile($organization, ['full_name' => 'Коваленко Олена Петрівна']);
         $this->createProfile($organization, ['full_name' => 'Бондар Ірина Вікторівна']);
         $user = $this->userOf($organization);
+        $this->turnTerminalOn($user);
 
         $code = Artisan::call('prytax:terminal', ['--user' => $user->email, '--locale' => 'en', '--no-interaction' => true]);
         $output = Artisan::output();
@@ -143,6 +151,7 @@ class TerminalTest extends TestCase
     {
         $profile = $this->createProfile();
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
 
         $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => $user->email, '--theme' => 'blue', '--locale' => 'en', '--no-interaction' => true]));
         $this->assertStringContainsString('There\'s no theme "blue"', Artisan::output());

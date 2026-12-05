@@ -2,20 +2,56 @@
 
 namespace Tests\Concerns;
 
+use Core\Models\User;
+use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalSource;
+use PryTax\Models\Integration;
 
 /**
  * Trait TerminalFixtures.
  *
  * Fixed data of the terminal's screens, shaped as `OverviewData` and `QuarterData` give it: a ФОП with two whole years
  * (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress or owing nothing, amounts in
- * the `space_dot` format (grouped by U+202F); and a source of them for the full-screen app.
+ * the `space_dot` format (grouped by U+202F); a source of them for the full-screen app; and the terminal's
+ * integration turned on for a user, with a session through it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Concerns
  */
 trait TerminalFixtures
 {
+    /**
+     * Turn the terminal's integration of the user's organization on, by the user, acting as them unless another
+     * user is named; with changes allowed, and some ФОП only, when asked.
+     *
+     * @param User $user
+     * @param bool $writes
+     * @param list<int>|null $profileIds
+     * @param User|null $actor
+     *
+     * @return Integration
+     */
+    protected function turnTerminalOn(User $user, bool $writes = false, ?array $profileIds = null, ?User $actor = null): Integration
+    {
+        $factory = Integration::factory()->terminal()->enabled($user);
+
+        return ($writes ? $factory->writes($user) : $factory)->create(['acting_user_id' => $actor?->id, 'profile_ids' => $profileIds]);
+    }
+
+    /**
+     * Get a session as the user, through the terminal's integration of their organization, turned on.
+     *
+     * @param User $user
+     * @param bool $writes
+     * @param list<int>|null $profileIds
+     *
+     * @return TerminalSession
+     */
+    protected function terminalSession(User $user, bool $writes = false, ?array $profileIds = null): TerminalSession
+    {
+        return new TerminalSession($user, $this->turnTerminalOn($user, $writes, $profileIds));
+    }
+
     /**
      * Get the overview of a ФОП.
      *

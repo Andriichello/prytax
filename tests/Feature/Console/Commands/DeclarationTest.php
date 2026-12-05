@@ -6,13 +6,15 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use PryTax\Models\Payment;
 use Tests\Concerns\ActsInProfiles;
+use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
 
 /**
  * Class DeclarationTest.
  *
  * `prytax:declaration`: the last completed quarter by default, a period such as `2026Q1`, the declaration as plain
- * text (its readings, ЄСВ, what is left to pay, the deadlines) or as JSON, and a period, which isn't a quarter.
+ * text (its readings, ЄСВ, what is left to pay, the deadlines) or as JSON, a period, which isn't a quarter, and
+ * nothing while the terminal's integration is off.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Commands
@@ -21,6 +23,7 @@ class DeclarationTest extends TestCase
 {
     use ActsInProfiles;
     use RefreshDatabase;
+    use TerminalFixtures;
 
     /**
      * Set up the test: an installation of several organizations, on 5 October 2026.
@@ -44,6 +47,7 @@ class DeclarationTest extends TestCase
     {
         $profile = $this->createProfile();
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
 
         Artisan::call('prytax:declaration', ['--user' => $user->email, '--json' => true]);
         $default = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
@@ -63,6 +67,7 @@ class DeclarationTest extends TestCase
     {
         $profile = $this->createProfile();
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
         $this->inProfile($profile, fn () => Payment::factory()->create(['profile_id' => $profile->id, 'received_at' => '2026-08-12', 'amount' => '500.00']));
 
         $code = Artisan::call('prytax:declaration', ['period' => '2026Q3', '--user' => $user->email, '--locale' => 'en']);
@@ -89,10 +94,31 @@ class DeclarationTest extends TestCase
     {
         $profile = $this->createProfile();
         $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
 
         foreach (['2026Q5', '2026-07', '1999Q1'] as $period) {
             $this->assertSame(1, Artisan::call('prytax:declaration', ['period' => $period, '--user' => $user->email, '--locale' => 'en']));
             $this->assertStringContainsString('give it as 2026Q3', Artisan::output());
         }
+    }
+
+    /**
+     * Test that the declaration isn't read while the terminal's integration is off, and the run is recorded once
+     * it's on.
+     *
+     * @return void
+     */
+    public function testRefusesWhileTheTerminalIsOff(): void
+    {
+        $profile = $this->createProfile();
+        $user = $this->userOf($profile->organization);
+
+        $this->assertSame(1, Artisan::call('prytax:declaration', ['--user' => $user->email, '--locale' => 'en']));
+        $this->assertStringContainsString('The terminal is turned off', Artisan::output());
+
+        $integration = $this->turnTerminalOn($user);
+
+        $this->assertSame(0, Artisan::call('prytax:declaration', ['--json' => true]));
+        $this->assertSame('prytax:declaration', $integration->fresh()->last_tool);
     }
 }

@@ -150,6 +150,148 @@ final class Style
     }
 
     /**
+     * Wrap running text, made of parts each in its own style, into lines of at most the width at word boundaries,
+     * the following lines indented. It never breaks before a number (an amount grouped by spaces and `до 09.11.2026`
+     * stay whole), after a dash (`– III кв.`) or at a no-break space (U+00A0, written as a space); it breaks first at a
+     * ` · ` (where what follows, up to the next one, doesn't fit beside it), leaving it out. A word wider than a line
+     * stays whole (and is cut by the frame).
+     *
+     * @param list<array{0: string, 1?: string|null}> $parts Each text and its style: `bold`, `dim`, a colour's role or null.
+     * @param int $width
+     * @param int $indent The spaces before each following line.
+     *
+     * @return list<string>
+     */
+    public function flow(array $parts, int $width, int $indent = 2): array
+    {
+        /** @var list<array{pieces: list<array{0: string, 1: string|null}>, cells: int, separator: bool}> $units */
+        $units = [];
+
+        $glued = false;
+
+        foreach ($parts as $part) {
+            $words = preg_split('/(?<![–—]) (?![\d ])|(?<=[·|]) /u', $part[0]) ?: [];
+
+            foreach ($words as $index => $word) {
+                if ($word === '') {
+                    continue;
+                }
+
+                $piece = [str_replace("\u{00A0}", ' ', $word), $part[1] ?? null];
+                $isSeparator = in_array($word, ['·', '|'], true);
+
+                if ($index === 0 && $glued && !$isSeparator) {
+                    $last = array_key_last($units);
+                    $units[$last]['pieces'][] = $piece;
+                    $units[$last]['cells'] += Cells::width($word);
+                } else {
+                    $units[] = ['pieces' => [$piece], 'cells' => Cells::width($word), 'separator' => $isSeparator];
+                }
+            }
+
+            $last = $words === [] ? '' : $words[array_key_last($words)];
+            $glued = $last !== '' && !in_array($last, ['·', '|'], true);
+        }
+
+        $lines = [];
+        $current = [];
+        $used = 0;
+
+        foreach ($units as $index => $unit) {
+            $room = $lines === [] ? $width : $width - $indent;
+
+            if ($unit['separator']) {
+                $segment = [];
+
+                foreach (array_slice($units, $index + 1) as $following) {
+                    if ($following['separator']) {
+                        break;
+                    }
+
+                    $segment[] = $following['cells'];
+                }
+
+                if ($current === [] || $segment === []) {
+                    continue;
+                }
+
+                // What follows the separator, up to the next one, goes on the next line where it doesn't fit beside
+                if ($used + 1 + $unit['cells'] + 1 + array_sum($segment) + count($segment) - 1 > $room) {
+                    $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
+                    [$current, $used] = [[], 0];
+
+                    continue;
+                }
+            } elseif ($current !== [] && $used + 1 + $unit['cells'] > $room) {
+                $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
+                [$current, $used] = [[], 0];
+            }
+
+            $used += ($current === [] ? 0 : 1) + $unit['cells'];
+            $current[] = $unit;
+        }
+
+        if ($current !== [] || $lines === []) {
+            $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Join the units of a line by spaces, each piece in its style, after the indent.
+     *
+     * @param list<array{pieces: list<array{0: string, 1: string|null}>, cells: int, separator: bool}> $units
+     * @param int $indent
+     *
+     * @return string
+     */
+    protected function joined(array $units, int $indent): string
+    {
+        $pieces = [];
+        $append = function (string $text, ?string $role) use (&$pieces): void {
+            $last = array_key_last($pieces);
+
+            if ($last !== null && $pieces[$last][1] === $role) {
+                $pieces[$last][0] .= $text;
+            } else {
+                $pieces[] = [$text, $role];
+            }
+        };
+
+        foreach ($units as $unit) {
+            foreach ($unit['pieces'] as $index => [$text, $role]) {
+                // The space between words of the same style is in it, so a style's run is written at once
+                if ($index === 0 && $pieces !== []) {
+                    $append(' ', $pieces[array_key_last($pieces)][1] === $role ? $role : null);
+                }
+
+                $append($text, $role);
+            }
+        }
+
+        return str_repeat(' ', $indent) . implode('', array_map(fn (array $piece) => $this->styled($piece[0], $piece[1]), $pieces));
+    }
+
+    /**
+     * Write the text in a style: `bold`, `dim`, a colour's role, or none.
+     *
+     * @param string $text
+     * @param string|null $role
+     *
+     * @return string
+     */
+    protected function styled(string $text, ?string $role): string
+    {
+        return match ($role) {
+            null => $text,
+            'bold' => $this->bold($text),
+            'dim' => $this->dim($text),
+            default => $this->color($text, $role),
+        };
+    }
+
+    /**
      * Get a horizontal rule of the width.
      *
      * @param int $width

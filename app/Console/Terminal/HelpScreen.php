@@ -5,7 +5,9 @@ namespace PryTax\Console\Terminal;
 /**
  * Class HelpScreen.
  *
- * The body of the help (`?`): the keys of the overview, of a quarter and of every screen, each with what it does.
+ * The body of the help (`?`): the keys of the overview, of a quarter, of the ФОП picker (when there are several ФОП)
+ * and of every screen, each with what it does, as `TerminalApp` handles them; scrolled where it is taller than the
+ * body.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -13,12 +15,30 @@ namespace PryTax\Console\Terminal;
 final class HelpScreen
 {
     /**
+     * The first line shown, after the body is drawn (kept in range).
+     *
+     * @var int
+     */
+    public int $offset;
+
+    /**
+     * Whether the help is taller than the body, so it scrolls, after the body is drawn.
+     *
+     * @var bool
+     */
+    public bool $scrolls = false;
+
+    /**
      * HelpScreen constructor.
      *
      * @param Style $style
-     * @param bool $hasProfiles Whether several ФОП can be read, so `f` chooses another.
+     * @param bool $hasProfiles Whether several ФОП can be read, so `f` and the picker choose another.
+     * @param int $offset The first line shown before.
      */
-    public function __construct(protected Style $style, protected bool $hasProfiles = true) {}
+    public function __construct(protected Style $style, protected bool $hasProfiles = true, int $offset = 0)
+    {
+        $this->offset = $offset;
+    }
 
     /**
      * Get the keys of each part, and what they do.
@@ -29,31 +49,38 @@ final class HelpScreen
     {
         $glyphs = $this->style->glyphs;
         $arrows = $glyphs->ascii ? 'up/down' : "$glyphs->up/$glyphs->down";
+        $help = fn (string $name) => trans("terminal.app.help.$name");
 
-        return [
+        return array_filter([
             'overview' => array_values(array_filter([
-                ["$arrows  k/j", trans('terminal.app.help.move')],
-                ['Home/End', trans('terminal.app.help.ends')],
-                ['J/K  Shift+' . $arrows, trans('terminal.app.help.range')],
-                ['Esc', trans('terminal.app.help.drop')],
-                ['Enter  ' . $glyphs->right, trans('terminal.app.help.open')],
-                ['c', trans('terminal.app.help.chart')],
-                $this->hasProfiles ? ['f', trans('terminal.app.help.profile')] : null,
+                ["$arrows  k/j  PgUp/PgDn", $help('move')],
+                ['Home/End  g/G', $help('ends')],
+                ["J/K  Shift+$arrows", $help('range')],
+                ['Esc', $help('drop')],
+                ["Enter  $glyphs->right  l", $help('open')],
+                ['c', $help('chart')],
+                $this->hasProfiles ? ['f', $help('profile')] : null,
             ])),
             'quarter' => [
-                ["$arrows  PgUp/PgDn", trans('terminal.app.help.scroll')],
-                ['Esc  ' . $glyphs->left, trans('terminal.app.help.back')],
+                ["$arrows  k/j  PgUp/PgDn  Space", $help('scroll')],
+                ['Home/End  g/G', $help('receipts_ends')],
+                ["Esc  $glyphs->left  h  Backspace", $help('back')],
             ],
+            'picker' => $this->hasProfiles ? [
+                ["$arrows  k/j  Home/End", $help('pick')],
+                ["Enter  $glyphs->right  l", $help('pick_open')],
+                ["Esc  $glyphs->left  h", $help('pick_back')],
+            ] : [],
             'everywhere' => [
-                ['r', trans('terminal.app.help.reload')],
-                ['?', trans('terminal.app.help.help')],
-                ['q  Ctrl+C', trans('terminal.app.help.quit')],
+                ['r', $help('reload')],
+                ['?', $help('help')],
+                ['q  Ctrl+C  Ctrl+D', $help('quit')],
             ],
-        ];
+        ]);
     }
 
     /**
-     * Get the lines of the body.
+     * Get the lines of the body: from the offset (kept in range) where the help is taller than the body.
      *
      * @param int $width
      * @param int $height
@@ -75,6 +102,9 @@ final class HelpScreen
             }
         }
 
-        return array_map(fn (string $line) => $this->style->truncate($line, $width), array_slice($lines, 0, $height));
+        $this->scrolls = count($lines) > $height;
+        $this->offset = max(0, min($this->offset, count($lines) - $height));
+
+        return array_map(fn (string $line) => $this->style->truncate($line, $width), array_slice($lines, $this->offset, max(0, $height)));
     }
 }

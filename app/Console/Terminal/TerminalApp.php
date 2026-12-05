@@ -137,6 +137,20 @@ class TerminalApp
     public int $scroll = 0;
 
     /**
+     * The help's first line shown.
+     *
+     * @var int
+     */
+    public int $helpScroll = 0;
+
+    /**
+     * Whether the help is taller than the body, so it scrolls.
+     *
+     * @var bool
+     */
+    protected bool $helpScrolls = false;
+
+    /**
      * The receipts' lines a page scrolls.
      *
      * @var int
@@ -361,7 +375,7 @@ class TerminalApp
         $screen = $this->screen === self::Help ? $this->under : $this->screen;
 
         $body = match (true) {
-            $this->screen === self::Help => (new HelpScreen($this->style, count($this->profiles) > 1))->lines($width, $height),
+            $this->screen === self::Help => $this->helpLines($width, $height),
             $screen === self::Picker => (new PickerScreen($this->profiles, $this->pick, $this->style))->lines($width, $height),
             $screen === self::Quarter && $this->openedQuarters() !== null => $this->quarterLines($width, $height),
             $screen === self::Overview && $this->overview !== null => $this->overviewLines($width, $height),
@@ -489,7 +503,8 @@ class TerminalApp
     }
 
     /**
-     * Handle a key on the help: Esc, `?`, Enter or ← close it.
+     * Handle a key on the help: Esc, `?`, Enter, ← or h close it; ↑/↓, k/j, PgUp/PgDn, Space, Home/End and g/G scroll
+     * it, where it is taller than the body.
      *
      * @param string $key
      *
@@ -497,9 +512,18 @@ class TerminalApp
      */
     protected function onHelp(string $key): void
     {
-        if (in_array($key, [Key::ESCAPE, '?', Key::ENTER, "\r", Key::LEFT, Key::LEFT_ARROW, 'h'], true)) {
-            $this->screen = $this->under;
-        }
+        $page = max(1, Frame::bodyHeight($this->size[1]) - 1);
+
+        match (true) {
+            in_array($key, [Key::ESCAPE, '?', Key::ENTER, "\r", Key::LEFT, Key::LEFT_ARROW, 'h'], true) => $this->screen = $this->under,
+            in_array($key, [Key::UP, Key::UP_ARROW, 'k', Key::CTRL_P], true) => $this->helpScroll = max(0, $this->helpScroll - 1),
+            in_array($key, [Key::DOWN, Key::DOWN_ARROW, 'j', Key::CTRL_N], true) => $this->helpScroll++,
+            $key === Key::PAGE_UP => $this->helpScroll = max(0, $this->helpScroll - $page),
+            in_array($key, [Key::PAGE_DOWN, Key::SPACE], true) => $this->helpScroll += $page,
+            Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->helpScroll = 0,
+            Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->helpScroll = PHP_INT_MAX >> 1,
+            default => null,
+        };
     }
 
     /**
@@ -617,6 +641,7 @@ class TerminalApp
     {
         $this->under = $this->screen;
         $this->screen = self::Help;
+        $this->helpScroll = 0;
     }
 
     /**
@@ -718,6 +743,24 @@ class TerminalApp
     }
 
     /**
+     * Get the help's body, keeping its scroll in range.
+     *
+     * @param int $width
+     * @param int $height
+     *
+     * @return list<string>
+     */
+    protected function helpLines(int $width, int $height): array
+    {
+        $screen = new HelpScreen($this->style, count($this->profiles) > 1, $this->helpScroll);
+        $lines = $screen->lines($width, $height);
+        $this->helpScroll = $screen->offset;
+        $this->helpScrolls = $screen->scrolls;
+
+        return $lines;
+    }
+
+    /**
      * Get a quarter's body, keeping its scroll in range.
      *
      * @param int $width
@@ -748,7 +791,11 @@ class TerminalApp
         $common = [['r', $key('reload'), 2], ['?', $key('help'), 7], ['q', $key('quit'), 8]];
 
         return match ($this->screen) {
-            self::Help => [['esc', $key('close'), 9], ['q', $key('quit'), 8]],
+            self::Help => array_values(array_filter([
+                $this->helpScrolls ? [$arrows, $key('scroll'), 5] : null,
+                ['esc', $key('close'), 9],
+                ['q', $key('quit'), 8],
+            ])),
             self::Picker => array_values(array_filter([
                 [$arrows, $key('move'), 5],
                 ['enter', $key('choose'), 9],

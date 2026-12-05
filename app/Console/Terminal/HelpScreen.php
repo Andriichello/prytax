@@ -80,7 +80,8 @@ final class HelpScreen
     }
 
     /**
-     * Get the lines of the body: from the offset (kept in range) where the help is taller than the body.
+     * Get the lines of the body: each key's description wrapped under its own column where the width is short; from
+     * the offset (kept in range) where the help is taller than the body.
      *
      * @param int $width
      * @param int $height
@@ -98,7 +99,9 @@ final class HelpScreen
             $lines[] = $this->style->dim(trans("terminal.app.help.$name"));
 
             foreach ($keys as [$key, $does]) {
-                $lines[] = '  ' . $this->style->bold($this->style->pad($key, $keyWidth)) . '  ' . $does;
+                foreach ($this->style->flow([[$does]], max(1, $width - $keyWidth - 4), 0) as $index => $part) {
+                    $lines[] = '  ' . ($index === 0 ? $this->style->bold($this->style->pad($key, $keyWidth)) : str_repeat(' ', $keyWidth)) . '  ' . $part;
+                }
             }
         }
 

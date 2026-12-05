@@ -6,7 +6,7 @@ use Core\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use PryTax\Models\Integration;
-use PryTax\Services\Integrations\ClaudeIntegration;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 
 /**
  * Class McpSession.
@@ -24,9 +24,9 @@ class McpSession
     /**
      * McpSession constructor.
      *
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      */
-    public function __construct(protected ClaudeIntegration $claude) {}
+    public function __construct(protected IntegrationLifecycle $integrations) {}
 
     /**
      * Open a call: the integration, on, and its acting user, signed in.
@@ -86,7 +86,7 @@ class McpSession
         $integration = $key === null ? null : Integration::ofKey($key);
 
         if ($integration !== null) {
-            $this->claude->recordConnection($integration, $client);
+            $this->integrations->recordConnection($integration, $client);
         }
     }
 

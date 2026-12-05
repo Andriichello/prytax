@@ -9,6 +9,7 @@ use Core\Models\Traits\BelongsToOrganization;
 use Core\Models\User;
 use Database\Factories\IntegrationFactory;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use PryTax\Queries\TenantQuery;
@@ -16,10 +17,11 @@ use PryTax\Queries\TenantQuery;
 /**
  * Class Integration.
  *
- * An organization's integration with an outside tool (builds.md §7), now Claude over MCP: off until its owner turns
- * it on in Налаштування → Інтеграції, which records who did it and when. While on, its connection's key lets the tool
- * read as its acting user (the one who turned it on, unless another is chosen), within the chosen ФОП (all, unless
- * some are), and, once an owner allows it too (who and when), change data as that user may. What its other side last
+ * An organization's integration with a tool (builds.md §7, §8): Claude over MCP, or the terminal (`prytax:terminal`
+ * and its commands). Off until its owner turns it on in Налаштування → Інтеграції, which records who did it and when.
+ * While on, the tool reads as its acting user (the one who turned it on, unless another is chosen), within the chosen
+ * ФОП (all, unless some are), and, once an owner allows it too (who and when), changes data as that user may.
+ * Claude's opens with its connection's key; the terminal runs inside the app and has none. What its other side last
  * did (connected, called) is kept too, outside the audit log.
  *
  * @property int $id
@@ -67,6 +69,20 @@ class Integration extends BaseModel
      * @var string
      */
     public const string CLAUDE = 'claude';
+
+    /**
+     * The terminal: `prytax:terminal` and its commands, run inside the app (`./start terminal`), without a key.
+     *
+     * @var string
+     */
+    public const string TERMINAL = 'terminal';
+
+    /**
+     * The kinds of integrations.
+     *
+     * @var list<string>
+     */
+    public const array KINDS = [self::CLAUDE, self::TERMINAL];
 
     /**
      * The attributes that are mass-assignable: its configuration; turning it on and off, and its key, are recorded
@@ -128,6 +144,24 @@ class Integration extends BaseModel
         }
 
         return $integration;
+    }
+
+    /**
+     * Get the integrations of the kind, which are on, in whichever organization, oldest first, with their users.
+     *
+     * @param string $kind
+     *
+     * @return Collection<int, self>
+     */
+    public static function enabledOf(string $kind): Collection
+    {
+        return static::query()
+            ->withoutGlobalScope(self::ORGANIZATION_SCOPE)
+            ->where('kind', $kind)
+            ->whereNotNull('enabled_at')
+            ->with(['enabledBy', 'actingUser'])
+            ->orderBy('id')
+            ->get();
     }
 
     /**

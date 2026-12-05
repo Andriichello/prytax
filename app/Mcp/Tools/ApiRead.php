@@ -11,7 +11,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use PryTax\Mcp\ApiDispatcher;
 use PryTax\Mcp\McpSession;
-use PryTax\Services\Integrations\ClaudeIntegration;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 
 /**
  * Class ApiRead.
@@ -31,11 +31,11 @@ class ApiRead extends SessionTool
      * @param Request $request
      * @param McpSession $session
      * @param ApiDispatcher $api
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      *
      * @return Response|ResponseFactory
      */
-    public function handle(Request $request, McpSession $session, ApiDispatcher $api, ClaudeIntegration $claude): Response|ResponseFactory
+    public function handle(Request $request, McpSession $session, ApiDispatcher $api, IntegrationLifecycle $integrations): Response|ResponseFactory
     {
         [$integration, $user] = $session->open();
         $arguments = $request->validate(['path' => ['required', 'string', 'max:500'], 'query' => ['nullable', 'array']]);
@@ -54,7 +54,7 @@ class ApiRead extends SessionTool
             $connection->rollBack();
         }
 
-        $claude->recordUse($integration, 'api-read ' . $arguments['path']);
+        $integrations->recordUse($integration, 'api-read ' . $arguments['path']);
 
         return Response::structured($answer);
     }

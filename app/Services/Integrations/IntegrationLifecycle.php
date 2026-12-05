@@ -7,17 +7,18 @@ use Illuminate\Support\Str;
 use PryTax\Models\Integration;
 
 /**
- * Class ClaudeIntegration.
+ * Class IntegrationLifecycle.
  *
- * Changes to an organization's Claude integration (builds.md §7): turning it on (who and when, and a key the first
- * time) and off (who and when; the key stays, but opens nothing while it's off), a new key (the old one stops
- * working), its configuration (the acting user, the ФОП Claude sees), and what its other side does, which the MCP
- * server records: Claude connecting (its client and version) and its last call.
+ * Changes to an organization's integration, Claude's (builds.md §7) or the terminal's (§8): turning it on (who and
+ * when; Claude's gets a key the first time) and off (who and when; Claude's key stays, but opens nothing while it's
+ * off), allowing changes (who and when), a new key for Claude (the old one stops working), its configuration (the
+ * acting user, the ФОП it sees), and what its other side does: Claude connecting (its client and version), which the
+ * MCP server records, and the last call of a tool or run of a terminal's command.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Services\Integrations
  */
-final class ClaudeIntegration
+final class IntegrationLifecycle
 {
     /**
      * The prefix of a key, which tells what it is wherever it's pasted.
@@ -27,7 +28,7 @@ final class ClaudeIntegration
     public const string KEY_PREFIX = 'prytax_';
 
     /**
-     * Turn the integration on, by the user, with a key, unless it's on already.
+     * Turn the integration on, by the user, unless it's on already; Claude's with a key, the first time.
      *
      * @param Integration $integration
      * @param User $user
@@ -47,7 +48,7 @@ final class ClaudeIntegration
             'disabled_by_user_id' => null,
         ]);
 
-        if ($integration->key_hash === null) {
+        if ($integration->kind === Integration::CLAUDE && $integration->key_hash === null) {
             $this->rekey($integration);
         }
     }
@@ -97,7 +98,7 @@ final class ClaudeIntegration
     }
 
     /**
-     * Give the integration a new key, which replaces the old one, and get it.
+     * Give Claude's integration a new key, which replaces the old one, and get it.
      *
      * @param Integration $integration
      *
@@ -116,8 +117,8 @@ final class ClaudeIntegration
     }
 
     /**
-     * Configure the integration: the user Claude reads as (null: the one who turned it on) and the ФОП it sees (null:
-     * every one), as far as the settings name them.
+     * Configure the integration: the user its other side acts as (null: the one who turned it on) and the ФОП it sees
+     * (null: every one), as far as the settings name them.
      *
      * @param Integration $integration
      * @param array{acting_user_id?: int|null, profile_ids?: list<int>|null} $settings
@@ -156,7 +157,7 @@ final class ClaudeIntegration
     }
 
     /**
-     * Record Claude's call of a tool.
+     * Record the use of the integration: Claude's call of a tool, or the run of a terminal's command (its name).
      *
      * @param Integration $integration
      * @param string $tool

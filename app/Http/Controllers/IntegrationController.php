@@ -15,15 +15,17 @@ use PryTax\Models\Integration;
 use PryTax\Policies\IntegrationPolicy;
 use PryTax\Repositories\IntegrationRepository;
 use PryTax\Services\Integrations\ClaudeConnection;
-use PryTax\Services\Integrations\ClaudeIntegration;
 use PryTax\Services\Integrations\ClaudeProbe;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 
 /**
  * Class IntegrationController.
  *
- * The organization's Claude integration (builds.md §7), on Налаштування → Інтеграції, for its owners: its state (off
- * until one turns it on), turning it on and off and configuring it (`PUT`), a new key, the connection to paste into
- * Claude Code or Claude Desktop (only while it's on), and the probe of this computer's Claude configs.
+ * The organization's integrations on Налаштування → Інтеграції, for its owners. Claude's (builds.md §7): its state
+ * (off until one turns it on), turning it on and off and configuring it (`PUT`), a new key, the connection to paste
+ * into Claude Code or Claude Desktop (only while it's on), and the probe of this computer's Claude configs. The
+ * terminal's (§8): its state, and turning it on and off and configuring it (`PUT`); it runs inside the app, so it has
+ * no key, connection or probe.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Http\Controllers
@@ -52,6 +54,8 @@ class IntegrationController extends CrudController
     protected array $operations = [
         'claude' => IndexRequest::class,
         'configure' => ConfigureIntegrationRequest::class,
+        'terminal' => IndexRequest::class,
+        'configureTerminal' => ConfigureIntegrationRequest::class,
         'rekey' => IntegrationRequest::class,
         'connection' => IntegrationRequest::class,
         'probe' => IntegrationRequest::class,
@@ -62,9 +66,9 @@ class IntegrationController extends CrudController
      *
      * @param IntegrationPolicy $policy
      * @param IntegrationRepository $repository
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      */
-    public function __construct(IntegrationPolicy $policy, IntegrationRepository $repository, protected ClaudeIntegration $claude)
+    public function __construct(IntegrationPolicy $policy, IntegrationRepository $repository, protected IntegrationLifecycle $integrations)
     {
         parent::__construct($policy, $repository);
     }
@@ -81,6 +85,8 @@ class IntegrationController extends CrudController
         Route::post('integrations/claude/key', [static::class, 'rekey'])->name('integrations.claude.key');
         Route::get('integrations/claude/connection', [static::class, 'connection'])->name('integrations.claude.connection');
         Route::post('integrations/claude/probe', [static::class, 'probe'])->name('integrations.claude.probe');
+        Route::get('integrations/terminal', [static::class, 'terminal'])->name('integrations.terminal.show');
+        Route::put('integrations/terminal', [static::class, 'configureTerminal'])->name('integrations.terminal.update');
     }
 
     /**
@@ -96,8 +102,8 @@ class IntegrationController extends CrudController
     }
 
     /**
-     * Handle the `configure` operation: turn it on or off (who and when, a key the first time), and choose its acting
-     * user and ФОП.
+     * Handle the `configure` operation: turn Claude on or off (who and when, a key the first time), and choose its
+     * acting user and ФОП.
      *
      * @param ConfigureIntegrationRequest $request
      *
@@ -105,20 +111,59 @@ class IntegrationController extends CrudController
      */
     protected function handleConfigure(ConfigureIntegrationRequest $request): ApiResponse
     {
-        $integration = DB::transaction(function () use ($request) {
-            $integration = $this->integrationOf($request->orgId());
+        return $this->configured($request, Integration::CLAUDE);
+    }
+
+    /**
+     * Handle the `terminal` operation: the organization's terminal integration, off when it has none.
+     *
+     * @param IndexRequest $request
+     *
+     * @return ApiResponse
+     */
+    protected function handleTerminal(IndexRequest $request): ApiResponse
+    {
+        return $this->asResourceResponse($this->integrationOf($request->orgId(), Integration::TERMINAL));
+    }
+
+    /**
+     * Handle the `configureTerminal` operation: turn the terminal on or off (who and when), allow it changes, and
+     * choose its acting user and ФОП.
+     *
+     * @param ConfigureIntegrationRequest $request
+     *
+     * @return ApiResponse
+     */
+    protected function handleConfigureTerminal(ConfigureIntegrationRequest $request): ApiResponse
+    {
+        return $this->configured($request, Integration::TERMINAL);
+    }
+
+    /**
+     * Turn the organization's integration of the kind on or off, allow it changes or not, choose its acting user and
+     * ФОП, as the request asks, and answer it.
+     *
+     * @param ConfigureIntegrationRequest $request
+     * @param string $kind
+     *
+     * @return ApiResponse
+     */
+    protected function configured(ConfigureIntegrationRequest $request, string $kind): ApiResponse
+    {
+        $integration = DB::transaction(function () use ($request, $kind) {
+            $integration = $this->integrationOf($request->orgId(), $kind);
 
             if ($request->has('enabled')) {
                 $request->boolean('enabled')
-                    ? $this->claude->enable($integration, $request->user())
-                    : $this->claude->disable($integration, $request->user());
+                    ? $this->integrations->enable($integration, $request->user())
+                    : $this->integrations->disable($integration, $request->user());
             }
 
             if ($request->has('writes')) {
-                $this->claude->allowWrites($integration, $request->user(), $request->boolean('writes'));
+                $this->integrations->allowWrites($integration, $request->user(), $request->boolean('writes'));
             }
 
-            $this->claude->configure($integration, $request->safe()->only(['acting_user_id', 'profile_ids']));
+            $this->integrations->configure($integration, $request->safe()->only(['acting_user_id', 'profile_ids']));
             $integration->save();
 
             return $integration;
@@ -142,7 +187,7 @@ class IntegrationController extends CrudController
             return $this->turnedOff();
         }
 
-        $this->claude->rekey($integration);
+        $this->integrations->rekey($integration);
         $integration->save();
 
         return $this->asResourceResponse($integration->fresh(['enabledBy', 'disabledBy', 'actingUser', 'writesEnabledBy']))->setMessage('Updated');
@@ -177,15 +222,16 @@ class IntegrationController extends CrudController
     }
 
     /**
-     * Get the organization's Claude integration, with its users.
+     * Get the organization's integration of the kind (Claude's, unless another is named), with its users.
      *
      * @param int $organizationId
+     * @param string $kind
      *
      * @return Integration
      */
-    protected function integrationOf(int $organizationId): Integration
+    protected function integrationOf(int $organizationId, string $kind = Integration::CLAUDE): Integration
     {
-        return Integration::of($organizationId, Integration::CLAUDE)->loadMissing(['enabledBy', 'disabledBy', 'actingUser', 'writesEnabledBy']);
+        return Integration::of($organizationId, $kind)->loadMissing(['enabledBy', 'disabledBy', 'actingUser', 'writesEnabledBy']);
     }
 
     /**

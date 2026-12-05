@@ -20,7 +20,7 @@ use PryTax\Helpers\CurrentProfile;
 use PryTax\Mcp\McpSession;
 use PryTax\Models\Integration;
 use PryTax\Models\Profile;
-use PryTax\Services\Integrations\ClaudeIntegration;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 
 /**
  * Class ReadTool.
@@ -97,11 +97,11 @@ abstract class ReadTool extends Tool
      *
      * @param Request $request
      * @param McpSession $session
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      *
      * @return Response|ResponseFactory
      */
-    public function handle(Request $request, McpSession $session, ClaudeIntegration $claude): Response|ResponseFactory
+    public function handle(Request $request, McpSession $session, IntegrationLifecycle $integrations): Response|ResponseFactory
     {
         [$integration, $user] = $session->open();
         $arguments = $request->validate([
@@ -122,7 +122,7 @@ abstract class ReadTool extends Tool
                 : CurrentProfile::run($profile, fn () => $this->read($arguments, $user, $integration, $profile)));
         });
 
-        $claude->recordUse($integration, $this->name());
+        $integrations->recordUse($integration, $this->name());
 
         return Response::structured($data);
     }

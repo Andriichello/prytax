@@ -12,11 +12,11 @@ use PryTax\Services\Integrations\ClaudeProbe;
 /**
  * Class IntegrationResource.
  *
- * An organization's integration (builds.md §7), as Налаштування → Інтеграції shows it: whether it's on, who turned it
- * on or off and when, whether it may change data (who allowed it and when), the user its other side acts as (chosen,
- * or the one who turned it on), the ФОП it sees, the
- * key's last characters (never the key), what its other side last did, where PryTax runs and whether this computer can
- * be probed for Claude.
+ * An organization's integration (builds.md §7, §8), as Налаштування → Інтеграції shows it: whether it's on, who turned
+ * it on or off and when, whether it may change data (who allowed it and when), the user its other side acts as
+ * (chosen, or the one who turned it on), the ФОП it sees, what its other side last did (the last call of a tool, or
+ * run of a terminal's command) and where PryTax runs; for Claude also the key's last characters (never the key), its
+ * last connection and whether this computer can be probed for Claude.
  *
  * @property Integration $resource
  *
@@ -36,6 +36,7 @@ class IntegrationResource extends BaseResource
     {
         $integration = $this->resource;
         $key = $integration->key_hash === null ? null : (string) $integration->key;
+        $claude = $integration->kind === Integration::CLAUDE;
 
         return [
             'kind' => $integration->kind,
@@ -50,14 +51,16 @@ class IntegrationResource extends BaseResource
             'writes_enabled' => $integration->allowsWrites(),
             'writes_enabled_at' => $integration->writes_enabled_at?->toIso8601String(),
             'writes_enabled_by' => self::user($integration->writesEnabledBy),
-            'key_hint' => $key === null ? null : substr($key, -4),
-            'key_created_at' => $integration->key_created_at?->toIso8601String(),
-            'last_connected_at' => $integration->last_connected_at?->toIso8601String(),
-            'last_client' => $integration->last_client,
+            $this->mergeWhen($claude, fn () => [
+                'key_hint' => $key === null ? null : substr($key, -4),
+                'key_created_at' => $integration->key_created_at?->toIso8601String(),
+                'last_connected_at' => $integration->last_connected_at?->toIso8601String(),
+                'last_client' => $integration->last_client,
+            ]),
             'last_used_at' => $integration->last_used_at?->toIso8601String(),
             'last_tool' => $integration->last_tool,
             'context' => app(ClaudeConnection::class)->context(),
-            'probe_available' => app(ClaudeProbe::class)->isAvailable(),
+            $this->mergeWhen($claude, fn () => ['probe_available' => app(ClaudeProbe::class)->isAvailable()]),
         ];
     }
 

@@ -10,7 +10,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use PryTax\Mcp\ApiDispatcher;
 use PryTax\Mcp\McpSession;
-use PryTax\Services\Integrations\ClaudeIntegration;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 /**
@@ -52,11 +52,11 @@ class ApiWrite extends SessionTool
      * @param Request $request
      * @param McpSession $session
      * @param ApiDispatcher $api
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      *
      * @return Response|ResponseFactory
      */
-    public function handle(Request $request, McpSession $session, ApiDispatcher $api, ClaudeIntegration $claude): Response|ResponseFactory
+    public function handle(Request $request, McpSession $session, ApiDispatcher $api, IntegrationLifecycle $integrations): Response|ResponseFactory
     {
         [$integration, $user] = $session->open();
 
@@ -94,7 +94,7 @@ class ApiWrite extends SessionTool
             $answer['hint'] = 'Send if_unmodified_since: the updated_at of what you change, as api-read gave it.';
         }
 
-        $claude->recordUse($integration, 'api-write ' . strtoupper((string) $arguments['method']) . ' ' . $arguments['path']);
+        $integrations->recordUse($integration, 'api-write ' . strtoupper((string) $arguments['method']) . ' ' . $arguments['path']);
 
         return Response::structured($answer);
     }

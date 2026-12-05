@@ -9,7 +9,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use PryTax\Mcp\McpSession;
-use PryTax\Services\Integrations\ClaudeIntegration;
+use PryTax\Services\Integrations\IntegrationLifecycle;
 use SimpleXMLElement;
 use ZipArchive;
 
@@ -45,11 +45,11 @@ class ReadSpreadsheet extends SessionTool
      *
      * @param Request $request
      * @param McpSession $session
-     * @param ClaudeIntegration $claude
+     * @param IntegrationLifecycle $integrations
      *
      * @return Response|ResponseFactory
      */
-    public function handle(Request $request, McpSession $session, ClaudeIntegration $claude): Response|ResponseFactory
+    public function handle(Request $request, McpSession $session, IntegrationLifecycle $integrations): Response|ResponseFactory
     {
         [$integration] = $session->open();
         $arguments = $request->validate([
@@ -76,7 +76,7 @@ class ReadSpreadsheet extends SessionTool
         $data = array_slice($rows, 1);
         $offset = (int) ($arguments['offset'] ?? 0);
         $page = array_slice($data, $offset, (int) ($arguments['limit'] ?? 200));
-        $claude->recordUse($integration, 'read-spreadsheet');
+        $integrations->recordUse($integration, 'read-spreadsheet');
 
         return Response::structured([
             'sheets' => $sheets,

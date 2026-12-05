@@ -10,7 +10,8 @@ use PryTax\Models\Integration;
 /**
  * Class IntegrationFactory.
  *
- * An organization's Claude integration, off; `enabled()` turns it on by a user, with a key.
+ * An organization's Claude integration, off; `terminal()` the terminal's instead; `enabled()` turns it on by a user
+ * (Claude's with a key), `writes()` allows it changes.
  *
  * @extends Factory<Integration>
  *
@@ -33,7 +34,17 @@ class IntegrationFactory extends Factory
     }
 
     /**
-     * Turned on by the user, with the key.
+     * The terminal's integration, which has no key.
+     *
+     * @return static
+     */
+    public function terminal(): static
+    {
+        return $this->state(fn () => ['kind' => Integration::TERMINAL]);
+    }
+
+    /**
+     * Turned on by the user; Claude's with the key.
      *
      * @param User $user
      * @param string $key
@@ -42,13 +53,27 @@ class IntegrationFactory extends Factory
      */
     public function enabled(User $user, string $key = 'prytax_test-key'): static
     {
-        return $this->state(fn () => [
+        return $this->state(fn (array $attributes) => [
             'organization_id' => $user->organization_id,
             'enabled_at' => now(),
             'enabled_by_user_id' => $user->id,
-            'key' => $key,
-            'key_hash' => Integration::hashOf($key),
-            'key_created_at' => now(),
+            ...($attributes['kind'] === Integration::CLAUDE ? [
+                'key' => $key,
+                'key_hash' => Integration::hashOf($key),
+                'key_created_at' => now(),
+            ] : []),
         ]);
+    }
+
+    /**
+     * Allowed to change data, by the user.
+     *
+     * @param User $user
+     *
+     * @return static
+     */
+    public function writes(User $user): static
+    {
+        return $this->state(fn () => ['writes_enabled_at' => now(), 'writes_enabled_by_user_id' => $user->id]);
     }
 }

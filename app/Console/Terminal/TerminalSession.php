@@ -8,6 +8,7 @@ use Core\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use PryTax\Helpers\CurrentProfile;
 use PryTax\Models\Integration;
 use PryTax\Models\Profile;
@@ -286,6 +287,94 @@ class TerminalSession
                 Auth::forgetUser();
             }
         }
+    }
+
+    /**
+     * Read through the app's own API, in-process, what only the API computes (`profiles/1/invoices/defaults`, a
+     * receipt's `payments/preview`, which is a POST), as the user, in a transaction, which is always rolled back, and
+     * get its answer; a file's bytes are read inside it. Changes aren't needed for it.
+     *
+     * @param string $path Under `/api/`, such as `profiles/1/invoices/defaults`.
+     * @param array<string, mixed> $query
+     * @param string $method
+     * @param array<string, mixed>|null $body
+     *
+     * @return ApiAnswer
+     * @throws TerminalException When the path is a ФОП's, which the integration doesn't allow.
+     */
+    public function apiRead(string $path, array $query = [], string $method = 'GET', ?array $body = null): ApiAnswer
+    {
+        $path = $this->apiPath($path);
+        $connection = DB::connection();
+        $connection->beginTransaction();
+
+        try {
+            return CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body));
+        } finally {
+            $connection->rollBack();
+        }
+    }
+
+    /**
+     * Write through the app's own API, in-process, as the user (a POST, PUT, PATCH or DELETE), so that validation,
+     * policies, period locks, numbering and the audit are the API's, and get its answer (a refusal too: a 403, 409 or
+     * 422, with its message). The integration is read afresh first: turned off, it ends the session; without changes
+     * allowed, nothing is sent.
+     *
+     * @param string $method
+     * @param string $path Under `/api/`, such as `profiles/1/invoices/7/freeze`.
+     * @param array<string, mixed>|null $body
+     * @param array<string, mixed> $query
+     * @param array<string, string> $headers Such as `Idempotency-Key` or `If-Unmodified-Since`.
+     *
+     * @return ApiAnswer
+     * @throws SessionEnded When the integration is turned off meanwhile, or acts as another user now.
+     * @throws TerminalException When changes aren't allowed, or the path is a ФОП's, which the integration doesn't
+     *                           allow.
+     */
+    public function apiWrite(string $method, string $path, ?array $body = null, array $query = [], array $headers = []): ApiAnswer
+    {
+        $method = strtoupper($method);
+
+        if (!in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+            throw new InvalidArgumentException("A write is a POST, PUT, PATCH or DELETE, not $method.");
+        }
+
+        $this->refresh();
+
+        if (!$this->integration->allowsWrites()) {
+            throw new TerminalException(trans('terminal.errors.read_only'));
+        }
+
+        $path = $this->apiPath($path);
+
+        return CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body, $headers));
+    }
+
+    /**
+     * Get the path under `/api/`, refusing one the terminal doesn't reach: a ФОП's, which the integration doesn't
+     * allow; and, as the code's own mistake, none, one going up, or the integrations (the terminal never changes its
+     * own).
+     *
+     * @param string $path
+     *
+     * @return string
+     * @throws TerminalException
+     * @throws InvalidArgumentException
+     */
+    protected function apiPath(string $path): string
+    {
+        $path = trim((string) preg_replace('#^/?api/#', '', trim($path)), '/');
+
+        if ($path === '' || str_contains($path, '..') || str_starts_with($path, 'organization/integrations')) {
+            throw new InvalidArgumentException("The terminal doesn't reach /api/$path.");
+        }
+
+        if (preg_match('#^profiles/(\d+)(/|$)#', $path, $match) && !$this->integration->allowsProfile((int) $match[1])) {
+            throw new TerminalException(trans('terminal.errors.hidden_profile', ['id' => $match[1]]));
+        }
+
+        return $path;
     }
 
     /**

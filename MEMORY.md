@@ -64,21 +64,27 @@ specs took it in on 2026-10-25 (design.md §8.5, §16.2, §16.5), and §14 steps
 ## The terminal: `prytax:terminal` and `prytax:declaration` (2026-12-05; branch `feat/terminal` from `dev`, in the worktree `/var/www/prytax-terminal`; not merged, not pushed)
 
 The owner: a full-screen terminal overview like quarterback, for the Docker local app (`./start`). Built in two sessions
-from a design (data and commands; the full-screen app), then to be test-run; `docs/specs/builds.md` §8 has it as built.
+from a design (data and commands; the full-screen app), then test-run once and fixed; `docs/specs/builds.md` §8 has it
+as built.
 - **Commands:** `prytax:terminal` (on a terminal the full-screen app; piped or `--no-interaction` a plain table;
   `--json`) and `prytax:declaration [2026Q3]` (the last completed quarter by default). They read as `--user`, the one
   user of one person's installation, or the only one; the ФОП of `--profile`, the only one, or the app's picker; in a
   transaction always rolled back. **Read-only**; no tax maths of their own (every figure is the services').
 - **The app** (`app/Console/Terminal/TerminalApp.php` and its screens): overview with a side panel from 100 columns,
-  a quarter (or a range) with its declaration and receipts, the ФОП picker, help, «too small» under 60×15; keys ↑↓/jk,
-  J/K range, Enter, Esc, `c`, `f`, `r`, `?`, `q`. Alternate screen, whole frames, resize by SIGWINCH (pcntl) or polling,
-  the terminal restored on q, Ctrl+C, SIGTERM/HUP/INT and exceptions. Colour depth by `NO_COLOR`/`COLORTERM`/`TERM`,
-  light or dark by `--theme`, `PRYTAX_TERMINAL_THEME` or the terminal's answer to OSC 11; `--ascii`.
-- **`./start terminal [options]`** runs it in the local app's container (checked only with a stub `docker`; never run
-  against the owner's local app). The README gives the one-line `docker compose … exec` for Windows.
+  a quarter (or a range) with its declaration and receipts, the ФОП picker, help (every key, scrolled), «too small»
+  under 60×15; narrow, the overview gives up ЄСВ then ВЗ rather than cut the status. Keys ↑↓/jk, J/K range, Enter, Esc,
+  `c`, `f`, `r`, `?`, `q`. Alternate screen, whole frames, resize by SIGWINCH (pcntl) or polling, the terminal restored
+  on q, Ctrl+C, SIGTERM/HUP/INT and exceptions; it ends by itself (129) when its input ends or the terminal stops
+  answering the device attributes (a `docker exec` keeps the container's pty open when its client dies). Colour depth by
+  `NO_COLOR`/`COLORTERM`/`TERM`, light or dark by `--theme`, `PRYTAX_TERMINAL_THEME` or OSC 11; `--ascii` (frames in
+  ASCII and Cyrillic only).
+- **`./start terminal [options]`** runs it in the local app's container, not exec'd: it marks the run
+  (`PRYTAX_TERMINAL_RUN`) and on SIGTERM/HUP/INT or a killed client stops that run in the container, restores the
+  terminal and exits 143/129/130/137 (checked against a scratch compose project `prytax-terminal-check`, never the
+  owner's local app). The README gives the one-line `docker compose … exec` for Windows.
 - **Seen** through a pty harness (pyte) in the scratchpad, on the worktree's scratch demo database
   (`database/scratch.sqlite`, `--user=olena@example.com`, `--profile=1…4`). Not seen in a real terminal emulator yet.
-- **Last runs:** `composer test:sqlite` 801 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
+- **Last runs:** `composer test:sqlite` 811 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
 
 ## The dark theme (2026-11-07; branch `feat/dark-theme`, merged into `dev`, not pushed)
 

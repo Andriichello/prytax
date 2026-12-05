@@ -25,6 +25,23 @@ use Throwable;
 class AppTerminal extends Terminal
 {
     /**
+     * How long the terminal may stay silent (no key, no answer) before it is asked for its device attributes, in
+     * seconds: an idle app asks about this often.
+     *
+     * @var float
+     */
+    public const float PROBE_AFTER = 10.0;
+
+    /**
+     * How long an answer to the device attributes is waited for before the terminal counts as gone, in seconds: a
+     * slow link or a busy machine answers well within it. It is the last resort for a process left without its
+     * window (`./start terminal` stops its own run at once on a signal).
+     *
+     * @var float
+     */
+    public const float GIVE_UP_AFTER = 30.0;
+
+    /**
      * The measured columns and rows, or null before measuring.
      *
      * @var array{0: int, 1: int}|null
@@ -79,8 +96,8 @@ class AppTerminal extends Terminal
         public float $timeout = 0.25,
         protected mixed $input = STDIN,
         protected mixed $output = STDOUT,
-        public float $probeAfter = 1.0,
-        public float $giveUpAfter = 2.0,
+        public float $probeAfter = self::PROBE_AFTER,
+        public float $giveUpAfter = self::GIVE_UP_AFTER,
     ) {
         parent::__construct();
         $this->heard = microtime(true);

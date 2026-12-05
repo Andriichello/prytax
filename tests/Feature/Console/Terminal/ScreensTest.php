@@ -159,8 +159,54 @@ class ScreensTest extends TestCase
         $narrow = $this->text($this->app(80, 24)->frame());
 
         $this->assertStringNotContainsString('Дохід за кварталами', implode("\n", $narrow));
-        $this->assertStringContainsString('● борг з 19.11.2026', implode("\n", $narrow));
+        $this->assertStringNotContainsString('ЄСВ', $narrow[2]);
+        $this->assertStringContainsString('● прострочено з 19.11.2026', implode("\n", $narrow));
         $this->assertStringNotContainsString(' c графік', $narrow[23]);
+    }
+
+    /**
+     * Test that at the smallest size the overview gives up ЄСВ, then ВЗ, rather than cut the status, and the header
+     * gives up when the data was loaded rather than cut the title.
+     *
+     * @param string $locale
+     * @param list<string> $kept
+     * @param list<string> $dropped
+     *
+     * @return void
+     */
+    #[DataProvider('narrowest')]
+    public function testGivesUpColumnsBeforeTheStatusAtTheSmallest(string $locale, array $kept, array $dropped): void
+    {
+        App::setLocale($locale);
+        $app = $this->app(60, 15);
+        $app->overview['profile']['short_name'] = 'Коваленко О. П.';
+        $frame = $this->text($app->frame());
+        $lines = implode("\n", $frame);
+
+        $this->assertSame('PryTax · Коваленко О. П. · ' . trans('terminal.group', ['group' => 3]), trim($frame[0]));
+
+        foreach ($kept as $text) {
+            $this->assertStringContainsString($text, $lines);
+        }
+
+        foreach ($dropped as $text) {
+            $this->assertStringNotContainsString($text, $lines);
+        }
+
+        $this->assertStringNotContainsString('…', $lines);
+    }
+
+    /**
+     * Get the languages, with what the smallest overview keeps and gives up.
+     *
+     * @return array<string, array{0: string, 1: list<string>, 2: list<string>}>
+     */
+    public static function narrowest(): array
+    {
+        return [
+            'Ukrainian' => ['uk', ['Період', 'Дохід, грн', 'ЄП', 'Статус', '● триває', '● борг з 19.11.2026', '● до 19.12.2026', 'ліміт 84.2 %'], ['ВЗ', 'ЄСВ', 'дані на']],
+            'English' => ['en', ['Period', 'Income, UAH', 'ЄП', 'Status', '● in progress', '● overdue 2026-11-19', '● due 2026-12-19', 'cap 84.2%'], ['ВЗ', 'ЄСВ', 'as of']],
+        ];
     }
 
     /**

@@ -104,6 +104,8 @@ a plain table). Without bash (Windows), the same command from PryTax's folder:
 docker compose --env-file .env.docker.local exec -e TERM -e COLORTERM app php artisan prytax:terminal
 ```
 
+Quit it with `q` there: a signal to `docker` doesn't reach it, and if the window is closed or `docker` killed, the
+terminal ends by itself a few seconds later. `./start terminal` stops it on a signal and restores your terminal.
 `docs/specs/builds.md` §8 has the details.
 
 ### The starter: `./prytax`

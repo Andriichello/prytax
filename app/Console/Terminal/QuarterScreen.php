@@ -53,7 +53,24 @@ final class QuarterScreen
     }
 
     /**
-     * Get the lines of the body.
+     * The fewest receipts' lines shown under the fixed declaration: with less room the whole body scrolls as one.
+     *
+     * @var int
+     */
+    public const int MIN_RECEIPTS = 5;
+
+    /**
+     * The narrowest the «from whom» column is made before a column of numbers is given up for it (it is never
+     * narrower than its heading).
+     *
+     * @var int
+     */
+    public const int CLIENT_WIDTH = 12;
+
+    /**
+     * Get the lines of the body: the declaration fixed and the receipts scrolled under it, or, where fewer than
+     * `MIN_RECEIPTS` of them would be in view, the whole body scrolled as one above a line saying which receipts are
+     * in view.
      *
      * @param int $width
      * @param int $height
@@ -64,50 +81,94 @@ final class QuarterScreen
     {
         $quarter = $this->quarters[array_key_last($this->quarters)];
         $top = [
-            ...$this->heading($quarter),
+            ...$this->heading($quarter, $width),
             '',
             ...$this->declaration($quarter, $width),
             '',
         ];
-        [$header, $receipts] = $this->receipts($width);
-        $this->page = max(1, $height - count($top) - 2);
-        $this->offset = max(0, min($this->offset, count($receipts) - $this->page));
-        $shown = array_slice($receipts, $this->offset, $this->page);
-        $position = count($receipts) > $this->page
-            ? trans('terminal.app.quarter.receipts') . ' ' . ($this->offset + 1) . '–' . ($this->offset + count($shown)) . ' / ' . count($receipts)
-            : trans('terminal.app.quarter.receipts');
+        [$header, $receipts, $numbers] = $this->receipts($width);
+        $total = count(array_filter($numbers, fn (?int $number) => $number !== null));
+        $title = trans('terminal.app.quarter.receipts');
 
-        return array_map(fn (string $line) => $this->style->truncate($line, $width), [
-            ...$top,
-            $this->style->bold($position),
-            $header,
-            ...$shown,
-        ]);
+        if ($height - count($top) - 2 >= min(self::MIN_RECEIPTS, max(1, count($receipts)))) {
+            $this->page = max(1, $height - count($top) - 2);
+            $this->offset = max(0, min($this->offset, count($receipts) - $this->page));
+            $shown = array_slice($receipts, $this->offset, $this->page);
+            $position = count($receipts) > $this->page
+                ? $this->position(array_slice($numbers, $this->offset, $this->page), $total)
+                : $title;
+
+            return $this->fit([...$top, $this->style->bold($position), $header, ...$shown], $width);
+        }
+
+        $body = [...$top, $this->style->bold($title), $header, ...$receipts];
+        $this->page = max(1, $height - 1);
+        $this->offset = max(0, min($this->offset, count($body) - $this->page));
+        $inView = array_slice([...array_fill(0, count($top) + 2, null), ...$numbers], $this->offset, $this->page);
+
+        return $this->fit([
+            ...array_slice($body, $this->offset, $this->page),
+            $total === 0 ? $header : $this->style->bold($this->position($inView, $total)),
+        ], $width);
     }
 
     /**
-     * Get the heading: the period, the status, what is left to pay and its dates; and for a range, its span.
+     * Get which receipts are in view, as `Надходження 1–5 / 10`, or how many are below when none is.
      *
-     * @param array<string, mixed> $quarter
+     * @param list<int|null> $numbers The number of each receipt's line in view (null for the other lines).
+     * @param int $total
+     *
+     * @return string
+     */
+    protected function position(array $numbers, int $total): string
+    {
+        $numbers = array_values(array_filter($numbers, fn (?int $number) => $number !== null));
+
+        return $numbers === []
+            ? trans('terminal.app.quarter.below', ['count' => $total])
+            : trans('terminal.app.quarter.receipts') . ' ' . $numbers[0] . '–' . $numbers[array_key_last($numbers)] . ' / ' . $total;
+    }
+
+    /**
+     * Cut the lines to the width (only what is already narrower: a name in its column has been shortened before).
+     *
+     * @param list<string> $lines
+     * @param int $width
      *
      * @return list<string>
      */
-    protected function heading(array $quarter): array
+    protected function fit(array $lines, int $width): array
     {
-        $lines = [
-            $this->style->bold($this->text->quarter($quarter['quarter'], $quarter['year']))
-            . ' · ' . $this->style->dot($quarter['status']) . ' ' . $this->text->status($quarter['status'], $quarter['due_at'])
-            . ' · ' . trans('terminal.app.quarter.left_to_pay', ['amount' => $this->text->money($quarter['to_pay'])])
-            . $this->style->dim(' · ' . $this->text->date($quarter['start']) . ' – ' . $this->text->date($quarter['end'])),
-        ];
+        return array_map(fn (string $line) => $this->style->truncate($line, $width), $lines);
+    }
+
+    /**
+     * Get the heading: the period, the status, what is left to pay and its dates; and for a range, its span; wrapped
+     * between its parts where the width is short.
+     *
+     * @param array<string, mixed> $quarter
+     * @param int $width
+     *
+     * @return list<string>
+     */
+    protected function heading(array $quarter, int $width): array
+    {
+        $lines = $this->style->flow([
+            [self::unbroken($this->text->quarter($quarter['quarter'], $quarter['year'])), 'bold'],
+            [' · '],
+            [$this->style->glyphs->dot, Style::STATUS_ROLES[$quarter['status']] ?? null],
+            [' ' . $this->text->status($quarter['status'], $quarter['due_at']) . ' · '],
+            [trans('terminal.app.quarter.left_to_pay', ['amount' => $this->text->money($quarter['to_pay'])])],
+            [' · ' . self::unbroken($this->text->date($quarter['start']) . ' – ' . $this->text->date($quarter['end'])), 'dim'],
+        ], $width);
 
         if (count($this->quarters) > 1) {
             $first = $this->quarters[0];
-            $lines[] = $this->style->dim(trans('terminal.app.quarter.range', [
-                'from' => $this->text->quarter($first['quarter'], $first['year']),
-                'to' => $this->text->quarter($quarter['quarter'], $quarter['year']),
-                'quarter' => $this->text->quarter($quarter['quarter'], $quarter['year']),
-            ]));
+            $lines = [...$lines, ...$this->style->flow([[trans('terminal.app.quarter.range', [
+                'from' => self::unbroken($this->text->quarter($first['quarter'], $first['year'])),
+                'to' => self::unbroken($this->text->quarter($quarter['quarter'], $quarter['year'])),
+                'quarter' => self::unbroken($this->text->quarter($quarter['quarter'], $quarter['year'])),
+            ]), 'dim']], $width)];
         }
 
         return $lines;
@@ -115,7 +176,8 @@ final class QuarterScreen
 
     /**
      * Get the declaration's block: its title, its readings as the form has them, ЄСВ, the cap, what is left to pay
-     * and the deadlines.
+     * and the deadlines. The table takes the short headings where the full ones don't fit, and puts them on two lines
+     * where even those don't; the running text wraps.
      *
      * @param array<string, mixed> $quarter
      * @param int $width
@@ -125,60 +187,114 @@ final class QuarterScreen
     protected function declaration(array $quarter, int $width): array
     {
         $declaration = $quarter['declaration'];
-        $title = trans('terminal.declaration.title', ['quarter' => $this->text->quarter($quarter['quarter'], $quarter['year'])])
+        $title = trans('terminal.declaration.title', ['quarter' => self::unbroken($this->text->quarter($quarter['quarter'], $quarter['year']))])
             . ($quarter['is_annual'] ? ' (' . trans('terminal.declaration.annual') . ')' : '');
         $rows = [
             [trans('terminal.declaration.income'), $declaration['income']],
             [trans('terminal.declaration.single_tax', ['rate' => $this->text->percent($declaration['single_tax']['rate'])]), $declaration['single_tax']],
             [trans('terminal.declaration.military_levy', ['rate' => $this->text->percent($declaration['military_levy']['rate'])]), $declaration['military_levy']],
         ];
-        $headers = array_map(fn (string $column) => trans("terminal.declaration.columns.$column"), ['row', 'ytd', 'previous', 'quarter']);
         $cells = array_map(fn (array $row) => [$row[0], $this->text->money($row[1]['ytd']), $this->text->money($row[1]['previous']), $this->text->money($row[1]['quarter'])], $rows);
+        $cap = $quarter['income_cap'];
+        $capParts = [[trans('terminal.declaration.cap', ['ytd' => $this->text->money($cap['ytd_income']), 'cap' => $this->text->money($cap['income_cap']), 'percent' => $cap['percent']])]];
+
+        if (Decimal::of($cap['excess'])->isPositive()) {
+            $capParts[] = [', '];
+            $capParts[] = [trans('terminal.declaration.excess', ['excess' => $this->text->money($cap['excess']), 'tax' => $this->text->money($cap['excess_tax'])]), 'danger'];
+        }
+
+        $remaining = array_map(fn (array $tax) => $this->text->money($tax['to_pay']), $quarter['remaining']);
+
+        return [
+            ...$this->style->flow([[$title, 'bold'], [' · ' . trans('terminal.declaration.status.' . $declaration['status']), 'dim']], $width),
+            ...$this->table($cells, $width),
+            '',
+            ...$this->style->flow([[trans('terminal.declaration.esv', [
+                'quarter' => $this->text->money($quarter['esv']['quarter']),
+                'months' => $quarter['esv']['months'],
+                'monthly' => $this->text->money($quarter['esv']['monthly']),
+                'ytd' => $this->text->money($quarter['esv']['ytd']),
+            ])]], $width),
+            ...$this->style->flow($capParts, $width),
+            ...$this->style->flow([
+                [trans('terminal.declaration.to_pay', ['total' => $this->text->money($quarter['to_pay'])])],
+                [' (' . trans('terminal.declaration.to_pay_each', $remaining) . ')', 'dim'],
+            ], $width),
+            ...$this->style->flow([[trans('terminal.declaration.due', array_map(fn (string $date) => $this->text->date($date), $quarter['due']))]], $width),
+            ...($quarter['is_tracked'] ? [] : $this->style->flow([[trans('terminal.declaration.not_tracked'), 'dim']], $width)),
+        ];
+    }
+
+    /**
+     * Get the declaration's table: its headings (full, short, or short on two lines: whichever fits first) dim, and
+     * its rows, the last column in bold.
+     *
+     * @param list<array{0: string, 1: string, 2: string, 3: string}> $cells
+     * @param int $width
+     *
+     * @return list<string>
+     */
+    protected function table(array $cells, int $width): array
+    {
+        $columns = ['ytd', 'previous', 'quarter'];
         $widths = [];
 
-        foreach ([$headers, ...$cells] as $row) {
+        foreach ($cells as $row) {
             foreach ($row as $index => $cell) {
                 $widths[$index] = max($widths[$index] ?? 0, Cells::width($cell));
             }
+        }
+
+        $total = fn (array $widths) => array_sum($widths) + 2 * (count($widths) - 1);
+        $headings = null;
+
+        foreach (['columns', 'columns_short'] as $key) {
+            $texts = array_map(fn (string $column) => trans("terminal.declaration.$key.$column"), $columns);
+            $fitted = [$widths[0], ...array_map(fn (string $text, int $index) => max($widths[$index + 1], Cells::width($text)), $texts, array_keys($texts))];
+
+            if ($total($fitted) <= $width) {
+                [$headings, $widths] = [array_map(fn (string $text) => [$text], $texts), $fitted];
+
+                break;
+            }
+        }
+
+        if ($headings === null) {
+            $texts = array_map(fn (string $column) => trans("terminal.declaration.columns_short.$column"), $columns);
+
+            foreach ($texts as $index => $text) {
+                $widths[$index + 1] = max($widths[$index + 1], ...array_map(mb_strwidth(...), explode(' ', $text)));
+            }
+
+            $headings = array_map(fn (string $text, int $index) => Frame::wrap($text, $widths[$index + 1]), $texts, array_keys($texts));
         }
 
         $line = fn (array $row, bool $isHeader) => $this->style->pad($row[0], $widths[0])
             . '  ' . $this->style->pad($row[1], $widths[1], true)
             . '  ' . $this->style->pad($row[2], $widths[2], true)
             . '  ' . ($isHeader ? $this->style->pad($row[3], $widths[3], true) : $this->style->bold($this->style->pad($row[3], $widths[3], true)));
-        $cap = $quarter['income_cap'];
-        $capLine = trans('terminal.declaration.cap', ['ytd' => $this->text->money($cap['ytd_income']), 'cap' => $this->text->money($cap['income_cap']), 'percent' => $cap['percent']]);
+        $lines = [];
 
-        if (Decimal::of($cap['excess'])->isPositive()) {
-            $capLine .= ', ' . $this->style->color(trans('terminal.declaration.excess', ['excess' => $this->text->money($cap['excess']), 'tax' => $this->text->money($cap['excess_tax'])]), 'danger');
+        for ($index = 0; $index < max(array_map('count', $headings)); $index++) {
+            $lines[] = $this->style->dim($line(['', ...array_map(fn (array $heading) => $heading[$index] ?? '', $headings)], true));
         }
 
-        $remaining = array_map(fn (array $tax) => $this->text->money($tax['to_pay']), $quarter['remaining']);
+        foreach ($cells as $row) {
+            $lines[] = $line($row, false);
+        }
 
-        return array_values(array_filter([
-            $this->style->bold($title) . $this->style->dim(' · ' . trans('terminal.declaration.status.' . $declaration['status'])),
-            $this->style->dim($line($headers, true)),
-            ...array_map(fn (array $row) => $line($row, false), $cells),
-            '',
-            trans('terminal.declaration.esv', [
-                'quarter' => $this->text->money($quarter['esv']['quarter']),
-                'months' => $quarter['esv']['months'],
-                'monthly' => $this->text->money($quarter['esv']['monthly']),
-                'ytd' => $this->text->money($quarter['esv']['ytd']),
-            ]),
-            $capLine,
-            trans('terminal.declaration.to_pay', ['total' => $this->text->money($quarter['to_pay'])]) . $this->style->dim(' (' . trans('terminal.declaration.to_pay_each', $remaining) . ')'),
-            trans('terminal.declaration.due', array_map(fn (string $date) => $this->text->date($date), $quarter['due'])),
-            $quarter['is_tracked'] ? null : $this->style->dim(trans('terminal.declaration.not_tracked')),
-        ], fn (?string $line) => $line !== null));
+        return $lines;
     }
 
     /**
-     * Get the receipts' header and lines: a line per receipt (a range's under each quarter's name).
+     * Get the receipts' header, their lines (a range's under each quarter's name) and each line's receipt number
+     * (null for a quarter's name). Where they don't fit, the NBU rate is given up first, then the currency is put
+     * beside the amount, then the «from whom» column; a number is never cut, only a name, with the ellipsis, in a
+     * column at least as wide as its heading.
      *
      * @param int $width
      *
-     * @return array{0: string, 1: list<string>}
+     * @return array{0: string, 1: list<string>, 2: list<int|null>}
      */
     protected function receipts(int $width): array
     {
@@ -199,43 +315,115 @@ final class QuarterScreen
             ];
         }
 
-        $all = array_merge([$headers], ...array_column($groups, 'rows'));
+        $rows = array_merge(...array_column($groups, 'rows'));
 
-        if (count($all) === 1) {
-            return [$this->style->dim(trans('terminal.app.quarter.no_receipts')), []];
+        if ($rows === []) {
+            return [$this->style->dim(trans('terminal.app.quarter.no_receipts')), [], []];
         }
 
-        $widths = array_fill(0, 5, 0);
+        [$columns, $clientWidth] = $this->receiptColumns($headers, $rows, $width);
+        $cell = fn (array $row, int $column) => self::cell($row, $column, $columns, $row === $headers);
+        $widths = [];
 
-        foreach ($all as $row) {
-            foreach (array_slice($row, 0, 5) as $index => $cell) {
-                $widths[$index] = max($widths[$index], Cells::width($cell));
+        foreach ([$headers, ...$rows] as $row) {
+            foreach ($columns as $column) {
+                $widths[$column] = max($widths[$column] ?? 0, Cells::width($cell($row, $column)));
             }
         }
 
-        $line = function (array $row) use ($widths, $width): string {
-            $text = $this->style->pad($row[0], $widths[0])
-                . '  ' . $this->style->pad($row[1], $widths[1], true)
-                . '  ' . $this->style->pad($row[2], $widths[2])
-                . '  ' . $this->style->pad($row[3], $widths[3], true)
-                . '  ' . $this->style->pad($row[4], $widths[4], true)
-                . '  ';
+        $line = function (array $row) use ($columns, $cell, $widths, $clientWidth): string {
+            $cells = array_map(fn (int $column) => $this->style->pad($cell($row, $column), $widths[$column], !in_array($column, [0, 2], true)), $columns);
 
-            return $text . $this->style->truncate($row[5], max(0, $width - Cells::width($text)));
+            if ($clientWidth > 0) {
+                $cells[] = $this->style->truncate($row[5], $clientWidth);
+            }
+
+            return implode('  ', $cells);
         };
 
         $lines = [];
+        $numbers = [];
+        $number = 0;
 
         foreach ($groups as $group) {
             if (count($this->quarters) > 1) {
                 $lines[] = $this->style->dim($group['name']);
+                $numbers[] = null;
             }
 
             foreach ($group['rows'] as $row) {
                 $lines[] = $line($row);
+                $numbers[] = ++$number;
             }
         }
 
-        return [$this->style->dim($line($headers)), $lines];
+        return [$this->style->dim($line($headers)), $lines, $numbers];
+    }
+
+    /**
+     * Choose the receipts' columns of numbers which fit, and the room left for «from whom» (0 when it's left out):
+     * all of them where the name gets `CLIENT_WIDTH` (or its whole width); else without the rate; else with the
+     * currency beside the amount; else the name only as wide as its heading; else without it.
+     *
+     * @param list<string> $headers
+     * @param list<list<string>> $rows
+     * @param int $width
+     *
+     * @return array{0: list<int>, 1: int}
+     */
+    protected function receiptColumns(array $headers, array $rows, int $width): array
+    {
+        $layouts = [[0, 1, 2, 3, 4], [0, 1, 2, 4], [0, 1, 4]];
+        $natural = max(array_map(fn (array $row) => Cells::width($row[5]), [$headers, ...$rows]));
+        $heading = Cells::width($headers[5]);
+        $wanted = max($heading, min($natural, self::CLIENT_WIDTH));
+        $room = function (array $columns) use ($headers, $rows, $width): int {
+            $used = 0;
+
+            foreach ($columns as $column) {
+                $used += 2 + max(array_map(fn (array $row) => Cells::width(self::cell($row, $column, $columns, $row === $headers)), [$headers, ...$rows]));
+            }
+
+            return $width - $used;
+        };
+
+        foreach ($layouts as $columns) {
+            if ($room($columns) >= $wanted) {
+                return [$columns, $room($columns)];
+            }
+        }
+
+        $last = $layouts[array_key_last($layouts)];
+
+        return [$last, $room($last) >= $heading ? $room($last) : 0];
+    }
+
+    /**
+     * Get a receipt's cell in a column: the amount with its currency beside it where the currency's column is given
+     * up (the heading stays the amount's).
+     *
+     * @param list<string> $row
+     * @param int $column
+     * @param list<int> $columns
+     * @param bool $isHeader
+     *
+     * @return string
+     */
+    protected static function cell(array $row, int $column, array $columns, bool $isHeader): string
+    {
+        return $column === 1 && !$isHeader && !in_array(2, $columns, true) ? $row[1] . ' ' . $row[2] : $row[$column];
+    }
+
+    /**
+     * Join the words of a text by no-break spaces, so running text isn't wrapped inside it (a quarter's name, a span
+     * of dates).
+     *
+     * @param string $text
+     *
+     * @return string
+     */
+    protected static function unbroken(string $text): string
+    {
+        return str_replace(' ', "\u{00A0}", $text);
     }
 }

@@ -51,6 +51,12 @@ return [
             'previous' => 'Попередньо задекларовано',
             'quarter' => 'За квартал',
         ],
+        'columns_short' => [
+            'row' => '',
+            'ytd' => 'З поч. року',
+            'previous' => 'Попередньо',
+            'quarter' => 'За квартал',
+        ],
         'income' => 'Дохід',
         'single_tax' => 'ЄП :rate %',
         'military_levy' => 'ВЗ :rate %',
@@ -111,6 +117,7 @@ return [
             'left_to_pay' => 'до сплати :amount',
             'range' => 'Квартали :from – :to; декларація — за :quarter',
             'receipts' => 'Надходження',
+            'below' => 'Надходження нижче: :count',
             'no_receipts' => 'Надходжень немає.',
             'refund' => 'повернення',
             'columns' => [

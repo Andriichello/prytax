@@ -51,6 +51,12 @@ return [
             'previous' => 'Previously declared',
             'quarter' => 'This quarter',
         ],
+        'columns_short' => [
+            'row' => '',
+            'ytd' => 'Since 1 Jan',
+            'previous' => 'Previously',
+            'quarter' => 'This quarter',
+        ],
         'income' => 'Income',
         'single_tax' => 'ЄП :rate%',
         'military_levy' => 'ВЗ :rate%',
@@ -111,6 +117,7 @@ return [
             'left_to_pay' => ':amount left to pay',
             'range' => 'Quarters :from – :to; the declaration is :quarter\'s',
             'receipts' => 'Receipts',
+            'below' => 'Receipts below: :count',
             'no_receipts' => 'No receipts.',
             'refund' => 'refund',
             'columns' => [

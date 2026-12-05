@@ -1,0 +1,177 @@
+<?php
+
+namespace Tests\Feature\Console\Commands;
+
+use Core\Models\Organization;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use PryTax\Models\Payment;
+use PryTax\Models\Profile;
+use Tests\Concerns\ActsInProfiles;
+use Tests\TestCase;
+
+/**
+ * Class TerminalTest.
+ *
+ * `prytax:terminal` off a terminal: the overview as JSON on one line and as a plain aligned table in the user's
+ * language (or `--locale`), without escape codes; the user and the ФОП it reads as, and the errors, which name them
+ * and the option to give.
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package Tests\Feature\Console\Commands
+ */
+class TerminalTest extends TestCase
+{
+    use ActsInProfiles;
+    use RefreshDatabase;
+
+    /**
+     * Set up the test: an installation of several organizations, on 5 October 2026.
+     *
+     * @return void
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['prytax.single_organization' => false]);
+        $this->travelTo('2026-10-05 10:00:00');
+    }
+
+    /**
+     * Test that `--json` prints the overview on one line.
+     *
+     * @return void
+     */
+    public function testPrintsTheOverviewAsJson(): void
+    {
+        $profile = $this->createProfile();
+        $user = $this->userOf($profile->organization);
+        $this->receive($profile, '2026-08-12', '500.00');
+
+        $code = Artisan::call('prytax:terminal', ['--user' => $user->email, '--json' => true, '--no-interaction' => true]);
+        $output = Artisan::output();
+        $overview = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(0, $code);
+        $this->assertSame(1, substr_count(trim($output), "\n") + 1);
+        $this->assertSame($profile->id, $overview['profile']['id']);
+        $this->assertSame([4, 3, 2, 1], array_column($overview['years'][0]['quarters'], 'quarter'));
+        $this->assertSame('20500.00', $overview['years'][0]['quarters'][1]['income']);
+    }
+
+    /**
+     * Test that the table names the ФОП and each quarter with its income and status, in the user's language or the
+     * one asked for, without escape codes.
+     *
+     * @return void
+     */
+    public function testPrintsTheOverviewAsAPlainTable(): void
+    {
+        $profile = $this->createProfile(attributes: ['full_name' => 'Коваленко Олена Петрівна']);
+        $user = $this->userOf($profile->organization);
+        $user->forceFill(['locale' => 'uk'])->save();
+        $this->receive($profile, '2026-08-12', '500.00');
+
+        Artisan::call('prytax:terminal', ['--user' => $user->email, '--no-interaction' => true]);
+        $ukrainian = $this->spaced(Artisan::output());
+        Artisan::call('prytax:terminal', ['--user' => $user->email, '--locale' => 'en', '--no-interaction' => true]);
+        $english = $this->spaced(Artisan::output());
+
+        $this->assertStringStartsWith('PryTax · Коваленко О. П. · ФОП 3 група', $ukrainian);
+        $this->assertMatchesRegularExpression('/^  III кв\.\s+20 500\.00\s.*сплатити до /mu', $ukrainian);
+        $this->assertMatchesRegularExpression('/^  IV кв\.\s.*триває$/mu', $ukrainian);
+        $this->assertStringContainsString('ФОП, group 3', $english);
+        $this->assertMatchesRegularExpression('/^  Q3\s+20 500\.00\s.*due /mu', $english);
+        $this->assertStringNotContainsString("\e", $ukrainian . $english);
+    }
+
+    /**
+     * Test that several users without `--user` are refused with their e-mails, an unknown one too, and one person's
+     * installation reads as its account.
+     *
+     * @return void
+     */
+    public function testNamesTheUser(): void
+    {
+        $organization = Organization::factory()->create();
+        $this->createProfile($organization);
+        $first = $this->userOf($organization);
+        $this->userOf($organization);
+
+        $code = Artisan::call('prytax:terminal', ['--no-interaction' => true, '--locale' => 'en']);
+        $output = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('--user=', $output);
+        $this->assertStringContainsString($first->email, $output);
+
+        $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => 'nobody@example.com', '--no-interaction' => true]));
+        $this->assertStringContainsString('nobody@example.com', Artisan::output());
+    }
+
+    /**
+     * Test that several ФОП without `--profile` are refused with the list, and one is named by part of its name.
+     *
+     * @return void
+     */
+    public function testNamesTheProfile(): void
+    {
+        $organization = Organization::factory()->create();
+        $olena = $this->createProfile($organization, ['full_name' => 'Коваленко Олена Петрівна']);
+        $this->createProfile($organization, ['full_name' => 'Бондар Ірина Вікторівна']);
+        $user = $this->userOf($organization);
+
+        $code = Artisan::call('prytax:terminal', ['--user' => $user->email, '--locale' => 'en', '--no-interaction' => true]);
+        $output = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('--profile=', $output);
+        $this->assertStringContainsString('Коваленко Олена Петрівна', $output);
+        $this->assertStringContainsString('Бондар Ірина Вікторівна', $output);
+
+        $this->assertSame(0, Artisan::call('prytax:terminal', ['--user' => $user->email, '--profile' => 'олена', '--json' => true]));
+        $this->assertSame($olena->id, json_decode(Artisan::output(), true)['profile']['id']);
+    }
+
+    /**
+     * Test that a theme, which isn't one, is refused.
+     *
+     * @return void
+     */
+    public function testRefusesAnUnknownTheme(): void
+    {
+        $profile = $this->createProfile();
+        $user = $this->userOf($profile->organization);
+
+        $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => $user->email, '--theme' => 'blue', '--locale' => 'en', '--no-interaction' => true]));
+        $this->assertStringContainsString('There\'s no theme "blue"', Artisan::output());
+        $this->assertSame(0, Artisan::call('prytax:terminal', ['--user' => $user->email, '--theme' => 'dark', '--ascii' => true, '--no-interaction' => true]));
+    }
+
+    /**
+     * Get the output with the amounts' narrow no-break spaces as plain ones.
+     *
+     * @param string $output
+     *
+     * @return string
+     */
+    protected function spaced(string $output): string
+    {
+        return str_replace("\u{202F}", ' ', $output);
+    }
+
+    /**
+     * Record a USD receipt of the ФОП at the factory's rate (41.0000).
+     *
+     * @param Profile $profile
+     * @param string $date
+     * @param string $amount
+     *
+     * @return Payment
+     */
+    protected function receive(Profile $profile, string $date, string $amount): Payment
+    {
+        return $this->inProfile($profile, fn () => Payment::factory()->create(['profile_id' => $profile->id, 'received_at' => $date, 'amount' => $amount]));
+    }
+}

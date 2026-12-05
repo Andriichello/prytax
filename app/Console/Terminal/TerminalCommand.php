@@ -1,0 +1,149 @@
+<?php
+
+namespace PryTax\Console\Terminal;
+
+use Core\Models\User;
+use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\App;
+use Symfony\Component\Console\Output\OutputInterface;
+
+use function Laravel\Prompts\select;
+
+/**
+ * Class TerminalCommand.
+ *
+ * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language, the session as the
+ * acting user (chosen with a select on a terminal, when several can sign in), the read authorized, the output as one
+ * line of JSON, and the errors, which say what to do, on stderr with a failure.
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package PryTax\Console\Terminal
+ */
+abstract class TerminalCommand extends Command
+{
+    /**
+     * The abilities on the models, which the read needs, as the API's endpoints do.
+     *
+     * @var array<class-string, string>
+     */
+    protected array $abilities = [];
+
+    /**
+     * Run the command with its session.
+     *
+     * @param TerminalSession $session
+     *
+     * @return int
+     * @throws TerminalException
+     */
+    abstract protected function readAs(TerminalSession $session): int;
+
+    /**
+     * Execute the console command.
+     *
+     * @return int
+     */
+    public function handle(): int
+    {
+        try {
+            App::setLocale(TerminalSession::localeOf($this->option('locale')) ?? (string) config('app.locale'));
+            $session = TerminalSession::open($this->option('user'), $this->isOnTerminal() ? $this->chooseUser(...) : null);
+            App::setLocale($session->locale($this->option('locale')));
+            $this->validateOptions();
+
+            foreach ($this->abilities as $model => $ability) {
+                $session->authorize($ability, $model);
+            }
+
+            return $this->readAs($session);
+        } catch (TerminalException $exception) {
+            $this->output->getErrorStyle()->writeln($exception->getMessage(), OutputInterface::OUTPUT_RAW);
+
+            return self::FAILURE;
+        }
+    }
+
+    /**
+     * Refuse options, which aren't valid, before anything is read.
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    protected function validateOptions(): void
+    {
+        //
+    }
+
+    /**
+     * Determine if the command talks to a person at a terminal: interaction allowed, and stdin and stdout both a TTY.
+     * Piped output and `--no-interaction` aren't, nor JSON.
+     *
+     * @return bool
+     */
+    protected function isOnTerminal(): bool
+    {
+        return $this->input->isInteractive()
+            && !$this->option('json')
+            && defined('STDIN') && defined('STDOUT')
+            && stream_isatty(STDIN) && stream_isatty(STDOUT);
+    }
+
+    /**
+     * Choose the acting user among those who can sign in.
+     *
+     * @param Collection<int, User> $users
+     *
+     * @return User
+     */
+    protected function chooseUser(Collection $users): User
+    {
+        $id = select(__('terminal.choose_user'), $users->mapWithKeys(fn (User $user) => [$user->id => "$user->name <$user->email>"])->all());
+
+        return $users->firstWhere('id', (int) $id);
+    }
+
+    /**
+     * Print the data as JSON on one line, as `prytax:summary --json` does.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return void
+     */
+    protected function printJson(array $data): void
+    {
+        $this->output->writeln(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
+    }
+
+    /**
+     * Print lines of plain text, as they are (no tags, no escape codes).
+     *
+     * @param list<string> $lines
+     *
+     * @return void
+     */
+    protected function printLines(array $lines): void
+    {
+        foreach ($lines as $line) {
+            $this->output->writeln($line, OutputInterface::OUTPUT_RAW);
+        }
+    }
+
+    /**
+     * Get the header line of a ФОП's screen, such as `PryTax · Коваленко О. П. · ФОП 3 група`.
+     *
+     * @param array{short_name: string, tax_group: string, is_active: bool} $profile
+     * @param string|null $suffix
+     *
+     * @return string
+     */
+    protected function headerOf(array $profile, ?string $suffix = null): string
+    {
+        return implode(' · ', array_filter([
+            'PryTax',
+            $profile['short_name'] . ($profile['is_active'] ? '' : ' (' . __('terminal.closed') . ')'),
+            __('terminal.group', ['group' => $profile['tax_group']]),
+            $suffix,
+        ]));
+    }
+}

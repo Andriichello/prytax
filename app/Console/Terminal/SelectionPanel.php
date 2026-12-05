@@ -12,13 +12,30 @@ use PryTax\Helpers\Decimal;
  * against the same span a year earlier and against the span just before (the percent alone where the amount doesn't
  * fit beside it), only where the overview has every quarter of that span and the selection has no quarter in progress
  * (never a part against a whole); the cursor's year's use of the income cap (a bar, the percent, what is left); what
- * was received per currency; and the deadlines ahead (or overdue) of the selected quarters. The sums only add up the overview's figures.
+ * was received per currency; and the deadlines ahead (or overdue) of the selected quarters. Where the panel is taller
+ * than the window, the chart gets lower (to two rows), then what was received, the cap, the chart and the comparisons
+ * are left out, and at last the deadlines are cut, with a line saying how many more there are. The sums only add up
+ * the overview's figures.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
 final class SelectionPanel
 {
+    /**
+     * The fewest rows of bars, to which the chart gets lower where the panel doesn't fit its height.
+     *
+     * @var int
+     */
+    public const int CHART_MIN_HEIGHT = 2;
+
+    /**
+     * The most deadlines listed; a line says how many more there are.
+     *
+     * @var int
+     */
+    public const int MOST_DEADLINES = 4;
+
     /**
      * The text of the ФОП.
      *
@@ -54,7 +71,8 @@ final class SelectionPanel
     }
 
     /**
-     * Get the lines of the panel, cut to the height.
+     * Get the lines of the panel, fitted to the height: the chart lower, then sections left out, never part of a
+     * list without a line saying so.
      *
      * @param int $width
      * @param int $height
@@ -70,24 +88,99 @@ final class SelectionPanel
         }
 
         $chosen = array_reverse($chosen);
-        $chartHeight = $height >= 34 ? 7 : ($height >= 26 ? 5 : 3);
-        $lines = [
-            $this->style->bold($this->title($chosen)),
-            '',
+        $title = [$this->style->bold($this->title($chosen))];
+        $chart = fn (int $rows) => [
             $this->style->dim(trans($this->chart === 'years' ? 'terminal.app.panel.chart_years' : 'terminal.app.panel.chart_quarters')),
-            ...$this->chart($chosen, $width, $chartHeight),
-            '',
-            ...$this->sums($chosen, $width),
-            ...$this->changes($chosen, $width),
-            '',
-            ...$this->cap($width),
-            '',
-            ...$this->received($chosen, $width),
-            '',
-            ...$this->deadlines($chosen, $width),
+            ...$this->chart($chosen, $width, $rows),
+        ];
+        $sums = $this->sums($chosen, $width);
+        $changes = $this->changes($chosen, $width);
+        $cap = $this->cap($width);
+        $received = $this->received($chosen, $width);
+        [$dueLabel, $dueItems] = $this->deadlines($chosen, $width);
+        $preferred = $height >= 34 ? 7 : ($height >= 26 ? 5 : 3);
+
+        // Where the whole panel doesn't fit, the chart gets lower first, then whole sections are left out: what was
+        // received, the cap, the chart, the comparisons; at last the deadlines are cut, saying how many are left out
+        $layouts = [
+            ...array_map(fn (int $rows) => [$rows, true, true, true], range($preferred, min($preferred, self::CHART_MIN_HEIGHT))),
+            [self::CHART_MIN_HEIGHT, false, true, true],
+            [self::CHART_MIN_HEIGHT, false, false, true],
+            [null, false, false, true],
+            [null, false, false, false],
         ];
 
+        foreach ($layouts as $index => [$rows, $withReceived, $withCap, $withChanges]) {
+            $sections = [
+                $title,
+                $rows === null ? [] : $chart($rows),
+                [...$sums, ...($withChanges ? $changes : [])],
+                $withCap ? $cap : [],
+                $withReceived ? $received : [],
+            ];
+            $used = count($this->joined($sections));
+            $last = $index === array_key_last($layouts);
+            $due = $this->fitted($dueLabel, $dueItems, $last ? $height - $used - 1 : PHP_INT_MAX);
+            $lines = $this->joined([...$sections, $due]);
+
+            if ($last || count($lines) <= $height) {
+                break;
+            }
+        }
+
         return array_map(fn (string $line) => $this->style->truncate($line, $width), array_slice($lines, 0, $height));
+    }
+
+    /**
+     * Get the sections' lines, a blank line between each two, leaving out the empty ones.
+     *
+     * @param list<list<string>> $sections
+     *
+     * @return list<string>
+     */
+    protected function joined(array $sections): array
+    {
+        $lines = [];
+
+        foreach (array_filter($sections) as $section) {
+            array_push($lines, ...($lines === [] ? $section : ['', ...$section]));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Get the deadlines' lines in at most `rows` lines: the label and the deadlines which fit (at most four), and a
+     * line saying how many more there are where any is left out; none where not even one fits with it.
+     *
+     * @param string $label
+     * @param list<list<string>> $items Each deadline's lines.
+     * @param int $rows
+     *
+     * @return list<string>
+     */
+    protected function fitted(string $label, array $items, int $rows): array
+    {
+        $lines = [$label];
+
+        foreach ($items as $index => $item) {
+            $more = count($items) - $index - 1;
+            $limit = $rows - ($more > 0 ? 1 : 0);
+
+            if ($index >= self::MOST_DEADLINES || count($lines) + count($item) > $limit) {
+                if ($index === 0) {
+                    return [];
+                }
+
+                $lines[] = $this->style->dim(trans('terminal.app.panel.more_due', ['count' => count($items) - $index]));
+
+                return count($lines) <= $rows ? $lines : [];
+            }
+
+            array_push($lines, ...$item);
+        }
+
+        return count($lines) <= $rows ? $lines : [];
     }
 
     /**
@@ -278,13 +371,13 @@ final class SelectionPanel
     }
 
     /**
-     * Get the selected quarters' deadlines from today on, and the overdue ones, soonest first, each wrapped under its
-     * label where the panel is narrow.
+     * Get the label of the deadlines and the selected quarters' deadlines from today on, and the overdue ones,
+     * soonest first, each as its lines (wrapped under its label where the panel is narrow).
      *
      * @param list<array<string, mixed>> $chosen
      * @param int $width
      *
-     * @return list<string>
+     * @return array{0: string, 1: list<list<string>>}
      */
     protected function deadlines(array $chosen, int $width): array
     {
@@ -308,19 +401,19 @@ final class SelectionPanel
         }
 
         usort($items, fn (array $first, array $second) => $first[0] <=> $second[0]);
-        $lines = [$this->style->dim(trans('terminal.app.panel.due'))];
+        $label = $this->style->dim(trans('terminal.app.panel.due'));
 
         if ($items === []) {
-            return [...$lines, trans('terminal.app.panel.nothing_due')];
+            return [$label, [[trans('terminal.app.panel.nothing_due')]]];
         }
 
         // Where a deadline doesn't fit, it goes on under its label, past the date
-        foreach (array_slice($items, 0, 4) as [$date, $label, $role]) {
+        return [$label, array_map(function (array $item) use ($width) {
+            [$date, $label, $role] = $item;
             $date = $this->text->date($date);
-            array_push($lines, ...$this->style->flow([[$date . "\u{00A0}"], [' ' . $label, $role]], $width, Cells::width($date) + 2));
-        }
 
-        return $lines;
+            return $this->style->flow([[$date . "\u{00A0}"], [' ' . $label, $role]], $width, Cells::width($date) + 2);
+        }, $items)];
     }
 
     /**

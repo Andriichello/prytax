@@ -112,6 +112,7 @@ return [
             'due_taxes' => 'ЄП і ВЗ, :quarter',
             'due_esv' => 'ЄСВ, :quarter',
             'overdue' => 'борг, :quarter',
+            'more_due' => 'і ще :count',
         ],
         'quarter' => [
             'left_to_pay' => 'до сплати :amount',

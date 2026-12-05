@@ -3,20 +3,18 @@
 namespace PryTax\Mcp;
 
 use Core\Models\User;
-use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 use PryTax\Models\Integration;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Symfony\Component\HttpFoundation\HeaderUtils;
+use PryTax\Services\Api\InProcessApi;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Class ApiDispatcher.
  *
  * Claude's way to everything its acting user may do (builds.md §7): a request to PryTax's own API (`/api/…`), handled
- * as the API handles the SPA's (routes, validation, policies, side effects), as that user, signed in by `McpSession`.
+ * as the API handles the SPA's (routes, validation, policies, side effects), as that user, signed in by `McpSession`,
+ * through `InProcessApi`, which the terminal shares; an answer's file is described, never given.
  * Local files go along as uploads (an invoice's PDF). Never reached: the integrations themselves (Claude would let
  * itself write, or take a new key), signing in and passwords, the whole installation's copies and restores, and the
  * recovery kit; while the integration allows some ФОП only, only their paths (`profiles/{id}/…`).
@@ -56,6 +54,20 @@ class ApiDispatcher
     public const int MAX_FILE = 50 * 1024 * 1024;
 
     /**
+     * The user agent of Claude's requests, which their audit entries carry.
+     *
+     * @var string
+     */
+    public const string USER_AGENT = 'Claude (PryTax MCP)';
+
+    /**
+     * ApiDispatcher constructor.
+     *
+     * @param InProcessApi $api
+     */
+    public function __construct(protected InProcessApi $api) {}
+
+    /**
      * Send a request to the API as the user, and get its status and its answer.
      *
      * @param Integration $integration
@@ -81,29 +93,8 @@ class ApiDispatcher
         array $headers = [],
     ): array {
         $path = $this->pathOf($integration, $path);
-        $method = strtoupper($method);
         $uploads = array_map(fn (string $file) => $this->upload($file), $files);
-        $server = [
-            ...array_combine(
-                array_map(fn (string $name) => 'HTTP_' . strtoupper(str_replace('-', '_', $name)), array_keys($headers)),
-                array_values($headers),
-            ),
-            'HTTP_ACCEPT' => 'application/json',
-            'HTTP_USER_AGENT' => 'Claude (PryTax MCP)',
-            'REMOTE_ADDR' => '127.0.0.1',
-        ];
-        $uri = '/api/' . $path . ($method !== 'GET' && $query !== [] ? '?' . http_build_query($query) : '');
-
-        // A body with files goes as a form, as the SPA's uploads do; without them, as JSON
-        $request = $uploads !== []
-            ? Request::create($uri, $method, $body ?? [], [], $uploads, $server)
-            : Request::create($uri, $method, $method === 'GET' ? $query : [], [], [], [
-                ...$server,
-                ...($body === null ? [] : ['CONTENT_TYPE' => 'application/json']),
-            ], $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR));
-        $request->setUserResolver(fn () => $user);
-
-        $response = app()->handle($request);
+        $response = $this->api->send($user, $method, $path, $query, $body, $uploads, $headers, self::USER_AGENT);
 
         return ['status' => $response->getStatusCode(), 'body' => $this->answerOf($response)];
     }
@@ -186,7 +177,7 @@ class ApiDispatcher
      */
     protected function answerOf(Response $response): mixed
     {
-        if ($this->isFile($response)) {
+        if (InProcessApi::isFile($response)) {
             return $this->fileOf($response);
         }
 
@@ -212,22 +203,6 @@ class ApiDispatcher
     }
 
     /**
-     * Determine whether the answer is a file (a download, an invoice's PDF): streamed, named, or not text, whose bytes
-     * would be empty or garbled as JSON.
-     *
-     * @param Response $response
-     *
-     * @return bool
-     */
-    protected function isFile(Response $response): bool
-    {
-        return $response instanceof StreamedResponse
-            || $response instanceof BinaryFileResponse
-            || $response->headers->has('Content-Disposition')
-            || !mb_check_encoding((string) $response->getContent(), 'UTF-8');
-    }
-
-    /**
      * Get what a file is, by its headers: its name, type and size, without its bytes.
      *
      * @param Response $response
@@ -236,18 +211,8 @@ class ApiDispatcher
      */
     protected function fileOf(Response $response): array
     {
-        $disposition = HeaderUtils::combine(HeaderUtils::split((string) $response->headers->get('Content-Disposition'), ';='));
-        $encoded = is_string($disposition['filename*'] ?? null) ? preg_replace("#^[\w-]+'[\w-]*'#", '', $disposition['filename*']) : null;
-        $name = $encoded !== null ? rawurldecode($encoded) : (is_string($disposition['filename'] ?? null) ? $disposition['filename'] : null);
-        $size = match (true) {
-            $response->headers->has('Content-Length') => (int) $response->headers->get('Content-Length'),
-            $response instanceof BinaryFileResponse => (int) $response->getFile()->getSize(),
-            $response instanceof StreamedResponse => null,
-            default => strlen((string) $response->getContent()),
-        };
-
         return [
-            'file' => ['name' => $name, 'type' => $response->headers->get('Content-Type'), 'size' => $size],
+            'file' => ['name' => InProcessApi::fileNameOf($response), 'type' => $response->headers->get('Content-Type'), 'size' => InProcessApi::fileSizeOf($response)],
             'note' => 'A file: api-read tells what it is, not its contents; the user opens it in PryTax.',
         ];
     }

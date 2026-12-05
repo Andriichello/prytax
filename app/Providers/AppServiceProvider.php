@@ -3,6 +3,7 @@
 namespace PryTax\Providers;
 
 use Core\Http\Middleware\RequireUpdatedPassword;
+use Core\Models\AuditLog;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Database\Connectors\SQLiteConnector;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -49,6 +50,7 @@ use PryTax\Models\TaxPaymentRequisite;
 use PryTax\Models\TaxPeriod;
 use PryTax\Models\TaxRule;
 use PryTax\Models\TransferAllocation;
+use PryTax\Services\Api\InProcessApi;
 use PryTax\Services\Desktop\DatabaseRestore;
 use PryTax\Services\Desktop\InstallationKey;
 use PryTax\Services\Desktop\RecoveryKit;
@@ -147,6 +149,9 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app['router']->aliasMiddleware(ResolveProfile::ALIAS, ResolveProfile::class);
         $this->app['router']->aliasMiddleware(HandleIdempotencyKey::ALIAS, HandleIdempotencyKey::class);
+
+        // A change made through the API in-process (the terminal, Claude) names its user agent in its audit entries
+        AuditLog::creating(fn (AuditLog $entry) => InProcessApi::tag($entry));
 
         // NativePHP's own connection to the desktop's database, which its provider defines in booting, with the settings
         // of the configured SQLite one (writers wait their turn)

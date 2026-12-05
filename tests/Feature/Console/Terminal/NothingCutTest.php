@@ -1,0 +1,208 @@
+<?php
+
+namespace Tests\Feature\Console\Terminal;
+
+use Illuminate\Support\Facades\App;
+use Laravel\Prompts\Terminal;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\Glyphs;
+use PryTax\Console\Terminal\TerminalApp;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\Concerns\TerminalFixtures;
+use Tests\TestCase;
+
+/**
+ * Class NothingCutTest.
+ *
+ * A guard over every screen of the full-screen app (the overview with a quarter selected and with a range, at each
+ * cursor; a quarter and a range's quarter, at each scroll; the picker; the help, at each scroll), at every size from
+ * the smallest up, in each language, in Unicode and ASCII: no text is cut with the ellipsis but a person's or a
+ * company's name, so no number, date, heading or sentence is ever shown in part.
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package Tests\Feature\Console\Terminal
+ */
+class NothingCutTest extends TestCase
+{
+    use TerminalFixtures;
+
+    /**
+     * Test that no screen cuts anything but a name, at the size, in the language and glyph set.
+     *
+     * @param int $cols
+     * @param int $rows
+     * @param string $locale
+     * @param bool $ascii
+     *
+     * @return void
+     */
+    #[DataProvider('cases')]
+    public function testCutsNothingButNames(int $cols, int $rows, string $locale, bool $ascii): void
+    {
+        App::setLocale($locale);
+        $app = $this->app($cols, $rows, $ascii);
+        $names = $this->names($app, $ascii);
+        $ellipsis = $ascii ? '...' : '…';
+
+        foreach ($this->frames($app) as $screen => $frame) {
+            $this->assertCount($rows, $frame, $screen);
+
+            foreach ($frame as $index => $line) {
+                $text = Cells::strip($line);
+                // In ASCII a bar's empty part is dots (the cap's): not a cut
+                $bars = $ascii ? (string) preg_replace('/(?<=^|\s)[#.]{4,}(?=\s|$)/', '', $text) : $text;
+
+                $this->assertLessThanOrEqual($cols, Cells::width($text), "$screen, line $index: $text");
+                $this->assertSame([], $this->cuts($bars, $ellipsis, $names), "$screen, line $index: $text");
+            }
+        }
+    }
+
+    /**
+     * Get the sizes, languages and glyph sets.
+     *
+     * @return array<string, array{0: int, 1: int, 2: string, 3: bool}>
+     */
+    public static function cases(): array
+    {
+        $cases = [];
+
+        foreach ([[60, 15], [66, 20], [72, 20], [80, 24], [100, 30], [120, 40]] as [$cols, $rows]) {
+            foreach (['uk', 'en'] as $locale) {
+                foreach ([false, true] as $ascii) {
+                    $cases["{$cols}×$rows, $locale" . ($ascii ? ', ASCII' : '')] = [$cols, $rows, $locale, $ascii];
+                }
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Get the frames of every screen, at each cursor or scroll where it moves.
+     *
+     * @param TerminalApp $app
+     *
+     * @return array<string, list<string>>
+     */
+    private function frames(TerminalApp $app): array
+    {
+        $frames = [];
+
+        foreach ([null, 'range'] as $range) {
+            foreach (range(0, 7) as $cursor) {
+                $app->cursor = $cursor;
+                $app->anchor = $range === null ? null : max(0, $cursor - 2);
+                $app->offset = 0;
+                $frames['overview' . ($range === null ? '' : ', a range') . ", cursor $cursor"] = $app->frame();
+            }
+        }
+
+        foreach (['a quarter' => [[2026, 3]], 'a range' => [[2026, 1], [2026, 2], [2026, 3]]] as $name => $opened) {
+            $app->screen = TerminalApp::Quarter;
+            $app->opened = $opened;
+
+            foreach (range(0, 60) as $scroll) {
+                $app->scroll = $scroll;
+                $frames["$name, scroll $scroll"] = $app->frame();
+            }
+        }
+
+        $app->screen = TerminalApp::Picker;
+        $frames['picker'] = $app->frame();
+        $app->under = TerminalApp::Quarter;
+        $app->screen = TerminalApp::Help;
+
+        foreach (range(0, 30) as $scroll) {
+            $app->helpScroll = $scroll;
+            $frames["help, scroll $scroll"] = $app->frame();
+        }
+
+        return $frames;
+    }
+
+    /**
+     * Get each cut in the line which doesn't end a name: the text before its ellipsis.
+     *
+     * @param string $line
+     * @param string $ellipsis
+     * @param list<string> $names
+     *
+     * @return list<string>
+     */
+    private function cuts(string $line, string $ellipsis, array $names): array
+    {
+        $cuts = [];
+        $offset = 0;
+
+        while (($position = mb_strpos($line, $ellipsis, $offset)) !== false) {
+            $before = rtrim(mb_substr($line, 0, $position));
+            $offset = $position + mb_strlen($ellipsis);
+            $isName = false;
+
+            foreach ($names as $name) {
+                for ($length = mb_strlen($name) - 1; $length > 0 && !$isName; $length--) {
+                    $prefix = rtrim(mb_substr($name, 0, $length));
+                    $start = mb_strlen($before) - mb_strlen($prefix);
+                    $isName = $prefix !== '' && str_ends_with($before, $prefix) && ($start === 0 || mb_substr($before, $start - 1, 1) === ' ');
+                }
+            }
+
+            if (!$isName) {
+                $cuts[] = $before . $ellipsis;
+            }
+        }
+
+        return $cuts;
+    }
+
+    /**
+     * Get the names which may be shortened: the ФОП's and the clients', as the frame writes them.
+     *
+     * @param TerminalApp $app
+     * @param bool $ascii
+     *
+     * @return list<string>
+     */
+    private function names(TerminalApp $app, bool $ascii): array
+    {
+        $names = [
+            ...array_column($app->profiles, 'full_name'),
+            ...array_column($app->profiles, 'short_name'),
+            $app->overview['profile']['full_name'],
+            $app->overview['profile']['short_name'],
+        ];
+
+        foreach ($app->quarters as $quarter) {
+            $names = [...$names, ...array_column($quarter['receipts'], 'client')];
+        }
+
+        return array_values(array_unique(array_map(fn (string $name) => $ascii ? Glyphs::asciiOf($name) : $name, $names)));
+    }
+
+    /**
+     * Get the app on the fixed overview and quarters (a dozen receipts each), at the size.
+     *
+     * @param int $cols
+     * @param int $rows
+     * @param bool $ascii
+     *
+     * @return TerminalApp
+     */
+    private function app(int $cols, int $rows, bool $ascii): TerminalApp
+    {
+        $source = $this->sourceFixture(3);
+        $app = new TerminalApp($source, new Terminal, new BufferedOutput(decorated: true), 1, 'auto', $ascii, ['NO_COLOR' => '1']);
+        $app->profiles = $source->profiles();
+        $app->overview = $source->overview(1);
+        $app->quarters = [
+            '2026-1' => $this->quarterFixture(2026, 1, 4),
+            '2026-2' => $this->quarterFixture(2026, 2, 3),
+            '2026-3' => $this->quarterFixture(2026, 3, 12),
+        ];
+        $app->size = [$cols, $rows];
+
+        return $app;
+    }
+}

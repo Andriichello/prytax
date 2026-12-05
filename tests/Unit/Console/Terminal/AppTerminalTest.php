@@ -100,6 +100,30 @@ class AppTerminalTest extends TestCase
     }
 
     /**
+     * Test that by default a terminal which answered is left alone through a short silence: it is asked only after
+     * `PROBE_AFTER` without any input, and given up on only `GIVE_UP_AFTER` after that.
+     *
+     * @return void
+     */
+    public function testWaitsPatientlyByDefault(): void
+    {
+        $terminal = new AppTerminal(0.05, $this->input[0], $this->output[0]);
+        fwrite($this->input[1], "\e[?62;22c");
+
+        $this->assertTrue($terminal->probe());
+        $this->assertSame("\e[c", fread($this->output[1], 64));
+
+        $this->assertSame('', $terminal->read());
+        $this->assertSame('', $terminal->read());
+        $this->assertTrue($terminal->alive());
+        $this->assertSame('', (string) fread($this->output[1], 64));
+        $this->assertSame(AppTerminal::PROBE_AFTER, $terminal->probeAfter);
+        $this->assertSame(AppTerminal::GIVE_UP_AFTER, $terminal->giveUpAfter);
+        $this->assertGreaterThanOrEqual(10.0, AppTerminal::PROBE_AFTER);
+        $this->assertGreaterThanOrEqual(30.0, AppTerminal::GIVE_UP_AFTER);
+    }
+
+    /**
      * Test that a terminal which didn't answer the device attributes at start is never asked again, nor given up on.
      *
      * @return void

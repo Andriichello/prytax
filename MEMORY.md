@@ -64,7 +64,7 @@ specs took it in on 2026-10-25 (design.md §8.5, §16.2, §16.5), and §14 steps
 ## The terminal: `prytax:terminal` and `prytax:declaration` (2026-12-05; branch `feat/terminal` from `dev`, in the worktree `/var/www/prytax-terminal`; not merged, not pushed)
 
 The owner: a full-screen terminal overview like quarterback, for the Docker local app (`./start`). Built in two sessions
-from a design (data and commands; the full-screen app), then test-run once and fixed; `docs/specs/builds.md` §8 has it
+from a design (data and commands; the full-screen app), then test-run three times and fixed after each; `docs/specs/builds.md` §8 has it
 as built.
 - **Commands:** `prytax:terminal` (on a terminal the full-screen app; piped or `--no-interaction` a plain table;
   `--json`) and `prytax:declaration [2026Q3]` (the last completed quarter by default). They read as `--user`, the one
@@ -76,9 +76,13 @@ as built.
   `c`, `f`, `r`, `?`, `q`. Alternate screen, whole frames, resize by SIGWINCH (pcntl) or polling, the terminal restored
   on q, Ctrl+C, SIGTERM/HUP/INT and exceptions; it ends by itself (129) when its input ends or the terminal stops
   answering the device attributes (a `docker exec` keeps the container's pty open when its client dies): asked after
-  10 s without input, gone after 30 s without an answer (`AppTerminal::PROBE_AFTER`, `GIVE_UP_AFTER`; it was 1 s/2 s,
-  too quick for a slow link). The quarter and the help fit from 60 columns: short headings, running text wrapped
-  (`Style::flow`), the receipts give up the NBU rate, the whole body scrolls in a short window; `NothingCutTest` fails
+  10 s without input and again every 10 s while silent, gone 5 s after the ask made at 30 s goes unanswered, ~35 s in
+  all (`AppTerminal::PROBE_AFTER`, `GIVE_UP_AFTER`, `ANSWER_WITHIN`; it was 1 s/2 s, too quick for a slow link, then
+  one ask, so one lost answer ended a live app); any answer, also one later than the 0.3 s start-up wait, counts. The
+  side panel fits its height: the chart lower first, then received, the cap, the chart and the comparisons left out,
+  the deadlines cut only with «і ще N». The quarter and the help fit from 60 columns: short headings, running text wrapped
+  (`Style::flow`), the receipts give up the NBU rate, the whole body scrolls in a short window (without blank lines, its
+  last line saying «далі нижче» while anything is below); `NothingCutTest` fails
   on any `…` but a name's, on every screen at six sizes. Colour depth by
   `NO_COLOR`/`COLORTERM`/`TERM`, light or dark by `--theme`, `PRYTAX_TERMINAL_THEME` or OSC 11; `--ascii` (frames in
   ASCII and Cyrillic only).
@@ -88,7 +92,7 @@ as built.
   owner's local app). The README gives the one-line `docker compose … exec` for Windows.
 - **Seen** through a pty harness (pyte) in the scratchpad, on the worktree's scratch demo database
   (`database/scratch.sqlite`, `--user=olena@example.com`, `--profile=1…4`). Not seen in a real terminal emulator yet.
-- **Last runs:** `composer test:sqlite` 842 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
+- **Last runs:** `composer test:sqlite` 847 (one skipped, the SQLite ↔ MySQL test), with `php8.5` (the system PHP is 8.4).
 
 ## The dark theme (2026-11-07; branch `feat/dark-theme`, merged into `dev`, not pushed)
 

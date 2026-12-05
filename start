@@ -109,7 +109,12 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 # ./start terminal: prytax:terminal in the running local app's container, with the terminal's settings, and without a
-# terminal of its own when this one isn't (piped: the plain table, or --json)
+# terminal of its own when this one isn't (piped: the plain table, or --json). Not exec'd: `docker exec` passes no
+# signal on, and its process stays in the container when its client is gone, so ./start stays to stop it. The run is
+# marked in its environment (PRYTAX_TERMINAL_RUN), so only this run is stopped, never another terminal's in the same
+# container: on SIGTERM, SIGHUP or SIGINT it gets the same signal (and restores the screen itself), SIGKILL 2 s later;
+# when the client ends by a signal (it was killed), it gets SIGTERM. Then this terminal is restored as a last resort
+# (the screen, the cursor, the tty's mode) and ./start exits with the signal's code.
 if [ -n "$terminal" ]; then
     if [ ! -f "$file" ] || ! docker compose --env-file "$file" ps --status running --services 2>/dev/null | grep -qx app; then
         echo "The local app doesn't run: run ./start first, then ./start terminal." >&2
@@ -117,14 +122,81 @@ if [ -n "$terminal" ]; then
     fi
 
     no_tty=()
+    tty_mode=''
+    client=''
+    run="$(date +%s)-$$-$RANDOM"
 
     if [ ! -t 0 ] || [ ! -t 1 ]; then
         no_tty=(-T)
+    else
+        tty_mode="$(stty -g 2>/dev/null || true)"
     fi
 
-    exec docker compose --env-file "$file" exec "${no_tty[@]}" \
+    # Send this run's prytax:terminal in the container a signal, and SIGKILL to what is still there 2 s later
+    stop_in_container() {
+        docker compose --env-file "$file" exec -T app sh -c '
+            mine() {
+                for environ in /proc/[0-9]*/environ; do
+                    if tr "\0" "\n" <"$environ" 2>/dev/null | grep -qx "PRYTAX_TERMINAL_RUN=$1"; then
+                        pid="${environ%/environ}"
+                        echo "${pid#/proc/}"
+                    fi
+                done
+            }
+            pids="$(mine "$1")"
+            [ -n "$pids" ] || exit 0
+            kill -s "$2" $pids 2>/dev/null
+            tries=0
+            while [ "$tries" -lt 20 ]; do
+                sleep 0.1
+                pids="$(mine "$1")"
+                [ -n "$pids" ] || exit 0
+                tries=$((tries + 1))
+            done
+            kill -s KILL $pids 2>/dev/null' sh "$run" "$1" </dev/null >/dev/null 2>&1 || true
+    }
+
+    # Stop the run, wait for the client a second (it ends with the process it ran), restore the terminal, and exit
+    finish() {
+        trap '' TERM HUP INT
+        stop_in_container "$2"
+
+        if [ -n "$client" ]; then
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$client" 2>/dev/null || break
+                sleep 0.1
+            done
+
+            kill -KILL "$client" 2>/dev/null || true
+            wait "$client" 2>/dev/null || true
+        fi
+
+        if [ -n "$tty_mode" ]; then
+            printf '\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l' 2>/dev/null || true
+            stty "$tty_mode" 2>/dev/null || true
+        fi
+
+        exit "$1"
+    }
+
+    trap 'finish 143 TERM' TERM
+    trap 'finish 129 HUP' HUP
+    trap 'finish 130 INT' INT
+
+    # In the background with this terminal's input (which a background command would lose), in the same process group
+    # (so a resize and the keys reach it as before)
+    docker compose --env-file "$file" exec "${no_tty[@]}" -e PRYTAX_TERMINAL_RUN="$run" \
         -e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII \
-        app php artisan prytax:terminal "$@"
+        app php artisan prytax:terminal "$@" <&0 &
+    client=$!
+    status=0
+    wait "$client" || status=$?
+
+    if [ "$status" -gt 128 ]; then
+        finish "$status" TERM
+    fi
+
+    exit "$status"
 fi
 
 # The settings: the example's SQLite ones, with a key, a file, a port and a compose project of their own, which every

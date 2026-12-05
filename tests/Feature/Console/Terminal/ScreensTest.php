@@ -1,0 +1,310 @@
+<?php
+
+namespace Tests\Feature\Console\Terminal;
+
+use Illuminate\Support\Facades\App;
+use Laravel\Prompts\Terminal;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\Chart;
+use PryTax\Console\Terminal\Style;
+use PryTax\Console\Terminal\TerminalApp;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\Concerns\TerminalFixtures;
+use Tests\TestCase;
+
+/**
+ * Class ScreensTest.
+ *
+ * The full-screen app's screens on fixed data, at 120×40, 80×24 and 200×50, in Unicode and ASCII, without colour and
+ * in 24-bit: every frame is exactly the terminal's rows, no line is wider than it, and the key content is there (the
+ * table, the panel only when it fits, the quarter's declaration and receipts, the picker, the help); under 60×15 one
+ * line asks for a larger window.
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package Tests\Feature\Console\Terminal
+ */
+class ScreensTest extends TestCase
+{
+    use TerminalFixtures;
+
+    /**
+     * Set up the test: in Ukrainian.
+     *
+     * @return void
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        App::setLocale('uk');
+    }
+
+    /**
+     * Test that each screen fills exactly the terminal, no line wider than it, in every size and glyph set.
+     *
+     * @param int $cols
+     * @param int $rows
+     * @param bool $ascii
+     * @param string $colorTerm
+     *
+     * @return void
+     */
+    #[DataProvider('sizes')]
+    public function testFillsTheTerminalExactly(int $cols, int $rows, bool $ascii, string $colorTerm): void
+    {
+        $app = $this->app($cols, $rows, $ascii, ['TERM' => 'xterm-256color', 'COLORTERM' => $colorTerm]);
+
+        foreach ([TerminalApp::Overview, TerminalApp::Quarter, TerminalApp::Picker, TerminalApp::Help] as $screen) {
+            $app->screen = $screen;
+            $frame = $app->frame();
+
+            $this->assertCount($rows, $frame, $screen);
+
+            foreach ($frame as $index => $line) {
+                $this->assertLessThanOrEqual($cols, Cells::width($line), "$screen, line $index: " . Cells::strip($line));
+            }
+
+            if ($ascii) {
+                $this->assertMatchesRegularExpression('/^[\x20-\x7e\x{0400}-\x{04ff}\x{202f}—–·×№%]*$/u', Cells::strip(implode('', $frame)), $screen);
+            }
+        }
+    }
+
+    /**
+     * Get the sizes, glyph sets and colour depths.
+     *
+     * @return array<string, array{0: int, 1: int, 2: bool, 3: string}>
+     */
+    public static function sizes(): array
+    {
+        return [
+            '120×40' => [120, 40, false, 'truecolor'],
+            '80×24' => [80, 24, false, ''],
+            '200×50' => [200, 50, false, 'truecolor'],
+            '120×40 in ASCII' => [120, 40, true, ''],
+            '80×24 in ASCII' => [80, 24, true, 'truecolor'],
+            'the smallest, 60×15' => [60, 15, false, ''],
+        ];
+    }
+
+    /**
+     * Test that the overview shows the years and quarters with their statuses in words, and the panel only where it
+     * fits beside the table.
+     *
+     * @return void
+     */
+    public function testShowsTheOverviewWithItsPanelWhereItFits(): void
+    {
+        $wide = $this->text($this->app(120, 40)->frame());
+
+        $this->assertStringContainsString('PryTax · ФОП 1 · ФОП 3 група', $wide[0]);
+        $this->assertStringContainsString('дані на 05.12.2026 12:31', $wide[0]);
+        $this->assertMatchesRegularExpression('/2026\s+6 500 000\.00/u', str_replace("\u{202F}", ' ', implode("\n", $wide)));
+        $this->assertStringContainsString('› ', $wide[4]);
+        $this->assertStringContainsString('IV кв.', $wide[4]);
+        $this->assertStringContainsString('● триває', $wide[4]);
+        $this->assertStringContainsString('● борг з 19.11.2026', implode("\n", $wide));
+        $this->assertStringContainsString('● прострочено з 19.11.2026', implode("\n", $this->text($this->app(200, 50)->frame())));
+        $this->assertStringContainsString('│ IV кв. 2026', $wide[2]);
+        $this->assertStringContainsString('Дохід за кварталами', implode("\n", $wide));
+        $this->assertStringContainsString('лишилось 1 591 049.00', str_replace("\u{202F}", ' ', implode("\n", $wide)));
+
+        $narrow = $this->text($this->app(80, 24)->frame());
+
+        $this->assertStringNotContainsString('Дохід за кварталами', implode("\n", $narrow));
+        $this->assertStringContainsString('● борг з 19.11.2026', implode("\n", $narrow));
+        $this->assertStringNotContainsString(' c графік', $narrow[23]);
+    }
+
+    /**
+     * Test that the table scrolls to keep the cursor in view, with its year's row when it is the year's first quarter.
+     *
+     * @return void
+     */
+    public function testScrollsTheTableToTheCursor(): void
+    {
+        $app = $this->app(60, 15);
+        $earlier = $app->overview['years'][1];
+        $earlier['year'] = 2024;
+        $earlier['quarters'] = array_map(fn (array $quarter) => [...$quarter, 'year' => 2024], $earlier['quarters']);
+        $app->overview['years'][] = $earlier;
+        $app->cursor = 11;
+        $lines = $this->text($app->frame());
+
+        $this->assertStringContainsString('Період', $lines[2]);
+        $this->assertStringContainsString('›   I кв.', $lines[13]);
+        $this->assertStringNotContainsString('2026', $lines[3]);
+
+        $app->cursor = 0;
+        $lines = $this->text($app->frame());
+
+        $this->assertStringContainsString('2026', $lines[3]);
+        $this->assertStringContainsString('›   IV кв.', $lines[4]);
+
+        // Down to 2024's first quarter: the view moves as little as it can, which shows the year's row above it
+        $app->cursor = 8;
+        $lines = $this->text($app->frame());
+
+        $this->assertStringContainsString('2024', $lines[12]);
+        $this->assertStringContainsString('›   IV кв.', $lines[13]);
+    }
+
+    /**
+     * Test that the panel compares a whole quarter with a year earlier and the quarter before, but not one in progress.
+     *
+     * @return void
+     */
+    public function testComparesTheSelectionOnlyWithWholeSpans(): void
+    {
+        $app = $this->app(120, 40);
+        $panel = implode("\n", $this->text($app->frame()));
+
+        $this->assertStringNotContainsString('До року раніше', $panel);
+
+        $app->cursor = 1;
+        $panel = str_replace("\u{202F}", ' ', implode("\n", $this->text($app->frame())));
+
+        // III кв. 2026: 1 750 000 against 700 000 a year earlier, and 1 500 000 the quarter before
+        $this->assertMatchesRegularExpression('/До року раніше[\s│]+\+150\.0 % · \+1 050 000\.00/u', $panel);
+        $this->assertMatchesRegularExpression('/До попередніх[\s│]+\+16\.7 % · \+250 000\.00/u', $panel);
+
+        $app->cursor = 7;
+        $panel = implode("\n", $this->text($app->frame()));
+
+        $this->assertStringNotContainsString('До року раніше', $panel);
+        $this->assertStringNotContainsString('До попередніх', $panel);
+    }
+
+    /**
+     * Test that the quarter shows its declaration, its deadlines and the receipts in view, which say where they are.
+     *
+     * @return void
+     */
+    public function testShowsTheQuarterWithItsReceiptsInView(): void
+    {
+        $app = $this->app(80, 24);
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 30)];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $lines = str_replace("\u{202F}", ' ', implode("\n", $this->text($app->frame())));
+
+        $this->assertStringContainsString('III кв. 2026 · ● прострочено з 19.11.2026 · до сплати 65 707.02', $lines);
+        $this->assertStringContainsString('Декларація за III кв. 2026 · не подана', $lines);
+        $this->assertMatchesRegularExpression('/Дохід\s+3 000 000\.00\s+2 000 000\.00\s+1 000 000\.00/u', $lines);
+        $this->assertStringContainsString('Строки: декларація до 09.11.2026', $lines);
+        $this->assertMatchesRegularExpression('/Надходження 1–\d+ \/ 30/u', $lines);
+        $this->assertStringContainsString('Клієнт з дуже довгою назв', $lines);
+        $this->assertStringContainsString('…', $lines);
+    }
+
+    /**
+     * Test that English keeps ФОП, ЄП, ВЗ and ЄСВ, and writes the quarters as Q1–Q4.
+     *
+     * @return void
+     */
+    public function testSpeaksEnglish(): void
+    {
+        App::setLocale('en');
+        $lines = implode("\n", $this->text($this->app(120, 40)->frame()));
+
+        $this->assertStringContainsString('ФОП, group 3', $lines);
+        $this->assertStringContainsString('Income, UAH', $lines);
+        $this->assertStringContainsString('ЄСВ', $lines);
+        $this->assertStringContainsString('● overdue 2026-11-19', $lines);
+        $this->assertStringContainsString('Q4 2026', $lines);
+        $this->assertStringContainsString('q quit', $lines);
+    }
+
+    /**
+     * Test that under 60×15 one centred line asks for a larger window.
+     *
+     * @return void
+     */
+    public function testAsksForALargerWindowWhenTooSmall(): void
+    {
+        $frame = $this->text($this->app(50, 12)->frame());
+
+        $this->assertCount(12, $frame);
+        $this->assertSame(1, count(array_filter($frame, fn (string $line) => trim($line) !== '')));
+        $this->assertStringContainsString('Збільште вікно: щонайменше 60×15, зараз 50×12.', $frame[5]);
+
+        $frame = $this->text($this->app(30, 10)->frame());
+
+        $this->assertSame(['Збільште вікно: щонайменше', '60×15, зараз 30×10.'], array_values(array_map('trim', array_filter($frame, fn (string $line) => trim($line) !== ''))));
+    }
+
+    /**
+     * Test that the selection is visible without colour: reverse video and the cursor's marker; and a range's rows
+     * are marked.
+     *
+     * @return void
+     */
+    public function testShowsTheSelectionWithoutColour(): void
+    {
+        $app = $this->app(80, 24, false, ['NO_COLOR' => '1']);
+        $app->anchor = 2;
+        $frame = $app->frame();
+
+        $this->assertStringStartsWith(" \e[7m\e[1m›\e[22m", $frame[4]);
+        $this->assertStringStartsWith(" \e[7m│", $frame[5]);
+        $this->assertStringStartsWith(" \e[7m│", $frame[6]);
+        $this->assertStringNotContainsString("\e[7m", $frame[7]);
+        $this->assertDoesNotMatchRegularExpression('/\e\[(3|4|9)\d(;|m)|\e\[38;/', implode('', $frame));
+    }
+
+    /**
+     * Test that the chart draws its bars in eighths, the highest full, and marks the selected bars without colour.
+     *
+     * @return void
+     */
+    public function testDrawsTheChartInEighths(): void
+    {
+        $bars = [
+            ['value' => '100.00', 'label' => '1', 'group' => '2026', 'selected' => false],
+            ['value' => '50.00', 'label' => '2', 'group' => '2026', 'selected' => true],
+            ['value' => '0.00', 'label' => '3', 'group' => '2026', 'selected' => false],
+        ];
+
+        $lines = array_map(Cells::strip(...), Chart::lines($bars, 20, 2, Style::plain()));
+
+        $this->assertSame(['██', '██ ██', '   ▔▔', '1  2  3', '2026'], $lines);
+        $this->assertSame(['##', '## ##', '   ^^', '1  2  3', '2026'], array_map(Cells::strip(...), Chart::lines($bars, 20, 2, Style::plain(true))));
+    }
+
+    /**
+     * Get the app on the fixed overview, at the size.
+     *
+     * @param int $cols
+     * @param int $rows
+     * @param bool $ascii
+     * @param array<string, string> $env
+     *
+     * @return TerminalApp
+     */
+    private function app(int $cols, int $rows, bool $ascii = false, array $env = ['NO_COLOR' => '1']): TerminalApp
+    {
+        $output = new BufferedOutput(decorated: true);
+        $source = $this->sourceFixture(3);
+        $app = new TerminalApp($source, new Terminal, $output, 1, 'auto', $ascii, $env);
+        $app->profiles = $source->profiles();
+        $app->overview = $source->overview(1);
+        $app->quarters = ['2026-4' => $this->quarterFixture(2026, 4)];
+        $app->opened = [[2026, 4]];
+        $app->size = [$cols, $rows];
+
+        return $app;
+    }
+
+    /**
+     * Get the frame's lines without escape codes.
+     *
+     * @param list<string> $frame
+     *
+     * @return list<string>
+     */
+    private function text(array $frame): array
+    {
+        return array_map(Cells::strip(...), $frame);
+    }
+}

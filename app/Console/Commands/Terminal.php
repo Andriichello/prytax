@@ -4,8 +4,11 @@ namespace PryTax\Console\Commands;
 
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
+use PryTax\Console\Terminal\AppTerminal;
 use PryTax\Console\Terminal\OverviewData;
 use PryTax\Console\Terminal\PlainOverview;
+use PryTax\Console\Terminal\SessionSource;
+use PryTax\Console\Terminal\TerminalApp;
 use PryTax\Console\Terminal\TerminalCommand;
 use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalSession;
@@ -93,8 +96,8 @@ class Terminal extends TerminalCommand
     }
 
     /**
-     * Run the full-screen app (`--theme`, `--ascii`). For now it prints the table, as off a terminal; the app (with
-     * its ФОП picker, when `--profile` names none of several) replaces this.
+     * Run the full-screen app (`TerminalApp`), on the ФОП of `--profile` (strictly), or the only (or only active)
+     * one, or else on the ФОП picker; in `--theme`, with `--ascii`.
      *
      * @param TerminalSession $session
      *
@@ -103,9 +106,45 @@ class Terminal extends TerminalCommand
      */
     protected function runFullScreen(TerminalSession $session): int
     {
-        $this->printTable($this->overviewOf($session, $session->profile($this->option('profile'))));
+        $app = new TerminalApp(
+            new SessionSource($session),
+            new AppTerminal,
+            $this->output->getOutput(),
+            $this->profileToOpen($session),
+            (string) $this->option('theme'),
+            (bool) $this->option('ascii'),
+            getenv(),
+        );
 
-        return self::SUCCESS;
+        return $app->run();
+    }
+
+    /**
+     * Get the id of the ФОП the app opens on: the one `--profile` names, or the only (or only active) one; or null,
+     * for the picker, when there are several.
+     *
+     * @param TerminalSession $session
+     *
+     * @return int|null
+     * @throws TerminalException
+     */
+    protected function profileToOpen(TerminalSession $session): ?int
+    {
+        $name = trim((string) $this->option('profile'));
+
+        if ($name !== '') {
+            return $session->profile($name)->id;
+        }
+
+        $profiles = $session->profiles();
+        $active = $profiles->where('is_active', true);
+
+        return match (true) {
+            $profiles->isEmpty() => throw new TerminalException(trans('terminal.errors.no_profiles')),
+            $profiles->count() === 1 => $profiles->first()->id,
+            $active->count() === 1 => $active->first()->id,
+            default => null,
+        };
     }
 
     /**

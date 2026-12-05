@@ -1,0 +1,98 @@
+<?php
+
+namespace PryTax\Console\Terminal;
+
+use Illuminate\Support\Collection;
+use PryTax\Models\Profile;
+
+/**
+ * Class SessionSource.
+ *
+ * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
+ * which is always rolled back (`TerminalSession::read()`).
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package PryTax\Console\Terminal
+ */
+class SessionSource implements TerminalSource
+{
+    /**
+     * The ФОП the user may see, once read.
+     *
+     * @var Collection<int, Profile>|null
+     */
+    protected ?Collection $profiles = null;
+
+    /**
+     * SessionSource constructor.
+     *
+     * @param TerminalSession $session
+     */
+    public function __construct(protected TerminalSession $session) {}
+
+    /**
+     * Get the ФОП, which can be shown: the active first, then by name.
+     *
+     * @return list<array{id: int, full_name: string, short_name: string, is_active: bool}>
+     */
+    public function profiles(): array
+    {
+        return $this->models()->map(fn (Profile $profile) => [
+            'id' => $profile->id,
+            'full_name' => (string) $profile->full_name,
+            'short_name' => (string) $profile->short_name,
+            'is_active' => (bool) $profile->is_active,
+        ])->values()->all();
+    }
+
+    /**
+     * Get a ФОП's overview.
+     *
+     * @param int $profile
+     *
+     * @return array<string, mixed>
+     * @throws TerminalException
+     */
+    public function overview(int $profile): array
+    {
+        return $this->session->read($this->model($profile), fn (Profile $model) => app(OverviewData::class)->make($model));
+    }
+
+    /**
+     * Get a ФОП's quarter.
+     *
+     * @param int $profile
+     * @param int $year
+     * @param int $quarter
+     *
+     * @return array<string, mixed>
+     * @throws TerminalException
+     */
+    public function quarter(int $profile, int $year, int $quarter): array
+    {
+        return $this->session->read($this->model($profile), fn (Profile $model) => app(QuarterData::class)->make($model, $year, $quarter));
+    }
+
+    /**
+     * Get the ФОП the user may see.
+     *
+     * @return Collection<int, Profile>
+     */
+    protected function models(): Collection
+    {
+        return $this->profiles ??= $this->session->profiles();
+    }
+
+    /**
+     * Get the ФОП of the id, as the session finds it.
+     *
+     * @param int $id
+     *
+     * @return Profile
+     * @throws TerminalException
+     */
+    protected function model(int $id): Profile
+    {
+        return $this->models()->firstWhere('id', $id) ?? $this->session->profile((string) $id);
+    }
+}

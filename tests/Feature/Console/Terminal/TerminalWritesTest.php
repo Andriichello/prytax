@@ -253,6 +253,11 @@ class TerminalWritesTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/^! /', $after('w'));
         $this->assertSame($before, $this->tables());
 
+        // Sent with receipts: `Z` names the receipts, not the status
+        $invoice->forceFill(['status' => InvoiceStatus::Sent, 'sent_at' => '2026-12-01'])->save();
+        $this->assertSame('! Не повернути в чернетки: за інвойсом є надходження.', $after('Z'));
+        $this->assertSame(InvoiceStatus::Sent, $invoice->refresh()->status);
+
         $draft = $this->createDraft();
         // The draft, of a later period, is the list's first
         $draftFooter = $after;
@@ -566,8 +571,9 @@ class TerminalWritesTest extends TestCase
 
     /**
      * Test that a line's `0` leaves it out (the API is sent the others only) while an empty field is refused in place
-     * (a stray Enter never drops a line), every line left out is asked again saying one must stay, and a 422 of a line goes under that line's field, the form asked again with what was
-     * typed.
+     * (a stray Enter never drops a line), a `0` leaving every line out is refused in place too, saying one must stay
+     * (its box drawn once, the lines before it not asked again), and a 422 of a line goes under that line's field, the
+     * form asked again with what was typed.
      *
      * @return void
      */
@@ -576,22 +582,24 @@ class TerminalWritesTest extends TestCase
         $this->createClientWithWorkTypes($this->profile, $this->account);
         $this->runApp([
             '2', 'n', Key::ENTER,
-            // An empty field refused in place; then both left out by `0`: asked again, the message under the first
+            // An empty field refused in place; the first left out by `0`; the second's `0` refused in place
             Key::ENTER, '0', Key::ENTER, '0', Key::ENTER,
-            Key::BACKSPACE, ...str_split('99999999.99'), Key::ENTER, Key::ENTER, Key::ENTER,
-            // The API refuses the first line's hours: asked again under it
-            Key::ENTER, ...array_fill(0, 11, Key::BACKSPACE), '1', '0', Key::ENTER, Key::ENTER, Key::ENTER,
+            Key::BACKSPACE, ...str_split('99999999.99'), Key::ENTER, Key::ENTER,
+            // The API refuses the second line's hours: asked again under it
+            Key::ENTER, Key::ENTER, ...array_fill(0, 11, Key::BACKSPACE), '1', '0', Key::ENTER, Key::ENTER,
             'q',
         ]);
         $form = Prompt::strippedContent();
         $invoice = Invoice::query()->withoutGlobalScopes()->where('period_start', '2026-11-01')->with('items')->sole();
 
         $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 — без цієї позиції +│\n └─+┘\n  ⚠ Вкажіть години, або 0, щоб пропустити позицію/u', $form);
-        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 +│\n └─+┘\n  ⚠ Залиште хоч одну позицію/u', $form);
-        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 99999999\.99 +│\n └─+┘\n  ⚠ [^\n]*99999999/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 2\. Години \(ставка 35\.00 USD\) ─+┐\n │ 0 +│\n └─+┘\n  ⚠ Залиште хоч одну позицію/u', $form);
+        $this->assertSame(1, substr_count($form, 'Залиште хоч одну позицію'));
+        $this->assertDoesNotMatchRegularExpression('/┌ 1\. Години[^\n]*\n │ 0 +│\n └─+┘\n  ⚠ Залиште/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 2\. Години \(ставка 35\.00 USD\) ─+┐\n │ 99999999\.99 +│\n └─+┘\n  ⚠ [^\n]*99999999/u', $form);
         $this->assertStringContainsString('без неї', $form);
-        $this->assertSame([['PROTO', 'Billable', 'hour', '10.00', '50.00']], $invoice->items->map(fn ($item) => [$item->project_code, $item->charge_type, $item->unit->value, $item->quantity, $item->unit_price])->all());
-        $this->assertSame('500.00', $invoice->total);
+        $this->assertSame([['CORE', 'Overhead', 'hour', '10.00', '35.00']], $invoice->items->map(fn ($item) => [$item->project_code, $item->charge_type, $item->unit->value, $item->quantity, $item->unit_price])->all());
+        $this->assertSame('350.00', $invoice->total);
     }
 
     /**

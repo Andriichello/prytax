@@ -360,6 +360,27 @@ class InvoiceNewTest extends TestCase
     }
 
     /**
+     * Test that the summary warns of a due date already past (repeating the last invoice for an old month), without
+     * refusing it, and says nothing of one still ahead.
+     *
+     * @return void
+     */
+    public function testWarnsOfADueDateAlreadyPast(): void
+    {
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-08-01', 'period_end' => '2026-08-31', 'items' => [['quantity' => '1']]]);
+        $options = ['--client' => 'Brightline', '--as-last' => true, '--hours' => '10', '--no-interaction' => true];
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', [...$options, '--period' => '2026-09']));
+        $this->assertMatchesRegularExpression('/Сплатити до\s+14\.10\.2026\n.*Зауважте\s+термін оплати \(14\.10\.2026\) вже минув\n/su', Artisan::output());
+
+        $this->assertSame(0, Artisan::call('prytax:invoice:new', [...$options, '--period' => '2026-09', '--yes' => true, '--locale' => 'en']));
+        $this->assertStringContainsString('the due date (2026-10-14) has already passed', Artisan::output());
+
+        Artisan::call('prytax:invoice:new', [...$options, '--period' => '2026-11']);
+        $this->assertStringNotContainsString('термін оплати', Artisan::output());
+    }
+
+    /**
      * Test the month a new invoice starts with, which the summary and the stored invoice then carry: the one before
      * today's without an invoice to repeat; repeating the last one, the month after the one its period ends in (also
      * one ending mid-month), never later than today's.

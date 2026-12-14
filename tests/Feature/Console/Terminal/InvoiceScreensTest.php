@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\InvoiceScreen;
 use PryTax\Console\Terminal\InvoiceText;
+use PryTax\Console\Terminal\PlainInvoices;
 use PryTax\Console\Terminal\TerminalApp;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Concerns\TerminalFixtures;
@@ -192,6 +193,39 @@ class InvoiceScreensTest extends TestCase
     }
 
     /**
+     * Test that drafts showing the same preview number (the next one, which only the first frozen takes) show none in
+     * the list and the plain table, while a title still writes it out.
+     *
+     * @return void
+     */
+    public function testShowsNoNumberForDraftsSharingAPreview(): void
+    {
+        $app = $this->app(120, 40);
+        $app->filter = 'drafts';
+        $app->invoice = 100;
+        $alone = implode("\n", $this->text($app->frame()));
+        $this->assertMatchesRegularExpression('/BL-2026-11-30-14 +Brightline/u', $alone);
+
+        foreach ($app->invoices['years'] as &$year) {
+            foreach ($year['invoices'] as &$invoice) {
+                if ($invoice['id'] === 92) {
+                    $invoice = [...$invoice, 'number' => 'BL-2026-11-30-14', 'is_preview' => true, 'source' => 'generated'];
+                }
+            }
+        }
+        unset($year, $invoice);
+
+        $shared = implode("\n", $this->text($app->frame()));
+        // The panel's title still writes it out
+        $this->assertDoesNotMatchRegularExpression('/BL-2026-11-30-14 +Brightline/u', $shared);
+        $this->assertSame(2, preg_match_all('/без номера +(Brightline|Nordwave).*● чернетка/u', $shared));
+        $this->assertStringNotContainsString('BL-2026-11-30-14', implode("\n", PlainInvoices::lines($app->invoices)));
+
+        $app->screen = TerminalApp::Invoice;
+        $this->assertStringContainsString('чернетка, наступний номер BL-2026-11-30-14', implode("\n", $this->text($app->frame())));
+    }
+
+    /**
      * Test that the cursor's row is told apart without colour: reverse video and the cursor's marker; the list
      * scrolls to keep it in view with its year's heading.
      *
@@ -234,7 +268,7 @@ class InvoiceScreensTest extends TestCase
         // At the smallest height the panel keeps the number and the totals, cutting the items with how many more
         $short = implode("\n", $this->text($this->app(160, 15)->frame()));
         $this->assertMatchesRegularExpression('/│ Разом\s+17 600\.00 EUR/u', $short);
-        $this->assertMatchesRegularExpression('/│ LS-2026-10-15-11\n.*│   ● прострочено з 29\.10\.2026/u', $short);
+        $this->assertMatchesRegularExpression('/│ LS-2026-10-15-11\n.*│\s+·\s+● прострочено з 29\.10\.2026/u', $short);
     }
 
     /**

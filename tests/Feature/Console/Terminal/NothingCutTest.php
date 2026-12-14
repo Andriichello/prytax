@@ -7,6 +7,7 @@ use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\Glyphs;
+use PryTax\Console\Terminal\InvoicesData;
 use PryTax\Console\Terminal\TerminalApp;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Concerns\TerminalFixtures;
@@ -16,9 +17,10 @@ use Tests\TestCase;
  * Class NothingCutTest.
  *
  * A guard over every screen of the full-screen app (the overview with a quarter selected and with a range, at each
- * cursor; a quarter and a range's quarter, at each scroll; the picker; the help, at each scroll), at every size from
- * the smallest up, in each language, in Unicode and ASCII: no text is cut with the ellipsis but a person's or a
- * company's name, so no number, date, heading or sentence is ever shown in part.
+ * cursor; a quarter and a range's quarter, at each scroll; the list of invoices in each filter, at each cursor, and
+ * empty, with its panel where wide; an invoice of each kind, at each scroll; the picker; the help, at each scroll), at
+ * every size from the smallest up to a wide one, in each language, in Unicode and ASCII: no text is cut with the ellipsis but a person's or a company's
+ * name, so no number, date, heading or sentence is ever shown in part.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -68,7 +70,7 @@ class NothingCutTest extends TestCase
     {
         $cases = [];
 
-        foreach ([[60, 15], [66, 20], [72, 20], [80, 24], [100, 30], [120, 40]] as [$cols, $rows]) {
+        foreach ([[60, 15], [66, 20], [72, 20], [80, 24], [100, 30], [120, 40], [160, 15], [160, 40]] as [$cols, $rows]) {
             foreach (['uk', 'en'] as $locale) {
                 foreach ([false, true] as $ascii) {
                     $cases["{$cols}×$rows, $locale" . ($ascii ? ', ASCII' : '')] = [$cols, $rows, $locale, $ascii];
@@ -109,6 +111,35 @@ class NothingCutTest extends TestCase
             }
         }
 
+        $app->tab = 'invoices';
+        $app->screen = TerminalApp::Invoices;
+
+        foreach (['all', 'unpaid', 'drafts'] as $filter) {
+            $app->filter = $filter;
+
+            foreach (array_column(InvoicesData::shown($app->invoices, $filter), 'id') as $invoice) {
+                $app->invoice = $invoice;
+                $app->invoiceOffset = 0;
+                $frames["invoices, $filter, invoice $invoice"] = $app->frame();
+            }
+        }
+
+        $invoices = $app->invoices;
+        $app->invoices = $this->invoicesFixture(true);
+        $frames['invoices, none'] = $app->frame();
+        $app->invoices = $invoices;
+        $app->screen = TerminalApp::Invoice;
+
+        foreach (array_keys($app->invoiceDetails) as $invoice) {
+            $app->invoice = $invoice;
+
+            foreach (range(0, 40) as $scroll) {
+                $app->invoiceScroll = $scroll;
+                $frames["invoice $invoice, scroll $scroll"] = $app->frame();
+            }
+        }
+
+        $app->tab = 'overview';
         $app->screen = TerminalApp::Picker;
         $frames['picker'] = $app->frame();
         $app->under = TerminalApp::Quarter;
@@ -178,11 +209,17 @@ class NothingCutTest extends TestCase
             $names = [...$names, ...array_column($quarter['receipts'], 'client')];
         }
 
+        foreach (InvoicesData::shown($app->invoices, 'all') as $invoice) {
+            $names[] = $invoice['client']['name'];
+        }
+
         return array_values(array_unique(array_map(fn (string $name) => $ascii ? Glyphs::asciiOf($name) : $name, $names)));
     }
 
     /**
-     * Get the app on the fixed overview and quarters (a dozen receipts each), at the size.
+     * Get the app on the fixed overview, quarters (a dozen receipts each), invoices and invoices opened (a draft, an
+     * overdue one with receipts and a refund, an uploaded one without a number, a paid one of a large total), at the
+     * size.
      *
      * @param int $cols
      * @param int $rows
@@ -201,6 +238,8 @@ class NothingCutTest extends TestCase
             '2026-2' => $this->quarterFixture(2026, 2, 3),
             '2026-3' => $this->quarterFixture(2026, 3, 12),
         ];
+        $app->invoices = $this->invoicesFixture();
+        $app->invoiceDetails = [100 => $this->invoiceFixture(100, 0), 97 => $this->invoiceFixture(97, 6), 92 => $this->invoiceFixture(92, 1), 90 => $this->invoiceFixture(90, 2)];
         $app->size = [$cols, $rows];
 
         return $app;

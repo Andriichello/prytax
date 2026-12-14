@@ -10,10 +10,11 @@ use PryTax\Models\Integration;
 /**
  * Trait TerminalFixtures.
  *
- * Fixed data of the terminal's screens, shaped as `OverviewData` and `QuarterData` give it: a ФОП with two whole years
- * (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress or owing nothing, amounts in
- * the `space_dot` format (grouped by U+202F); a source of them for the full-screen app; and the terminal's
- * integration turned on for a user, with a session through it.
+ * Fixed data of the terminal's screens, shaped as `OverviewData`, `QuarterData`, `InvoicesData` and `InvoiceData` give
+ * it: a ФОП with two whole years (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress
+ * or owing nothing, its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
+ * number, long names, items and file names), amounts in the `space_dot` format (grouped by U+202F); a source of them
+ * for the full-screen app; and the terminal's integration turned on for a user, with a session through it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Concerns
@@ -169,6 +170,135 @@ trait TerminalFixtures
     }
 
     /**
+     * Get the invoices of a ФОП: fourteen over 2026 and 2025, newest first, of every status, or none.
+     *
+     * @param bool $empty
+     *
+     * @return array<string, mixed>
+     */
+    protected function invoicesFixture(bool $empty = false): array
+    {
+        $clients = [
+            'Brightline Labs LLC',
+            'Товариство з обмеженою відповідальністю «Дуже довга назва клієнта, яка не вміщується»',
+            'Nordwave GmbH',
+            'Kestrel Studio',
+        ];
+        $rows = [
+            // [number, status, issued, due, total, currency, received, client, source]
+            [null, 'draft', '2026-11-30', '2026-12-14', '3460.50', 'USD', '0.00', 0, 'generated'],
+            ['KS-2026-10-15-7', 'ready', '2026-10-15', '2026-10-19', '640.00', 'USD', '0.00', 3, 'generated'],
+            ['OA-2026-10-15-11', 'sent', '2026-10-15', '2026-12-25', '2150.00', 'USD', '0.00', 2, 'generated'],
+            ['LS-2026-10-15-11', 'sent', '2026-10-15', '2026-10-29', '17600.00', 'EUR', '7600.00', 1, 'generated'],
+            ['BL-2026-10-14-13', 'paid', '2026-10-14', '2026-10-28', '3892.50', 'USD', '3892.50', 0, 'generated'],
+            ['BL-2026-09-30-12', 'paid', '2026-09-30', '2026-10-14', '3892.50', 'USD', '3892.50', 0, 'generated'],
+            ['NW-2026-031', 'paid', '2026-08-31', null, '340.00', 'EUR', '340.00', 2, 'external'],
+            ['KS-2026-08-15-6', 'cancelled', '2026-08-15', '2026-08-19', '420.00', 'USD', '0.00', 3, 'generated'],
+            [null, 'draft', '2026-08-01', null, '1000.00', 'EUR', '0.00', 2, 'external'],
+            ['BL-2026-07-31-10', 'paid', '2026-07-31', '2026-08-14', '3806.00', 'USD', '3806.00', 0, 'generated'],
+            ['BL-2025-12-31-9', 'paid', '2025-12-31', '2026-01-14', '123456.78', 'USD', '123456.78', 0, 'generated'],
+            ['LS-2025-11-30-8', 'sent', '2025-11-30', '2025-12-14', '18100.00', 'EUR', '0.00', 1, 'generated'],
+            ['NW-2025-10-31-3', 'paid', '2025-10-31', '2025-11-30', '1200.00', 'EUR', '1200.00', 2, 'generated'],
+            ['KS-2025-09-15-5', 'cancelled', '2025-09-15', '2025-09-19', '420.00', 'USD', '0.00', 3, 'generated'],
+        ];
+        $invoices = [];
+
+        foreach ($empty ? [] : $rows as $index => [$number, $status, $issued, $due, $total, $currency, $received, $client, $source]) {
+            $isOpen = in_array($status, ['ready', 'sent'], true);
+            $left = number_format((float) $total - (float) $received, 2, '.', '');
+            $start = substr($issued, 0, 8) . '01';
+            $invoices[] = [
+                'id' => 100 - $index,
+                'number' => $number ?? ($source === 'generated' ? 'BL-2026-11-30-14' : null),
+                'is_preview' => $number === null && $source === 'generated',
+                'source' => $source,
+                'status' => $status,
+                'client' => ['id' => $client + 1, 'name' => $clients[$client]],
+                'contract' => ['id' => $client + 1, 'name' => 'Service Agreement dated April 13, 2023'],
+                'period_start' => $index === 1 ? '2026-09-16' : $start,
+                'period_end' => $index === 1 ? '2026-10-15' : $issued,
+                'issued_at' => $issued,
+                'due_at' => $due,
+                'currency' => $currency,
+                'subtotal' => $total,
+                'adjustment_amount' => '0.00',
+                'adjustment_label' => null,
+                'total' => $total,
+                'received' => $received,
+                'outstanding' => $isOpen ? $left : null,
+                'overdue_since' => $isOpen && $due !== null && $due < '2026-12-05' && (float) $left > 0 ? date('Y-m-d', strtotime("$due +1 day")) : null,
+                'items' => [
+                    ['description' => 'IT services in accordance with the Service Agreement dated April 13, 2023, for the month', 'quantity' => '86.50', 'unit' => 'hour', 'unit_price' => '45.00', 'amount' => '3892.50'],
+                    ['description' => 'Licence of the software', 'quantity' => '1.00', 'unit' => 'fixed', 'unit_price' => '100.00', 'amount' => '100.00'],
+                    ['description' => 'Cloud servers', 'quantity' => '3.00', 'unit' => 'item', 'unit_price' => '12.50', 'amount' => '37.50'],
+                ],
+                'file_name' => $source === 'external' && $number === null ? null : 'Kovalenko_Olena_Invoice_' . str_replace('-', '_', substr($issued, 0, 7)) . '_' . ($number ?? 'draft') . '.pdf',
+                'has_file' => $status !== 'draft',
+            ];
+        }
+
+        $years = [];
+
+        foreach ($invoices as $invoice) {
+            $year = (int) substr($invoice['issued_at'], 0, 4);
+            $last = array_key_last($years);
+
+            if ($last === null || $years[$last]['year'] !== $year) {
+                $years[] = ['year' => $year, 'invoices' => []];
+                $last = array_key_last($years);
+            }
+
+            $years[$last]['invoices'][] = $invoice;
+        }
+
+        $count = fn (array $statuses) => count(array_filter($invoices, fn (array $invoice) => in_array($invoice['status'], $statuses, true)));
+
+        return [
+            'profile' => $this->overviewFixture()['profile'],
+            'today' => '2026-12-05',
+            'loaded_at' => '2026-12-05T12:31:00+02:00',
+            'counts' => ['all' => count($invoices), 'unpaid' => $count(['ready', 'sent']), 'drafts' => $count(['draft'])],
+            'years' => $years,
+        ];
+    }
+
+    /**
+     * Get an invoice of the fixed list, as `InvoiceData` gives it, with receipts (and a refund).
+     *
+     * @param int $id
+     * @param int $receipts
+     *
+     * @return array<string, mixed>
+     */
+    protected function invoiceFixture(int $id = 97, int $receipts = 3): array
+    {
+        $list = $this->invoicesFixture();
+        $invoice = collect($list['years'])->flatMap(fn (array $year) => $year['invoices'])->firstWhere('id', $id) ?? $list['years'][0]['invoices'][0];
+        $rows = array_map(fn (int $index) => [
+            'kind' => $index === $receipts ? 'refund' : 'receipt',
+            'date' => sprintf('2026-11-%02d', $index + 1),
+            'amount' => '2500.00',
+            'currency' => $invoice['currency'],
+            'nbu_rate' => '48.1234',
+            'uah_amount' => '120308.50',
+        ], range(1, $receipts));
+
+        return [
+            'profile' => $list['profile'],
+            'today' => $list['today'],
+            'loaded_at' => $list['loaded_at'],
+            ...$invoice,
+            'sent_at' => in_array($invoice['status'], ['sent', 'paid'], true) ? $invoice['issued_at'] : null,
+            'paid_at' => $invoice['status'] === 'paid' ? $invoice['due_at'] : null,
+            'cancelled_at' => $invoice['status'] === 'cancelled' ? $invoice['issued_at'] : null,
+            'account' => ['id' => 1, 'name' => 'Wise EUR · рахунок для надходжень від клієнтів'],
+            'receipts' => $rows,
+            'can_unfreeze' => false,
+            'actions' => ['send', 'receipt', 'pdf', 'cancel'],
+        ];
+    }
+
+    /**
      * Get a source of the fixtures, which counts its reads.
      *
      * @param int $profiles The number of ФОП, the last one closed when there are several.
@@ -182,7 +312,7 @@ trait TerminalFixtures
         return new class($test, $profiles) implements TerminalSource
         {
             /**
-             * The reads, such as `overview:1` and `quarter:1:2026:3`.
+             * The reads, such as `overview:1`, `quarter:1:2026:3`, `invoices:1` and `invoice:1:97`.
              *
              * @var list<string>
              */
@@ -212,6 +342,20 @@ trait TerminalFixtures
                 $this->reads[] = "quarter:$profile:$year:$quarter";
 
                 return (fn () => $this->quarterFixture($year, $quarter))->call($this->test);
+            }
+
+            public function invoices(int $profile): array
+            {
+                $this->reads[] = "invoices:$profile";
+
+                return (fn () => $this->invoicesFixture())->call($this->test);
+            }
+
+            public function invoice(int $profile, int $invoice): array
+            {
+                $this->reads[] = "invoice:$profile:$invoice";
+
+                return (fn () => $this->invoiceFixture($invoice))->call($this->test);
             }
         };
     }

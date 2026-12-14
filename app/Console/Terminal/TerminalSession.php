@@ -427,7 +427,8 @@ class TerminalSession
      * Write through the app's own API, in-process, as the user (a POST, PUT, PATCH or DELETE), so that validation,
      * policies, period locks, numbering and the audit are the API's, and get its answer (a refusal too: a 403, 409 or
      * 422, with its message). The integration is read afresh first: turned off, it ends the session; without changes
-     * allowed, nothing is sent.
+     * allowed, nothing is sent. `SIGINT`, `SIGTERM` and `SIGHUP` are held back while the request runs, so a signal ends
+     * the process before a write or after it with what the API stores after it (its idempotency key), never between.
      *
      * @param string $method
      * @param string $path Under `/api/`, such as `profiles/1/invoices/7/freeze`.
@@ -455,9 +456,35 @@ class TerminalSession
         }
 
         $path = $this->apiPath($path);
-        $answer = CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body, $headers));
+        $answer = self::withSignalsHeld(fn () => CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body, $headers)));
 
         return $this->roleAnswer($answer);
+    }
+
+    /**
+     * Run the callback with `SIGINT`, `SIGTERM` and `SIGHUP` blocked, and deliver any that arrived meanwhile once it has
+     * returned (or thrown): a handler then runs, or the default action ends the process, right after it.
+     *
+     * @template TResult
+     *
+     * @param Closure(): TResult $callback
+     *
+     * @return TResult
+     */
+    protected static function withSignalsHeld(Closure $callback): mixed
+    {
+        if (!function_exists('pcntl_sigprocmask')) {
+            return $callback();
+        }
+
+        $previous = [];
+        pcntl_sigprocmask(SIG_BLOCK, [SIGINT, SIGTERM, SIGHUP], $previous);
+
+        try {
+            return $callback();
+        } finally {
+            pcntl_sigprocmask(SIG_SETMASK, $previous);
+        }
     }
 
     /**

@@ -7,10 +7,14 @@ use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\FooterQuestion;
 use PryTax\Console\Terminal\Glyphs;
 use PryTax\Console\Terminal\InvoiceData;
 use PryTax\Console\Terminal\InvoicesData;
+use PryTax\Console\Terminal\QuarterScreen;
+use PryTax\Console\Terminal\QuarterTaxes;
 use PryTax\Console\Terminal\TerminalApp;
+use PryTax\Console\Terminal\TerminalText;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
@@ -19,7 +23,9 @@ use Tests\TestCase;
  * Class NothingCutTest.
  *
  * A guard over every screen of the full-screen app (the overview with a quarter selected and with a range, at each
- * cursor; a quarter and a range's quarter, at each scroll; the list of invoices in each filter, at each cursor, and
+ * cursor; a quarter and a range's quarter, at each scroll, with tax lines of every kind, the cursor on each of them
+ * with its `p`, `u`, `P` and `D` keys and each of their questions on the footer, what they did and their refusals;
+ * the list of invoices in each filter, at each cursor, and
  * empty, with its panel where wide; an invoice of each kind, at each scroll, with its write keys, each of their
  * questions on the footer, a date refused there, a write's refusal and what a write did; the picker; the help, at each
  * scroll), with every key a screen can show (`+` and `p` for a receipt, `d` for the PDF) and what a receipt says, at
@@ -113,6 +119,49 @@ class NothingCutTest extends TestCase
             foreach (range(0, 60) as $scroll) {
                 $app->scroll = $scroll;
                 $frames["$name, scroll $scroll"] = $app->frame();
+            }
+
+            // The tax lines' cursor on each line (Tab), each line's question, and the quarter's own
+            $app->scroll = $app->taxLine = 0;
+            $quarters = $app->openedQuarters();
+            $text = TerminalText::of($quarters[0]['profile']);
+            $account = ['id' => 3, 'name' => 'ПриватБанк ФОП · рахунок для сплати податків', 'currency' => 'UAH', 'primary' => true];
+
+            foreach (QuarterScreen::taxLinesOf($quarters) as $index => $line) {
+                $frames["$name, tax line $index"] = $app->frame();
+                $question = QuarterTaxes::payable($line) ? QuarterTaxes::payQuestion($line, $account, $text, $app->style) : QuarterTaxes::undoQuestion($line, $text, $app->style);
+                $app->question = QuarterTaxes::payable($line) ? FooterQuestion::date($question, '2026-12-05', fn () => null) : FooterQuestion::confirm($question, fn () => null);
+                $frames["$name, tax line $index, its question"] = $app->frame();
+                $app->question = null;
+                $app->notice = trans('terminal.taxes.paid', ['line' => QuarterTaxes::describe($line, $text, $app->style), 'date' => '05.12.2026']);
+                $frames["$name, tax line $index, paid"] = $app->frame();
+                $app->notice = null;
+                $app->handle(Key::TAB);
+            }
+
+            $last = $quarters[array_key_last($quarters)];
+            $unpaid = QuarterTaxes::unpaid($last);
+            $said = [
+                'pay all' => QuarterTaxes::payAllQuestion($last, $unpaid, $account, $text),
+                'file' => QuarterTaxes::fileQuestion($last, $text),
+            ];
+
+            foreach ($said as $what => $question) {
+                $app->question = FooterQuestion::date($question, '2026-12-05', fn () => null);
+                $frames["$name, $what"] = $app->frame();
+                $app->question = null;
+            }
+
+            foreach ([
+                'paid all' => trans('terminal.taxes.paid_all', ['count' => count($unpaid), 'totals' => QuarterTaxes::totals($unpaid, $text), 'date' => '05.12.2026']),
+                'paid some' => trans('terminal.taxes.paid_some', ['done' => 3, 'count' => count($unpaid), 'line' => QuarterTaxes::describe($unpaid[1], $text, $app->style), 'message' => trans('This tax of the receipt is paid already: change that payment instead.')]),
+                'not fileable' => trans('terminal.taxes.cant_clear', ['quarter' => $text->quarter(3, 2026), 'status' => trans('terminal.declaration.status.submitted')]),
+                'foreign' => trans('terminal.taxes.foreign_account', ['account' => 'Monobank ФОП USD', 'currency' => 'USD']),
+                'one quarter' => trans('terminal.taxes.one_quarter', ['key' => 'P']),
+            ] as $what => $message) {
+                $app->message = $message;
+                $frames["$name, $what"] = $app->frame();
+                $app->message = null;
             }
         }
 
@@ -261,7 +310,13 @@ class NothingCutTest extends TestCase
 
         foreach ($app->quarters as $quarter) {
             $names = [...$names, ...array_column($quarter['receipts'], 'client')];
+
+            foreach ($quarter['taxes'] ?? [] as $line) {
+                $names[] = $line['receipt']['client_name'] ?? $line['receipt']['invoice_number'] ?? null;
+            }
         }
+
+        $names = array_filter($names);
 
         foreach (InvoicesData::shown($app->invoices, 'all') as $invoice) {
             $names[] = $invoice['client']['name'];
@@ -288,9 +343,9 @@ class NothingCutTest extends TestCase
         $app->profiles = $source->profiles();
         $app->overview = $source->overview(1);
         $app->quarters = [
-            '2026-1' => $this->quarterFixture(2026, 1, 4),
-            '2026-2' => $this->quarterFixture(2026, 2, 3),
-            '2026-3' => $this->quarterFixture(2026, 3, 12),
+            '2026-1' => $this->quarterFixture(2026, 1, 4, true),
+            '2026-2' => $this->quarterFixture(2026, 2, 3, true),
+            '2026-3' => $this->quarterFixture(2026, 3, 12, true),
         ];
         $app->invoices = $source->invoices(1);
         $app->invoiceDetails = [100 => $this->invoiceFixture(100, 0), 97 => $this->invoiceFixture(97, 6), 92 => $this->invoiceFixture(92, 1), 90 => $this->invoiceFixture(90, 2)];

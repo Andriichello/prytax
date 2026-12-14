@@ -6,6 +6,7 @@ use Core\Models\User;
 use PryTax\Console\Terminal\ApiAnswer;
 use PryTax\Console\Terminal\NewInvoice;
 use PryTax\Console\Terminal\NewReceipt;
+use PryTax\Console\Terminal\QuarterTaxes;
 use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalFileSource;
 use PryTax\Console\Terminal\TerminalSession;
@@ -18,7 +19,8 @@ use PryTax\Models\Integration;
  *
  * Fixed data of the terminal's screens, shaped as `OverviewData`, `QuarterData`, `InvoicesData` and `InvoiceData` give
  * it: a ФОП with two whole years (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress
- * or owing nothing, its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
+ * or owing nothing, a quarter's tax lines of every kind (unpaid, overdue, sent, paid, failed, of a receipt with and
+ * without a client, of ЄСВ's month, of a whole quarter), its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
  * number, long names, items and file names), amounts in the `space_dot` format (grouped by U+202F); a source of them
  * for the full-screen app (and one that writes, recording its writes, and reads a PDF); and the terminal's
  * integration turned on for a user, with a session through it.
@@ -121,15 +123,16 @@ trait TerminalFixtures
     }
 
     /**
-     * Get a quarter of a ФОП, with receipts.
+     * Get a quarter of a ФОП, with receipts; with tax lines of every kind and every write allowed, when asked.
      *
      * @param int $year
      * @param int $quarter
      * @param int $receipts
+     * @param bool $taxes
      *
      * @return array<string, mixed>
      */
-    protected function quarterFixture(int $year = 2026, int $quarter = 3, int $receipts = 3): array
+    protected function quarterFixture(int $year = 2026, int $quarter = 3, int $receipts = 3, bool $taxes = false): array
     {
         $reading = ['rate' => '0.0500', 'ytd' => '150000.00', 'previous' => '100000.00', 'quarter' => '50000.00'];
 
@@ -140,11 +143,14 @@ trait TerminalFixtures
             'start' => sprintf('%d-%02d-01', $year, $quarter * 3 - 2),
             'end' => sprintf('%d-%02d-30', $year, $quarter * 3),
             'is_current' => false,
+            'is_ended' => true,
+            'today' => '2026-12-05',
             'is_annual' => $quarter === 4,
             'is_tracked' => true,
             'status' => 'overdue',
             'due_at' => '2026-11-19',
             'declaration' => [
+                'period_id' => $year * 10 + $quarter,
                 'status' => 'none',
                 'submitted_at' => null,
                 'is_locked' => false,
@@ -173,6 +179,62 @@ trait TerminalFixtures
                 'invoice_number' => "INV-$index",
                 'description' => null,
             ], range(1, $receipts)),
+            'taxes' => $taxes ? $this->taxLinesFixture($year, $quarter) : [],
+            ...($taxes ? ['can' => ['pay' => true, 'confirm' => true, 'undo' => true, 'file' => true]] : []),
+        ];
+    }
+
+    /**
+     * Get a quarter's tax lines of every kind, as `QuarterData` gives them (the tax ledger's items, unpaid first): ЄСВ's
+     * month and a receipt's ЄП and ВЗ unpaid (overdue), a receipt's ЄП without a client unpaid, a failed payment with
+     * and without its date, a sent ВЗ and a sent ЄСВ, a paid ЄП of a large amount, a paid ЄСВ, and a paid ЄП allocated to
+     * the whole quarter.
+     *
+     * @param int $year
+     * @param int $quarter
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function taxLinesFixture(int $year = 2026, int $quarter = 3): array
+    {
+        $month = $quarter * 3 - 2;
+        $receipt = fn (int $id, int $day, ?string $client) => [
+            'id' => $id,
+            'invoice_id' => $id,
+            'invoice_number' => "INV-$id",
+            'invoice_source' => 'generated',
+            'client_name' => $client,
+            'description' => null,
+            'received_at' => sprintf('%d-%02d-%02d', $year, $month, $day),
+        ];
+        $long = 'Клієнт з дуже довгою назвою, якої не вміщує вузьке вікно № 1';
+        $line = fn (string $kind, string $tax, string $amount, string $status, ?int $payment, ?array $of, ?int $periodMonth, ?string $paidAt) => [
+            'kind' => $kind,
+            'tax_type' => $tax,
+            'amount' => $amount,
+            'status' => $status,
+            'tax_payment_id' => $payment,
+            'receipt' => $of,
+            'period_month' => $periodMonth,
+            'paid_at' => $paidAt,
+            'account' => $payment === null ? null : ['id' => 3, 'name' => 'ПриватБанк ФОП', 'currency' => 'UAH'],
+            'quarter' => ['year' => $year, 'quarter' => $quarter],
+            'month' => sprintf('%d-%02d', $year, $month),
+            'due_at' => $tax === 'social_contribution' ? '2026-10-19' : '2026-11-19',
+        ];
+
+        return [
+            $line('obligation', 'social_contribution', '1902.34', 'unpaid', null, null, $month + 1, null),
+            $line('obligation', 'single_tax', '16666.67', 'unpaid', null, $receipt(1, 2, $long), null, null),
+            $line('obligation', 'military_levy', '3333.33', 'unpaid', null, $receipt(1, 2, $long), null, null),
+            $line('obligation', 'single_tax', '123456.78', 'unpaid', null, $receipt(2, 3, null), null, null),
+            $line('payment', 'military_levy', '3333.33', 'failed', 11, $receipt(3, 4, 'Nordwave GmbH'), null, '2026-11-02'),
+            $line('payment', 'single_tax', '16666.67', 'failed', 12, $receipt(3, 4, 'Nordwave GmbH'), null, null),
+            $line('payment', 'military_levy', '3333.33', 'sent', 13, $receipt(4, 5, 'Kestrel Studio'), null, '2026-11-18'),
+            $line('payment', 'social_contribution', '1902.34', 'sent', 14, null, $month + 2, '2026-11-18'),
+            $line('payment', 'single_tax', '123456.78', 'paid', 15, $receipt(5, 6, $long), null, '2026-11-12'),
+            $line('payment', 'social_contribution', '1902.34', 'paid', 16, null, $month, '2026-10-12'),
+            $line('payment', 'single_tax', '5000.00', 'paid', 17, null, null, '2026-11-19'),
         ];
     }
 
@@ -457,6 +519,11 @@ trait TerminalFixtures
             public function newReceipt(int $profile): NewReceipt
             {
                 throw new TerminalException('No new receipt in the fixtures.');
+            }
+
+            public function taxes(int $profile): QuarterTaxes
+            {
+                throw new TerminalException('No taxes paid in the fixtures.');
             }
 
             public function invoicePdf(int $profile, int $invoice): ApiAnswer

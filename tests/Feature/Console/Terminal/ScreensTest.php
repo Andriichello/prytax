@@ -542,6 +542,9 @@ class ScreensTest extends TestCase
         $this->assertMatchesRegularExpression('/z\s+заморозити чернетку: номер і PDF/u', $lines);
         $this->assertMatchesRegularExpression('/Backspace  Delete\s+видалити чернетку/u', $lines);
         $this->assertMatchesRegularExpression('/Enter  y\s+так, зробити/u', $lines);
+        $this->assertMatchesRegularExpression('/Tab  Shift\+Tab\s+вибрати рядок податку/u', $lines);
+        $this->assertMatchesRegularExpression('/P\s+усі несплачені рядки кварталу сплачено, після підсумку/u', $lines);
+        $this->assertMatchesRegularExpression('/D\s+декларацію подано, з датою; квартал закривається/u', $lines);
         // Since the invoices' writes the help is taller than 120×40: it scrolls, and says so on its footer
         $this->assertStringContainsString('гортати', $top[39]);
         $app->handle(Key::HOME[0]);
@@ -618,6 +621,70 @@ class ScreensTest extends TestCase
         $this->assertStringStartsWith(" \e[7m│", $frame[6]);
         $this->assertStringNotContainsString("\e[7m", $frame[7]);
         $this->assertDoesNotMatchRegularExpression('/\e\[(3|4|9)\d(;|m)|\e\[38;/', implode('', $frame));
+    }
+
+    /**
+     * Test that the quarter's tax lines sit under the declaration with a cursor told apart without colour (its marker
+     * and reverse video): the arrows still scroll the receipts, Tab and Shift+Tab move the cursor round, its window
+     * keeps it in view; where the whole body scrolls as one, Tab scrolls it to the cursor and scrolling away takes
+     * the cursor to a line in view.
+     *
+     * @return void
+     */
+    public function testMovesTheTaxLinesCursorAndKeepsItInView(): void
+    {
+        $app = $this->app(100, 40);
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 12, true)];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $text = fn () => str_replace("\u{202F}", ' ', implode("\n", $this->text($app->frame())));
+
+        $this->assertMatchesRegularExpression('/Податки( 1–\d+ \/ 11)?\n › ЄСВ\s+за серпень\s+1 902\.34\s+до 19\.10\.2026\s+не сплачено/u', $text());
+        $cursor = array_values(array_filter($app->frame(), fn (string $line) => str_contains(Cells::strip($line), ' › ЄСВ')));
+        $this->assertCount(1, $cursor);
+        $this->assertStringContainsString("\e[7m", $cursor[0]);
+        $this->assertDoesNotMatchRegularExpression('/\e\[(3|4|9)\d(;|m)|\e\[38;/', implode('', $app->frame()));
+
+        // The arrows scroll the receipts, as before; the cursor stays
+        $app->handle(Key::DOWN);
+        $this->assertSame([1, 0], [$app->scroll, $app->taxLine]);
+
+        // Tab round: back from the first to the last, which the window shows
+        $app->handle(Key::SHIFT_TAB);
+        $this->assertSame(10, $app->taxLine);
+        $this->assertMatchesRegularExpression('/ › ЄП\s+за III кв\. 2026\s+5 000\.00\s+сплачено 19\.11\.2026/u', $text());
+        $app->handle(Key::TAB);
+        $this->assertSame(0, $app->taxLine);
+
+        // A short window scrolls the whole body: Tab brings the cursor into view, scrolling takes it along
+        $app->size = [60, 15];
+        foreach (range(1, 9) as $step) {
+            $app->handle(Key::TAB);
+        }
+        $this->assertMatchesRegularExpression('/ › ЄСВ\s+за липень/u', $text());
+        $app->handle(Key::UP);
+        $text();
+        $this->assertLessThan(9, $app->taxLine);
+        $this->assertStringContainsString(' › ', $text());
+    }
+
+    /**
+     * Test that the panel's deadlines leave out a filed declaration's (as the app's alerts do), and keep its taxes'.
+     *
+     * @return void
+     */
+    public function testLeavesAFiledDeclarationsDeadlineOutOfThePanel(): void
+    {
+        $app = $this->app(120, 40);
+        $app->cursor = 1;
+        $panel = fn () => implode("\n", $this->text($app->frame()));
+
+        $this->assertMatchesRegularExpression('/09\.12\.2026\s+декларація, III кв\./u', $panel());
+
+        $app->overview['years'][0]['quarters'][1]['declaration'] = 'submitted';
+
+        $this->assertStringNotContainsString('декларація, III кв.', $panel());
+        $this->assertMatchesRegularExpression('/19\.12\.2026\s+ЄП і ВЗ, III кв\./u', $panel());
     }
 
     /**

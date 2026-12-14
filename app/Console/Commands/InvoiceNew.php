@@ -9,6 +9,7 @@ use PryTax\Console\Terminal\ApiAnswer;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\FormCancelled;
 use PryTax\Console\Terminal\FormPrompts;
+use PryTax\Console\Terminal\InvoiceText;
 use PryTax\Console\Terminal\NewInvoice;
 use PryTax\Console\Terminal\NewInvoiceForm;
 use PryTax\Console\Terminal\OverviewData;
@@ -31,7 +32,9 @@ use Symfony\Component\Console\Output\OutputInterface;
  * the total, the due date, the account) and asks before writing (`--yes` doesn't); without one (piped,
  * `--no-interaction`, `--json`) it needs every value the contract needs and `--yes`, and writes nothing without it.
  * `--json` prints the API's answer (its `data`) on one line. A refusal exits 1 with the API's message on stderr; so
- * does a write while the integration doesn't allow changes. `--pdf` (with `--freeze`) saves the frozen invoice's PDF
+ * does a write while the integration doesn't allow changes, and, before anything is read, a role that may not create
+ * invoices. A client the terminal can't invoice is refused as soon as it is named (or is the only one), and a month
+ * before the contract's start or more than twelve months ahead is refused. `--pdf` (with `--freeze`) saves the frozen invoice's PDF
  * as `prytax:invoice:pdf` does: into the folder `./start` was run from, under the invoice's own file name.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -128,6 +131,7 @@ class InvoiceNew extends TerminalCommand
             throw new TerminalException(trans('terminal.errors.read_only'));
         }
 
+        $session->mayWrite('create', Invoice::class, 'create_invoice');
         $new = new NewInvoice($session, $session->profile($this->option('profile')));
         $given = $this->given($new);
 
@@ -171,7 +175,7 @@ class InvoiceNew extends TerminalCommand
      */
     protected function created(NewInvoice $new, array $draft): int
     {
-        $number = trans('terminal.invoices.next', ['number' => $draft['number_preview'] ?? trans('terminal.invoices.no_number')]);
+        $number = InvoiceText::draftNumber($draft['number_preview'] ?? null);
 
         if (!$this->option('json')) {
             $this->printLines([trans('terminal.new_invoice.created', ['number' => $number, 'id' => $draft['id']])]);
@@ -250,6 +254,7 @@ class InvoiceNew extends TerminalCommand
 
         if ($client !== '') {
             $given['client'] = $new->client($client);
+            $new->assertInvoiceable($given['client']);
 
             if ($contract !== '') {
                 $given['contract'] = $new->contract($given['client'], $contract);
@@ -285,8 +290,10 @@ class InvoiceNew extends TerminalCommand
             1 => $clients[0],
             default => throw new TerminalException(trans('terminal.errors.name_client', ['clients' => implode(', ', array_map(fn (array $client) => "#{$client['id']} {$client['name']}", $clients))])),
         };
+        $new->assertInvoiceable($client);
         $contract = $given['contract'] ?? $new->contract($client, null);
         $month = $given['month'] ?? NewInvoice::defaultMonth();
+        $new->assertMonth($contract, $month);
         $defaults = $new->defaults($client, $contract, $month);
         $hourly = ($defaults['hourly_rate'] ?? null) !== null;
 

@@ -29,13 +29,18 @@ use Symfony\Component\Console\Output\OutputInterface;
  * quarter (the tax ledger's obligations: a receipt's ЄП and ВЗ, ЄСВ's months), or of the taxes `--tax` names, recorded
  * paid on `--date` (today by default) from `--account` (the primary account taxes are paid from, or the only one, by
  * default), each as the web app's form records it (`QuarterTaxes`: `POST tax-payments`). Sent and failed payments are
- * left as they are. The period is `2026Q3`, as `prytax:declaration` reads it (the last completed quarter by default).
- * It prints the lines, the sums per tax, the account and the date first; on a terminal it asks before writing (and
- * chooses the account where several are listed and none is primary), `--yes` doesn't; without one (piped,
- * `--no-interaction`, `--json`) it writes nothing without `--yes`. The lines are recorded one by one and the first
- * refusal stops it: it exits 1 saying how many were recorded and which line was refused, with the API's message.
- * `--json` prints the payments recorded (each the API's data) as one array on one line. A quarter without unpaid lines
- * writes nothing and succeeds.
+ * left as they are: the sent ones, which aren't confirmed yet, are said (how many, their sums per tax, that each is
+ * confirmed with `p` on its line); a failed one's obligation is an unpaid line again. The period is `2026Q3`, as
+ * `prytax:declaration` reads it (the last completed quarter by default). A role that may not record tax payments is
+ * refused before anything is read, and a date after today is refused. It prints the lines, the sums per tax, the
+ * account, the date and what it leaves out first; on a terminal it asks before writing (and chooses the account where
+ * several are listed and none is primary), `--yes` doesn't; without one (piped, `--no-interaction`, `--json`) it
+ * writes nothing without `--yes`. The lines are recorded one by one and the first refusal stops it: it exits 1 saying
+ * how many were recorded and which line was refused, with the API's message. After it, it says what is still to pay
+ * for the quarter, as its declaration says. `--json` prints one object on one line: the payments recorded (each the
+ * API's data), what was left out (`left_out.sent`: how many, the sums per tax), what is still to pay (`to_pay`: the
+ * total and each tax's, read again after the write) and the refusal (`refused`: the line and the message, or null). A
+ * quarter without unpaid lines writes nothing and succeeds.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -79,7 +84,7 @@ class TaxPay extends TerminalCommand
     ];
 
     /**
-     * Refuse a period, which isn't a quarter, a tax, which isn't one, and a date, which isn't one.
+     * Refuse a period, which isn't a quarter, a tax, which isn't one, and a date, which isn't one or is after today.
      *
      * @return void
      * @throws TerminalException
@@ -92,6 +97,7 @@ class TaxPay extends TerminalCommand
 
         if ($date !== '') {
             $this->checked['date'] = NewReceipt::dateOf($date) ?? throw new TerminalException(trans('terminal.errors.date', ['date' => $date, 'format' => trans('terminal.date_hint')]));
+            NewReceipt::assertNotFuture($this->checked['date'], $date);
         }
 
         if ($taxes !== '') {
@@ -116,16 +122,24 @@ class TaxPay extends TerminalCommand
             throw new TerminalException(trans('terminal.errors.read_only'));
         }
 
+        $session->mayWrite('create', TaxPayment::class, 'tax_pay');
         [$year, $number] = $this->checked['period'];
         $taxes = new QuarterTaxes($session, $session->profile($this->option('profile')));
         $text = $taxes->text();
         $quarter = $taxes->quarter($year, $number);
         $lines = QuarterTaxes::unpaid($quarter, $this->checked['taxes'] ?? []);
+        $leftOut = QuarterTaxes::leftOut($quarter, $this->checked['taxes'] ?? []);
 
         if ($lines === []) {
-            $this->option('json')
-                ? $this->printJson([])
-                : $this->printLines([trans('terminal.taxes.nothing_unpaid', ['quarter' => $text->quarter($number, $year)])]);
+            if ($this->option('json')) {
+                $this->printJson($this->jsonOf([], $leftOut, $quarter, null));
+            } else {
+                $this->printLines(array_values(array_filter([
+                    trans('terminal.taxes.nothing_unpaid', ['quarter' => $text->quarter($number, $year)]),
+                    QuarterTaxes::leftOutText($leftOut, $text, true),
+                    QuarterTaxes::stillToPay($quarter, $text),
+                ])));
+            }
 
             return self::SUCCESS;
         }
@@ -135,6 +149,10 @@ class TaxPay extends TerminalCommand
 
         if (!$this->option('json')) {
             $this->printSummary($taxes, $quarter, $lines, $account, $date);
+
+            if ($leftOut !== []) {
+                $this->printLines(['  ' . QuarterTaxes::leftOutText($leftOut, $text, true), '']);
+            }
         }
 
         if (!$this->option('yes')) {
@@ -161,9 +179,11 @@ class TaxPay extends TerminalCommand
         }
 
         $done = $taxes->payAll($lines, $date, $account);
+        // What is still to pay, read again after the write
+        $after = $taxes->quarter($year, $number);
 
         if ($this->option('json')) {
-            $this->printJson($done['recorded']);
+            $this->printJson($this->jsonOf($done['recorded'], $leftOut, $after, $done['refused']));
         }
 
         if ($done['refused'] !== null) {
@@ -172,14 +192,37 @@ class TaxPay extends TerminalCommand
                 'count' => count($lines),
                 'line' => str_replace("\u{00A0}", ' ', QuarterTaxes::describe($done['refused']['line'], $text)),
                 'message' => $done['refused']['message'],
-            ]));
+            ]) . ' ' . QuarterTaxes::stillToPay($after, $text));
         }
 
         if (!$this->option('json')) {
-            $this->printLines([trans('terminal.taxes.paid_all', ['count' => count($lines), 'totals' => QuarterTaxes::totals($lines, $text), 'date' => $text->date($date)])]);
+            $this->printLines([
+                trans('terminal.taxes.paid_all', ['count' => count($lines), 'totals' => QuarterTaxes::totals($lines, $text), 'date' => $text->date($date)]),
+                QuarterTaxes::stillToPay($after, $text),
+            ]);
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Get the JSON of a run: the payments recorded, what was left out, what is still to pay, the refusal.
+     *
+     * @param list<array<string, mixed>> $recorded Each the API's data.
+     * @param list<array<string, mixed>> $leftOut As `QuarterTaxes::leftOut()` gives them.
+     * @param array<string, mixed> $quarter The quarter, read after the write.
+     * @param array{line: array<string, mixed>, message: string}|null $refused
+     *
+     * @return array{recorded: list<array<string, mixed>>, left_out: array<string, mixed>, to_pay: array{total: string, taxes: array<string, string>}, refused: array<string, mixed>|null}
+     */
+    protected function jsonOf(array $recorded, array $leftOut, array $quarter, ?array $refused): array
+    {
+        return [
+            'recorded' => $recorded,
+            'left_out' => QuarterTaxes::leftOutData($leftOut),
+            'to_pay' => QuarterTaxes::toPay($quarter),
+            'refused' => $refused,
+        ];
     }
 
     /**

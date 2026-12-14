@@ -27,9 +27,11 @@ use Symfony\Component\Console\Output\OutputInterface;
  * locks the quarter: a receipt in it or in an earlier quarter of its year then needs a correction note (in the web
  * app), as the summary says. `--clear` takes a «filled in» mark back to none; a submitted or accepted declaration
  * can't be taken back (the API changes it only to accepted or rejected), which is refused saying so, as is a quarter
- * not over yet. The period is `2026Q3`, as `prytax:declaration` reads it (the last completed quarter by default). It
- * prints what changes first; on a terminal it asks (`--yes` doesn't); without one it writes nothing without `--yes`.
- * A refusal exits 1 with the API's message on stderr.
+ * not over yet. The period is `2026Q3`, as `prytax:declaration` reads it (the last completed quarter by default). A
+ * role that may not change the declaration is refused before anything is read, and a date after today is refused. It
+ * prints what changes first (that the mark can't be taken back); on a terminal it asks, with «no» as the default for
+ * the submission (`--yes` doesn't ask); without one it writes nothing without `--yes`. A refusal exits 1 with the
+ * API's message on stderr.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -60,7 +62,7 @@ class DeclarationFiled extends TerminalCommand
     protected array $checked = [];
 
     /**
-     * Refuse a period, which isn't a quarter, and a date, which isn't one.
+     * Refuse a period, which isn't a quarter, and a date, which isn't one or is after today.
      *
      * @return void
      * @throws TerminalException
@@ -72,6 +74,7 @@ class DeclarationFiled extends TerminalCommand
 
         if ($date !== '') {
             $this->checked['date'] = NewReceipt::dateOf($date) ?? throw new TerminalException(trans('terminal.errors.date', ['date' => $date, 'format' => trans('terminal.date_hint')]));
+            NewReceipt::assertNotFuture($this->checked['date'], $date);
         }
     }
 
@@ -89,6 +92,7 @@ class DeclarationFiled extends TerminalCommand
             throw new TerminalException(trans('terminal.errors.read_only'));
         }
 
+        $session->mayWrite('update', new TaxPeriod, 'declaration');
         [$year, $number] = $this->checked['period'];
         $taxes = new QuarterTaxes($session, $session->profile($this->option('profile')));
         $text = $taxes->text();
@@ -139,6 +143,22 @@ class DeclarationFiled extends TerminalCommand
     }
 
     /**
+     * Get the question asked on a terminal before the write: with «no» as the default for the submission, which can't be
+     * taken back; «yes» for clearing a «filled in» mark.
+     *
+     * @param bool $clear
+     *
+     * @return ConfirmPrompt
+     */
+    public static function confirmPrompt(bool $clear): ConfirmPrompt
+    {
+        $prompt = new ConfirmPrompt(trans($clear ? 'terminal.taxes.confirm_clear' : 'terminal.taxes.confirm_file'), $clear, trans('terminal.taxes.mark'), trans('terminal.new_invoice.back'));
+        $prompt->cancelMessage = trans('terminal.form.cancelled');
+
+        return $prompt;
+    }
+
+    /**
      * Ask on a terminal whether to write; without one, refuse (`--yes` is needed). A no, or the question left, says
      * nothing was written.
      *
@@ -152,12 +172,7 @@ class DeclarationFiled extends TerminalCommand
         }
 
         try {
-            $yes = FormPrompts::run(function () {
-                $prompt = new ConfirmPrompt(trans($this->option('clear') ? 'terminal.taxes.confirm_clear' : 'terminal.taxes.confirm_file'), true, trans('terminal.taxes.mark'), trans('terminal.new_invoice.back'));
-                $prompt->cancelMessage = trans('terminal.form.cancelled');
-
-                return (bool) $prompt->prompt();
-            });
+            $yes = FormPrompts::run(fn () => (bool) self::confirmPrompt((bool) $this->option('clear'))->prompt());
         } catch (FormCancelled) {
             $yes = false;
         }

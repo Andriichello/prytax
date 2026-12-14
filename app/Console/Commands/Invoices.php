@@ -67,7 +67,8 @@ class Invoices extends TerminalCommand
         $year = trim((string) $this->option('year'));
 
         if ($year !== '') {
-            if (!preg_match('/^\d{4}$/', $year) || (int) $year < 2000 || (int) $year > 2100) {
+            // Any year (one without invoices lists none); only what isn't a year is refused
+            if (!preg_match('/^\d{4}$/', $year) || (int) $year < 1) {
                 throw new TerminalException(trans('terminal.errors.year', ['year' => $year]));
             }
 

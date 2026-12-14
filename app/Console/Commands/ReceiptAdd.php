@@ -34,7 +34,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * `--json`) and writes nothing without `--yes`. A preview the API refuses (no NBU rate for the date yet, a date ahead,
  * a declared quarter) exits 1 with its message, nothing written. `--json` prints the API's answer (the receipt) on one
  * line. A refusal exits 1 with the API's message on stderr; so does a write while the integration doesn't allow
- * changes.
+ * changes, and, before anything is read, a role that may not record receipts. A date after today is refused (the API
+ * would take a day ahead).
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -84,7 +85,8 @@ class ReceiptAdd extends TerminalCommand
     protected array $checked = [];
 
     /**
-     * Refuse an invoice named beside a client, contract or month, and a month, date or amount, which isn't one.
+     * Refuse an invoice named beside a client, contract or month, a month, date or amount, which isn't one, and a
+     * date after today.
      *
      * @return void
      * @throws TerminalException
@@ -104,6 +106,7 @@ class ReceiptAdd extends TerminalCommand
 
         if ($option('date') !== '') {
             $this->checked['date'] = NewReceipt::dateOf($option('date')) ?? throw new TerminalException(trans('terminal.errors.date', ['date' => $option('date'), 'format' => trans('terminal.date_hint')]));
+            NewReceipt::assertNotFuture($this->checked['date'], $option('date'));
         }
 
         if ($option('amount') !== '') {
@@ -125,6 +128,7 @@ class ReceiptAdd extends TerminalCommand
             throw new TerminalException(trans('terminal.errors.read_only'));
         }
 
+        $session->mayWrite('create', Payment::class, 'receipt');
         $receipts = new NewReceipt($session, $session->profile($this->option('profile')));
         $given = $this->given($receipts);
 

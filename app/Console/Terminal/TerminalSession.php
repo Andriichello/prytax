@@ -318,7 +318,8 @@ class TerminalSession
     /**
      * Read an invoice's PDF through the app's own API (`GET profiles/{profile}/invoices/{id}/pdf`), as its page
      * downloads it: its primary document, or the generated PDF, which the API renders again from the snapshot when its
-     * file is missing (that file stays stored; its row is rolled back with the read). Changes aren't needed for it.
+     * file is missing. Not rolled back, as the web app's GET isn't: a PDF rendered again stays attached to the invoice,
+     * so the next read finds it rather than rendering (and storing) another file. Changes aren't needed for it.
      *
      * @param int $profile
      * @param int $invoice
@@ -328,7 +329,9 @@ class TerminalSession
      */
     public function invoicePdf(int $profile, int $invoice): ApiAnswer
     {
-        return $this->apiRead("profiles/$profile/invoices/$invoice/pdf");
+        $path = $this->apiPath("profiles/$profile/invoices/$invoice/pdf");
+
+        return CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, 'GET', $path));
     }
 
     /**

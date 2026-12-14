@@ -154,7 +154,7 @@ final class Style
      * the following lines indented. It never breaks before a number (an amount grouped by spaces and `до 09.11.2026`
      * stay whole), after a dash (`– III кв.`) or at a no-break space (U+00A0, written as a space); it breaks first at a
      * ` · ` (where what follows, up to the next one, doesn't fit beside it), leaving it out. A word wider than a line
-     * stays whole (and is cut by the frame).
+     * (a file's path) is broken across lines, after a `/` where it has one, else where the line ends: never cut.
      *
      * @param list<array{0: string, 1?: string|null}> $parts Each text and its style: `bold`, `dim`, a colour's role or null.
      * @param int $width
@@ -200,6 +200,38 @@ final class Style
         foreach ($units as $index => $unit) {
             $room = $lines === [] ? $width : $width - $indent;
 
+            // A word wider than a line of its own: broken, beside what is on the line where enough room is left
+            if (!$unit['separator'] && count($unit['pieces']) === 1 && $unit['cells'] > max(1, $width - $indent)) {
+                [$rest, $role] = $unit['pieces'][0];
+
+                while ($rest !== '') {
+                    $room = $lines === [] ? $width : $width - $indent;
+                    $free = $current === [] ? $room : $room - $used - 1;
+
+                    if (Cells::width($rest) <= $free) {
+                        $used += ($current === [] ? 0 : 1) + Cells::width($rest);
+                        $current[] = ['pieces' => [[$rest, $role]], 'cells' => Cells::width($rest), 'separator' => false];
+
+                        break;
+                    }
+
+                    if ($free < min(12, $room) && $current !== []) {
+                        $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
+                        [$current, $used] = [[], 0];
+
+                        continue;
+                    }
+
+                    $head = self::headOf($rest, max(1, $free));
+                    $current[] = ['pieces' => [[$head, $role]], 'cells' => Cells::width($head), 'separator' => false];
+                    $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
+                    [$current, $used] = [[], 0];
+                    $rest = mb_substr($rest, mb_strlen($head));
+                }
+
+                continue;
+            }
+
             if ($unit['separator']) {
                 $segment = [];
 
@@ -236,6 +268,35 @@ final class Style
         }
 
         return $lines;
+    }
+
+    /**
+     * Get the head of a word that fits the width: up to its last `/` within it, where there is one; else as much as
+     * fits.
+     *
+     * @param string $word Plain text, wider than the width.
+     * @param int $width
+     *
+     * @return string
+     */
+    protected static function headOf(string $word, int $width): string
+    {
+        $head = '';
+        $slash = '';
+
+        foreach (mb_str_split($word) as $character) {
+            if (Cells::width($head . $character) > $width) {
+                break;
+            }
+
+            $head .= $character;
+
+            if ($character === '/' && mb_strlen($head) < mb_strlen($word)) {
+                $slash = $head;
+            }
+        }
+
+        return $slash !== '' ? $slash : ($head === '' ? mb_substr($word, 0, 1) : $head);
     }
 
     /**

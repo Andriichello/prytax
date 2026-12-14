@@ -54,7 +54,7 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
     /**
      * Get a ФОП's overview, at the start and on each reload, after reading the integration afresh (a `SessionEnded`
      * once it's turned off meanwhile), with whether the user's role may record a receipt (`can_receive`), which `+`
-     * asks.
+     * asks, and the role's name (`role`), which the app names where the role refuses a write.
      *
      * @param int $profile
      *
@@ -66,10 +66,13 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
         $this->session->refresh();
         $this->profiles = null;
 
-        return $this->session->read($this->model($profile), fn (Profile $model) => [
-            ...app(OverviewData::class)->make($model),
-            'can_receive' => (bool) Auth::user()?->can('create', Payment::class),
-        ]);
+        return [
+            ...$this->session->read($this->model($profile), fn (Profile $model) => [
+                ...app(OverviewData::class)->make($model),
+                'can_receive' => (bool) Auth::user()?->can('create', Payment::class),
+            ]),
+            'role' => $this->session->role(),
+        ];
     }
 
     /**

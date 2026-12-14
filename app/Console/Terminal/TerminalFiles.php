@@ -45,6 +45,14 @@ final class TerminalFiles
     protected const int LONGEST_NAME = 255;
 
     /**
+     * The folder the command runs in, when the last file saved went into `storage/app/terminal/saved/` because that
+     * folder can't be written (so the message says why); else null.
+     *
+     * @var string|null
+     */
+    public ?string $fellBack = null;
+
+    /**
      * TerminalFiles constructor.
      *
      * @param array<string, string|false> $env The environment (`PRYTAX_TERMINAL_HANDOVER`, `PRYTAX_TERMINAL_RUN`,
@@ -94,7 +102,8 @@ final class TerminalFiles
     /**
      * Save the file under its name, never over another, and get its full path: where `$output` says (a folder, or a
      * file's path, which must not exist yet), else into the run's outbox when the launcher takes the files over, else
-     * into the folder the command runs in when it can be written, else into `storage/app/terminal/saved/`.
+     * into the folder the command runs in when it can be written, else into `storage/app/terminal/saved/` (`fellBack`
+     * then names the folder that couldn't be written).
      *
      * @param string $name The file's name, as `nameOf()` cleans it.
      * @param string $bytes
@@ -106,6 +115,7 @@ final class TerminalFiles
     public function save(string $name, string $bytes, ?string $output = null): string
     {
         $output = $output === null ? '' : trim($output);
+        $this->fellBack = null;
 
         if ($output !== '') {
             $output = $this->absolute($output);
@@ -121,7 +131,10 @@ final class TerminalFiles
             return $this->writeNew($this->directory, $name, $bytes);
         }
 
-        return $this->writeNew($this->folder("$this->storage/saved"), $name, $bytes);
+        $path = $this->writeNew($this->folder("$this->storage/saved"), $name, $bytes);
+        $this->fellBack = $this->directory;
+
+        return $path;
     }
 
     /**

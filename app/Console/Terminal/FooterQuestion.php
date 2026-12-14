@@ -12,11 +12,12 @@ use Throwable;
  *
  * One question the full-screen app asks on its footer line before a write (R4): yes or no, or a date with one filled
  * in (today), typed in the ФОП's date format as the screens show dates (`terminal.date_format`). `Enter` or `y` does
- * it, `Esc`, `n` or Ctrl+C leaves it; a date takes digits and separators, Backspace takes the last one back, Ctrl+U
- * clears it, and one that isn't a date is refused in place (the footer says how to type it, the typing kept). The
+ * it, `Esc`, `n` or Ctrl+C leaves it; a write that can't be taken back (the declaration submitted) is done only by
+ * `y`, and Enter then says so. A date takes digits and separators, Backspace takes the last one back, Ctrl+U clears
+ * it, and one that isn't a date, or is after today, is refused in place (the footer says why, the typing kept). The
  * line drops its keys' words, then the keys, where it doesn't fit; a question wider than the line (a summary of many
- * lines paid) wraps onto up to four lines, the date and the keys after its last; nothing but an absurdly long
- * question is cut.
+ * lines paid) wraps onto up to four lines (more where the app gives them), the date and the keys after its last;
+ * nothing but an absurdly long question is cut.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -58,8 +59,9 @@ final class FooterQuestion
      * @param string $text The question, naming what it changes, such as «Заморозити чернетку наст. BL-2026-11-30-14?».
      * @param Closure(string|null): void $then What a yes does, given the date (`Y-m-d`) of a date's question.
      * @param string|null $date The date filled in (`Y-m-d`), for a date's question.
+     * @param bool $yesOnly Whether only `y` does it (not Enter): a write that can't be taken back.
      */
-    public function __construct(public readonly string $kind, public readonly string $text, public readonly Closure $then, ?string $date = null)
+    public function __construct(public readonly string $kind, public readonly string $text, public readonly Closure $then, ?string $date = null, public readonly bool $yesOnly = false)
     {
         $this->input = $date === null ? '' : CarbonImmutable::parse($date)->format(trans('terminal.date_format'));
     }
@@ -78,17 +80,18 @@ final class FooterQuestion
     }
 
     /**
-     * Ask a date, with one filled in.
+     * Ask a date, with one filled in: no later than today.
      *
      * @param string $text
      * @param string $date `Y-m-d`.
      * @param Closure(string|null): void $then
+     * @param bool $yesOnly Whether only `y` does it (not Enter): a write that can't be taken back.
      *
      * @return self
      */
-    public static function date(string $text, string $date, Closure $then): self
+    public static function date(string $text, string $date, Closure $then, bool $yesOnly = false): self
     {
-        return new self(self::Date, $text, $then, $date);
+        return new self(self::Date, $text, $then, $date, $yesOnly);
     }
 
     /**
@@ -108,6 +111,12 @@ final class FooterQuestion
         }
 
         if (in_array($key, [Key::ENTER, "\r", 'y', 'Y'], true)) {
+            if ($this->yesOnly && !in_array($key, ['y', 'Y'], true)) {
+                $this->error = trans('terminal.app.ask.press_y');
+
+                return null;
+            }
+
             if ($this->kind === self::Confirm) {
                 return ['yes', null];
             }
@@ -116,6 +125,14 @@ final class FooterQuestion
 
             if ($date === null) {
                 $this->error = trans('terminal.app.ask.bad_date', ['format' => trans('terminal.date_hint')]);
+
+                return null;
+            }
+
+            $today = CarbonImmutable::today();
+
+            if ($date > $today->toDateString()) {
+                $this->error = trans('terminal.app.ask.future', ['today' => $today->format(trans('terminal.date_format'))]);
 
                 return null;
             }
@@ -167,17 +184,19 @@ final class FooterQuestion
 
     /**
      * Get the footer's line: the question (and the date typed, with a cursor), or why the date was refused, then the
-     * keys; at most the width. Where the question doesn't fit on one line, its lines, joined by a newline: the text
-     * wrapped at words onto up to four lines (the fourth cut, only where it is longer still), the date typed and the
-     * keys, where they fit, after the last.
+     * keys (`y` for Enter where only `y` does it); at most the width. Where the question doesn't fit on one line, its
+     * lines, joined by a newline: the text wrapped at words onto up to `$lines` lines (the last cut, only where it is
+     * longer still), the date typed and the keys, where they fit, after the last.
      *
      * @param int $width
      * @param Style $style
+     * @param int $lines The most lines it may take, at least 4.
      *
      * @return string
      */
-    public function line(int $width, Style $style): string
+    public function line(int $width, Style $style, int $lines = 4): string
     {
+        $most = max(4, $lines);
         $mark = $this->error === null ? $style->accent('?') : $style->color('!', 'danger');
         $text = $this->error ?? $this->text;
         $input = $this->kind === self::Date ? ' ' . $style->bold($this->input) . $style->selected(' ') : '';
@@ -187,9 +206,10 @@ final class FooterQuestion
 
         $yes = trans('terminal.app.keys.yes');
         $no = trans('terminal.app.keys.no');
+        $enter = $this->yesOnly ? 'y' : 'enter';
         $variants = [
-            $style->bold('enter') . ' ' . $style->dim($yes) . '  ' . $style->bold('esc') . ' ' . $style->dim($no),
-            $style->bold('enter') . '/' . $style->bold('esc'),
+            $style->bold($enter) . ' ' . $style->dim($yes) . '  ' . $style->bold('esc') . ' ' . $style->dim($no),
+            $style->bold($enter) . '/' . $style->bold('esc'),
             '',
         ];
 
@@ -203,15 +223,15 @@ final class FooterQuestion
 
         $lines = $style->flow([[$text, $this->error === null ? 'bold' : null]], max(1, $width - 2), 0);
 
-        if (count($lines) > 4) {
-            $lines = [...array_slice($lines, 0, 3), $style->truncate(implode(' ', array_slice($lines, 3)), $width - 2)];
+        if (count($lines) > $most) {
+            $lines = [...array_slice($lines, 0, $most - 1), $style->truncate(implode(' ', array_slice($lines, $most - 1)), $width - 2)];
         }
 
         $last = array_key_last($lines);
 
         if (Cells::width($lines[$last] . $input) <= $width - 2) {
             $lines[$last] .= $input;
-        } elseif (count($lines) === 4) {
+        } elseif (count($lines) === $most) {
             $lines[$last] = $style->truncate($lines[$last], max(1, $width - 2 - Cells::width($input))) . $input;
         } else {
             $lines[] = ltrim($input);

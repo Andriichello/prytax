@@ -27,20 +27,23 @@ use Throwable;
  * invoice's status keys (`z` freeze, `Z` unfreeze, `s` sent, `x` cancel, Backspace/Delete a draft, only those its
  * status allows) ask one question on the footer (`FooterQuestion`: yes or no, or a date), and `n` on the list asks a
  * new invoice's form with Laravel Prompts on the normal screen (`inForm()`: the full screen left and taken back, the
- * tty's mode, the cursor and the size as they were, Ctrl+C and Esc cancelling the form only, the terminal's liveness
- * not watched meanwhile). `p` on an invoice with something left to pay asks a receipt's form of it, and `+` on the
+ * tty's mode, the cursor and the size as they were, the Ctrl+C key and Esc cancelling the form only while a SIGINT
+ * signal ends the app as SIGTERM does, the form drawn in the app's colours and glyphs, the terminal's liveness not
+ * watched meanwhile). `p` on an invoice with something left to pay asks a receipt's form of it, and `+` on the
  * overview, a quarter or the list one without an invoice (`NewReceiptForm`: the API's preview, the NBU rate, the UAH
  * amount, ЄП and ВЗ, before the question), after which everything is read again (the overview, the quarters, the list,
  * the invoice) and an invoice the receipt pays is marked paid. A write's refusal is one line on the footer; after a
  * write the list and the invoice are read again. Without changes allowed the write keys are left out of the footer,
- * and pressing one says where an owner allows them.
+ * and pressing one says where an owner allows them; a key the status allows but the role doesn't says so, naming the
+ * role. While the window is too small to draw, only quitting does anything.
  *
  * A quarter's tax lines (the tax ledger's) have a cursor of their own, moved by Tab and Shift+Tab (the arrows still
  * scroll the receipts, or the whole body where it scrolls as one, as before): `p` marks the cursor's line paid (an
  * unpaid one, or a sent payment; a date, today filled in, and the account taxes are paid from, chosen on a form only
  * where several are listed and none is primary), `u` undoes its payment (asked), `P` marks every unpaid line of the
- * quarter paid after a summary (how many, the sums per tax), stopping at the first refusal, and `D` marks the
- * declaration submitted (a date; the question says the quarter then locks); `P` and `D` on one quarter only, a range
+ * quarter paid after a summary (how many, the sums per tax, the sent payments it leaves out), stopping at the first
+ * refusal, then says what is still to pay, and `D` marks the declaration submitted (a date; the question says the
+ * quarter then locks and the mark can't be taken back, and only `y` does it); `P` and `D` on one quarter only, a range
  * says to open one. Each shows only where it can work (the line, the role's abilities, the quarter's status); after
  * each everything is read again (`QuarterTaxes`).
  *
@@ -49,7 +52,8 @@ use Throwable;
  * **hands over**: it keeps where it is (`place()`) beside the outbox and ends with exit code 75, restoring the terminal
  * as a quit does, so that the launcher moves the file into the folder it was started from and starts the app again
  * with `--resume`, which comes back to the same place and says what was saved on the footer; run any other way, into
- * the folder it runs in (or `storage/app/terminal/saved/`), said with its full path on the footer. A draft has no PDF:
+ * the folder it runs in (or `storage/app/terminal/saved/`, saying the folder can't be written), said with its full
+ * path on the footer, broken at its `/`, never cut. A draft has no PDF:
  * `d` says to freeze it first.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -556,6 +560,17 @@ class TerminalApp
      */
     public function handle(string $key): void
     {
+        $isQuit = in_array($key, ['q', 'Q', Key::CTRL_C, Key::CTRL_D], true);
+
+        // Too small to draw, nothing is seen: only quitting does anything (a resize is measured on its own)
+        if (Frame::isTooSmall(...$this->size)) {
+            if ($isQuit) {
+                $this->quit();
+            }
+
+            return;
+        }
+
         $this->message = $this->notice = null;
 
         if ($this->question !== null) {
@@ -564,7 +579,7 @@ class TerminalApp
             return;
         }
 
-        if (in_array($key, ['q', 'Q', Key::CTRL_C, Key::CTRL_D], true)) {
+        if ($isQuit) {
             $this->quit();
 
             return;
@@ -746,7 +761,7 @@ class TerminalApp
         }
 
         $width = $cols - 2;
-        $footer = $this->footer($width);
+        $footer = $this->footer($width, self::footerLines($rows));
         // A message wider than the footer wraps onto up to four lines, which the body gives up
         $height = Frame::bodyHeight($rows) - ($footer === null ? 0 : substr_count($footer, "\n"));
         $profile = $this->overview['profile'] ?? $this->invoices['profile'] ?? null;
@@ -778,17 +793,32 @@ class TerminalApp
     }
 
     /**
+     * Get the most lines the footer's own lines may take in a window of the rows: four, or more where the body keeps
+     * at least five lines beside them (a long question or a file's path, which is never cut).
+     *
+     * @param int $rows
+     *
+     * @return int
+     */
+    public static function footerLines(int $rows): int
+    {
+        return max(4, Frame::bodyHeight($rows) - 4);
+    }
+
+    /**
      * Get the footer's own lines, joined by a newline: the question asked, or a message (why something failed, what a
-     * write did) wrapped onto up to four lines; or null for the screen's keys.
+     * write did; a path broken at its `/` where it is wider than a line) wrapped onto up to the lines given; or null
+     * for the screen's keys.
      *
      * @param int $width
+     * @param int $most The most lines it may take.
      *
      * @return string|null
      */
-    protected function footer(int $width): ?string
+    protected function footer(int $width, int $most = 4): ?string
     {
         if ($this->question !== null) {
-            return $this->question->line($width, $this->style);
+            return $this->question->line($width, $this->style, $most);
         }
 
         if ($this->message === null && $this->notice === null) {
@@ -798,8 +828,8 @@ class TerminalApp
         $mark = $this->message !== null ? $this->style->color('!', 'danger') : $this->style->color($this->style->glyphs->dot, 'success');
         $lines = $this->style->flow([[(string) ($this->message ?? $this->notice)]], max(1, $width - 2), 0);
 
-        if (count($lines) > 4) {
-            $lines = [...array_slice($lines, 0, 3), $this->style->truncate(implode(' ', array_slice($lines, 3)), $width - 2)];
+        if (count($lines) > $most) {
+            $lines = [...array_slice($lines, 0, $most - 1), $this->style->truncate(implode(' ', array_slice($lines, $most - 1)), $width - 2)];
         }
 
         return implode("\n", array_map(fn (string $line, int $index) => ($index === 0 ? $mark : ' ') . ' ' . $line, $lines, array_keys($lines)));
@@ -1660,7 +1690,16 @@ class TerminalApp
         $action = array_find_key(self::ACTION_KEYS, fn (array $pressed) => in_array($key, $pressed, true));
         $invoice = $this->invoiceDetails[(int) $this->invoice] ?? null;
 
-        if ($action === null || $invoice === null || !in_array($action, $invoice['actions'], true)) {
+        if ($action === null || $invoice === null) {
+            return;
+        }
+
+        if (!in_array($action, $invoice['actions'], true)) {
+            // The status allows it, the role doesn't: said, as `n`, `p` and `+` say it
+            if (in_array($action, $invoice['status_actions'] ?? [], true) && $this->writes()) {
+                $this->message = $this->roleRefuses($action === 'receipt' ? 'receipt' : 'change_invoice');
+            }
+
             return;
         }
 
@@ -1677,7 +1716,11 @@ class TerminalApp
         }
 
         $text = InvoiceText::of($invoice['profile']);
-        $name = trans($invoice['status'] === 'draft' ? 'terminal.app.ask.draft' : 'terminal.app.ask.invoice', ['number' => $text->fullNumber($invoice)]);
+        $name = trans(match (true) {
+            $invoice['status'] !== 'draft' => 'terminal.app.ask.invoice',
+            $invoice['is_preview'] && $invoice['number'] !== null => 'terminal.app.ask.draft_next',
+            default => 'terminal.app.ask.draft',
+        }, ['number' => $text->number($invoice)]);
         $question = trans("terminal.app.ask.$action", ['invoice' => $name]);
         $path = "profiles/$this->profile/invoices/{$invoice['id']}";
         $then = fn (?string $date) => $this->writeAction($action, $invoice, match ($action) {
@@ -1793,7 +1836,7 @@ class TerminalApp
         }
 
         if (!($this->invoices['can_create'] ?? false)) {
-            $this->message = trans('terminal.app.cant_create');
+            $this->message = $this->roleRefuses('create_invoice');
 
             return;
         }
@@ -1821,7 +1864,7 @@ class TerminalApp
         $this->invoice = (int) $data['id'];
         $this->filter = in_array('draft', InvoicesData::FILTERS[$this->filter], true) ? $this->filter : 'all';
         $this->afterWrite();
-        $this->notice = trans('terminal.app.done.created', ['number' => trans('terminal.invoices.next', ['number' => $data['number_preview'] ?? trans('terminal.invoices.no_number')])]);
+        $this->notice = trans('terminal.app.done.created', ['number' => InvoiceText::draftNumber($data['number_preview'] ?? null)]);
     }
 
     /**
@@ -1849,7 +1892,7 @@ class TerminalApp
         }
 
         if ($invoice === null && !($this->overview['can_receive'] ?? false)) {
-            $this->message = trans('terminal.app.cant_receive');
+            $this->message = $this->roleRefuses('receipt');
 
             return;
         }
@@ -2032,7 +2075,7 @@ class TerminalApp
         $isSent = $line['status'] === 'sent';
 
         if (!($quarter['can'][$isSent ? 'confirm' : 'pay'] ?? false)) {
-            $this->message = trans('terminal.taxes.cant_pay');
+            $this->message = $this->roleRefuses('tax_pay');
 
             return;
         }
@@ -2086,7 +2129,7 @@ class TerminalApp
         }
 
         if (!($quarter['can']['pay'] ?? false)) {
-            $this->message = trans('terminal.taxes.cant_pay');
+            $this->message = $this->roleRefuses('tax_pay');
 
             return;
         }
@@ -2104,26 +2147,27 @@ class TerminalApp
             return;
         }
 
-        $this->question = FooterQuestion::date(QuarterTaxes::payAllQuestion($quarter, $lines, $account, $text), (string) $quarter['today'], function (?string $date) use ($taxes, $lines, $account, $text) {
+        $this->question = FooterQuestion::date(QuarterTaxes::payAllQuestion($quarter, $lines, $account, $text), (string) $quarter['today'], function (?string $date) use ($taxes, $lines, $account, $text, $quarter) {
             // Many requests take a moment
             $this->notice = trans('terminal.taxes.writing', ['count' => count($lines)]);
             $this->draw();
             $this->notice = null;
             $done = $taxes->payAll($lines, (string) $date, $account);
             $this->reload();
+            $left = $this->stillToPay($taxes, $quarter);
 
             if ($done['refused'] === null) {
-                $this->notice = trans('terminal.taxes.paid_all', ['count' => count($lines), 'totals' => QuarterTaxes::totals($lines, $text), 'date' => $text->date($date)]);
+                $this->notice = trim(trans('terminal.taxes.paid_all', ['count' => count($lines), 'totals' => QuarterTaxes::totals($lines, $text), 'date' => $text->date($date)]) . ' ' . $left);
 
                 return;
             }
 
-            $this->message = trans('terminal.taxes.paid_some', [
+            $this->message = trim(trans('terminal.taxes.paid_some', [
                 'done' => count($done['recorded']),
                 'count' => count($lines),
                 'line' => QuarterTaxes::describe($done['refused']['line'], $text, $this->style),
                 'message' => $done['refused']['message'],
-            ]);
+            ]) . ' ' . $left);
         });
     }
 
@@ -2149,7 +2193,7 @@ class TerminalApp
         }
 
         if (!($quarter['can']['undo'] ?? false)) {
-            $this->message = trans('terminal.taxes.cant_undo');
+            $this->message = $this->roleRefuses('tax_undo');
 
             return;
         }
@@ -2199,7 +2243,7 @@ class TerminalApp
         }
 
         if (!($quarter['can']['file'] ?? false)) {
-            $this->message = trans('terminal.taxes.cant_file');
+            $this->message = $this->roleRefuses('declaration');
 
             return;
         }
@@ -2216,10 +2260,12 @@ class TerminalApp
 
         $name = $text->quarter((int) $quarter['quarter'], (int) $quarter['year']);
 
+        // It can't be taken back: only `y` does it
         $this->question = FooterQuestion::date(
             QuarterTaxes::fileQuestion($quarter, $text),
             (string) $quarter['today'],
             fn (?string $date) => $this->taxWrite(fn () => $taxes->file($quarter, (string) $date), trans('terminal.taxes.filed', ['quarter' => $name, 'date' => $text->date($date)])),
+            true,
         );
     }
 
@@ -2344,15 +2390,54 @@ class TerminalApp
             return;
         }
 
-        $this->notice = trans('terminal.pdf.saved', ['path' => $path]);
+        $this->notice = $this->files->fellBack === null
+            ? trans('terminal.pdf.saved', ['path' => $path])
+            : trans('terminal.pdf.saved_fallback', ['folder' => $this->files->fellBack, 'path' => $path]);
+    }
+
+    /**
+     * Say that the terminal user's role doesn't allow a write, naming the role as the overview read it.
+     *
+     * @param string $what As `TerminalText::roleRefuses()` takes it.
+     *
+     * @return string
+     */
+    protected function roleRefuses(string $what): string
+    {
+        return TerminalText::roleRefuses($what, is_string($this->overview['role'] ?? null) ? $this->overview['role'] : null);
+    }
+
+    /**
+     * Say what is still to pay for the quarter after its taxes were paid, read afresh; nothing where it can't be read.
+     *
+     * @param QuarterTaxes $taxes
+     * @param array<string, mixed> $quarter The quarter as it was before.
+     *
+     * @return string
+     * @throws SessionEnded
+     */
+    protected function stillToPay(QuarterTaxes $taxes, array $quarter): string
+    {
+        try {
+            $after = $taxes->quarter((int) $quarter['year'], (int) $quarter['quarter']);
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException) {
+            return '';
+        }
+
+        return QuarterTaxes::stillToPay($after, TerminalText::of($after['profile']));
     }
 
     /**
      * Leave the full screen for a form of Laravel Prompts on the normal screen, and take it back after, however the
-     * form ends (finished, cancelled, refused, the terminal gone): the tty in its mode before the app for the form,
-     * Ctrl+C a key there (cancelling the form only, never a signal that ends the app), the terminal's liveness not
-     * watched meanwhile and counted from the return; then the app's tty mode, the alternate screen, the cursor hidden,
-     * the line wrap off, the size measured anew (a resize meanwhile) and the whole frame drawn.
+     * form ends (finished, cancelled, refused, the terminal gone, the app ending): the tty in its mode before the app
+     * for the form but for its signals' keys (`-isig`, between the prompts too), so the Ctrl+C key is a byte, which
+     * cancels the form only, while a SIGINT signal (as SIGTERM and SIGHUP) still ends the app: the form is cancelled at
+     * once, nothing written, and the app quits with 130. The form is drawn in the app's colour depth and glyphs
+     * (`FormOutput`: no colour as the app has none, ASCII with `--ascii`). The terminal's liveness isn't watched
+     * meanwhile and is counted from the return; then the app's tty mode, the alternate screen, the cursor hidden, the
+     * line wrap off, the size measured anew (a resize meanwhile) and the whole frame drawn.
      *
      * @template TResult
      *
@@ -2364,17 +2449,22 @@ class TerminalApp
     protected function inForm(Closure $form): mixed
     {
         $terminal = $this->terminal instanceof AppTerminal ? $this->terminal : null;
-        $signals = $terminal !== null && function_exists('pcntl_signal');
         $this->write("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l");
         $this->terminal->restoreTty();
-        $terminal?->pause();
 
-        if ($signals) {
-            pcntl_signal(SIGINT, SIG_IGN);
+        // Ctrl+C typed is a key for the whole form (`FormTerminal` keeps it so between the prompts), never a SIGINT
+        if ($terminal !== null) {
+            try {
+                $terminal->setTty('-isig');
+            } catch (Throwable) {
+                // The terminal is gone: the form's first read cancels it
+            }
         }
 
+        $terminal?->pause();
+
         try {
-            return FormPrompts::run($form, $this->terminal, fn () => $this->quitting);
+            return FormPrompts::run($form, $this->terminal, fn () => $this->quitting, $this->style->theme->depth !== Theme::NoColor, $this->style->glyphs->ascii);
         } finally {
             // A prompt cancelled by an exception may still be held: its destructor restores the tty, so it goes first
             gc_collect_cycles();
@@ -2386,11 +2476,6 @@ class TerminalApp
             }
 
             $terminal?->resume();
-
-            if ($signals) {
-                pcntl_signal(SIGINT, fn () => $this->quit(130));
-            }
-
             $this->write("\e[?1049h\e[?25l\e[?7l\e[2J");
             $this->measure();
             $this->resized = false;

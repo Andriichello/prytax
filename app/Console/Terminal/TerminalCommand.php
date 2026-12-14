@@ -15,8 +15,8 @@ use function Laravel\Prompts\select;
  *
  * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language, the session through
  * the terminal's integration as its acting user (chosen with a select on a terminal, when several organizations have
- * it on), the run recorded on the integration, the read authorized, the output as one line of JSON, and the errors,
- * which say what to do, on stderr with a failure.
+ * it on), the run recorded on the integration, the read authorized, the output as one line of JSON, a file saved for
+ * the person (`saveFile()`), and the errors, which say what to do, on stderr with a failure.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -86,7 +86,7 @@ abstract class TerminalCommand extends Command
     protected function isOnTerminal(): bool
     {
         return $this->input->isInteractive()
-            && !$this->option('json')
+            && !($this->hasOption('json') && $this->option('json'))
             && defined('STDIN') && defined('STDOUT')
             && stream_isatty(STDIN) && stream_isatty(STDOUT);
     }
@@ -115,6 +115,31 @@ abstract class TerminalCommand extends Command
     protected function printJson(array $data): void
     {
         $this->output->writeln(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
+    }
+
+    /**
+     * Save a file for the person (R5, `TerminalFiles`) under its name, never over another, and get its full path: where
+     * `$output` says, else into the run's outbox when the launcher takes the files over (which then says where it
+     * saved it), else into the folder the command runs in (or `storage/app/terminal/saved/`). Where it was written is
+     * said on stderr (stdout may be JSON), unless the launcher says it.
+     *
+     * @param string $name
+     * @param string $bytes
+     * @param string|null $output
+     *
+     * @return string
+     * @throws TerminalException When it can't be written.
+     */
+    protected function saveFile(string $name, string $bytes, ?string $output = null): string
+    {
+        $files = TerminalFiles::fromEnvironment(getenv());
+        $path = $files->save($name, $bytes, $output);
+
+        if (trim((string) $output) !== '' || !$files->handsOver()) {
+            $this->output->getErrorStyle()->writeln(trans('terminal.pdf.saved', ['path' => $path]), OutputInterface::OUTPUT_RAW);
+        }
+
+        return $path;
     }
 
     /**

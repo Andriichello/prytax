@@ -11,12 +11,13 @@ use PryTax\Models\Profile;
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
  * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview and each
  * list of invoices. It writes through the session too: through the app's own API, in-process, only while the
- * integration allows changes (`TerminalSession::apiWrite()`), and a ФОП's new invoice (`NewInvoice`).
+ * integration allows changes (`TerminalSession::apiWrite()`), and a ФОП's new invoice (`NewInvoice`); and it reads an
+ * invoice's PDF through the API (`TerminalSession::invoicePdf()`), with or without changes allowed.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
-class SessionSource implements TerminalSource, TerminalWriter
+class SessionSource implements TerminalFileSource, TerminalSource, TerminalWriter
 {
     /**
      * The ФОП the user may see, once read.
@@ -107,6 +108,23 @@ class SessionSource implements TerminalSource, TerminalWriter
     public function invoice(int $profile, int $invoice): array
     {
         return $this->session->read($this->model($profile), fn (Profile $model) => app(InvoiceData::class)->make($model, $invoice));
+    }
+
+    /**
+     * Get an invoice's PDF through the API, after reading the integration afresh (a `SessionEnded` once it's turned off
+     * meanwhile); a read, so changes needn't be allowed.
+     *
+     * @param int $profile
+     * @param int $invoice
+     *
+     * @return ApiAnswer
+     * @throws TerminalException
+     */
+    public function invoicePdf(int $profile, int $invoice): ApiAnswer
+    {
+        $this->session->refresh();
+
+        return $this->session->invoicePdf($this->model($profile)->id, $invoice);
     }
 
     /**

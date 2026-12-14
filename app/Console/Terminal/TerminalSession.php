@@ -316,6 +316,22 @@ class TerminalSession
     }
 
     /**
+     * Read an invoice's PDF through the app's own API (`GET profiles/{profile}/invoices/{id}/pdf`), as its page
+     * downloads it: its primary document, or the generated PDF, which the API renders again from the snapshot when its
+     * file is missing (that file stays stored; its row is rolled back with the read). Changes aren't needed for it.
+     *
+     * @param int $profile
+     * @param int $invoice
+     *
+     * @return ApiAnswer A file's name, type and bytes, or a refusal (a draft's 404, a role's 403).
+     * @throws TerminalException When the integration doesn't allow the ФОП.
+     */
+    public function invoicePdf(int $profile, int $invoice): ApiAnswer
+    {
+        return $this->apiRead("profiles/$profile/invoices/$invoice/pdf");
+    }
+
+    /**
      * Write through the app's own API, in-process, as the user (a POST, PUT, PATCH or DELETE), so that validation,
      * policies, period locks, numbering and the audit are the API's, and get its answer (a refusal too: a 403, 409 or
      * 422, with its message). The integration is read afresh first: turned off, it ends the session; without changes

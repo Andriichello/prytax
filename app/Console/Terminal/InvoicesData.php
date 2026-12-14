@@ -136,6 +136,23 @@ class InvoicesData
     }
 
     /**
+     * Find the invoice of the list, which the words name: by its id (digits), or by its number in any case; of any
+     * status. As `--open=invoice:…` and `prytax:invoice:pdf` name one.
+     *
+     * @param array{years: list<array{invoices: list<array<string, mixed>>}>} $data
+     * @param string $named
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function find(array $data, string $named): ?array
+    {
+        $named = trim($named);
+
+        return array_find(self::shown($data, 'all'), fn (array $invoice) => (ctype_digit($named) && $invoice['id'] === (int) $named)
+            || ($named !== '' && mb_strtolower((string) $invoice['number']) === mb_strtolower($named)));
+    }
+
+    /**
      * Describe an invoice for the list: the resource's figures, the number Інвойси shows, what is left and since when
      * it is overdue, its items and its file name.
      *

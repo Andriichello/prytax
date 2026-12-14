@@ -183,6 +183,7 @@ return [
             'send' => 'sent',
             'cancel' => 'cancel',
             'delete' => 'delete',
+            'pdf' => 'PDF',
             'yes' => 'yes',
             'no' => 'no',
         ],
@@ -283,6 +284,7 @@ return [
             'send' => 'mark it as sent, with the date',
             'cancel' => 'cancel the invoice',
             'delete' => 'delete the draft',
+            'pdf' => 'save its PDF into the folder you started it from',
             'question' => 'A question on the footer',
             'answer_yes' => 'yes, do it',
             'answer_no' => 'no, leave it as it is',
@@ -333,6 +335,17 @@ return [
         'created' => 'Created the draft :number (#:id).',
         'frozen' => 'Frozen: :number.',
         'not_frozen' => 'The draft :number (#:id) is created, but not frozen: :message',
+    ],
+
+    'pdf' => [
+        'draft' => 'A draft has no PDF yet: freeze it first.',
+        'none' => 'The invoice has no PDF: upload it in the web app.',
+        'reading' => 'Reading the PDF…',
+        'saved' => 'Saved: :path',
+        'not_saved' => 'Couldn\'t write :path.',
+        'exists' => ':path exists already: name another file.',
+        'needs_freeze' => '--pdf saves a frozen invoice\'s PDF: add --freeze.',
+        'not_saved_after' => 'Frozen: :number, but its PDF isn\'t saved: :message',
     ],
 
     'errors' => [

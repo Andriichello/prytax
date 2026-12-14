@@ -3,6 +3,8 @@
 namespace PryTax\Console\Terminal;
 
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
+use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 
 /**
@@ -11,8 +13,9 @@ use PryTax\Models\Profile;
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
  * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview and each
  * list of invoices. It writes through the session too: through the app's own API, in-process, only while the
- * integration allows changes (`TerminalSession::apiWrite()`), and a ФОП's new invoice (`NewInvoice`); and it reads an
- * invoice's PDF through the API (`TerminalSession::invoicePdf()`), with or without changes allowed.
+ * integration allows changes (`TerminalSession::apiWrite()`), a ФОП's new invoice (`NewInvoice`) and new receipt
+ * (`NewReceipt`); and it reads an invoice's PDF through the API (`TerminalSession::invoicePdf()`), with or without
+ * changes allowed.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -50,7 +53,8 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
 
     /**
      * Get a ФОП's overview, at the start and on each reload, after reading the integration afresh (a `SessionEnded`
-     * once it's turned off meanwhile).
+     * once it's turned off meanwhile), with whether the user's role may record a receipt (`can_receive`), which `+`
+     * asks.
      *
      * @param int $profile
      *
@@ -62,7 +66,10 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
         $this->session->refresh();
         $this->profiles = null;
 
-        return $this->session->read($this->model($profile), fn (Profile $model) => app(OverviewData::class)->make($model));
+        return $this->session->read($this->model($profile), fn (Profile $model) => [
+            ...app(OverviewData::class)->make($model),
+            'can_receive' => (bool) Auth::user()?->can('create', Payment::class),
+        ]);
     }
 
     /**
@@ -163,6 +170,19 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
     public function newInvoice(int $profile): NewInvoice
     {
         return new NewInvoice($this->session, $this->model($profile));
+    }
+
+    /**
+     * Get the new receipt of a ФОП.
+     *
+     * @param int $profile
+     *
+     * @return NewReceipt
+     * @throws TerminalException
+     */
+    public function newReceipt(int $profile): NewReceipt
+    {
+        return new NewReceipt($this->session, $this->model($profile));
     }
 
     /**

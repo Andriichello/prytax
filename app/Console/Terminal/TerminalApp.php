@@ -28,9 +28,12 @@ use Throwable;
  * status allows) ask one question on the footer (`FooterQuestion`: yes or no, or a date), and `n` on the list asks a
  * new invoice's form with Laravel Prompts on the normal screen (`inForm()`: the full screen left and taken back, the
  * tty's mode, the cursor and the size as they were, Ctrl+C and Esc cancelling the form only, the terminal's liveness
- * not watched meanwhile). A write's refusal is one line on the footer; after a write the list and the invoice are
- * read again. Without changes allowed the write keys are left out of the footer, and pressing one says where an owner
- * allows them.
+ * not watched meanwhile). `p` on an invoice with something left to pay asks a receipt's form of it, and `+` on the
+ * overview, a quarter or the list one without an invoice (`NewReceiptForm`: the API's preview, the NBU rate, the UAH
+ * amount, ЄП and ВЗ, before the question), after which everything is read again (the overview, the quarters, the list,
+ * the invoice) and an invoice the receipt pays is marked paid. A write's refusal is one line on the footer; after a
+ * write the list and the invoice are read again. Without changes allowed the write keys are left out of the footer,
+ * and pressing one says where an owner allows them.
  *
  * `d` on a frozen invoice saves its PDF (R5), read through the source (`TerminalFileSource`), with or without changes
  * allowed, under the invoice's own file name (`TerminalFiles`): run by the launcher, into the run's outbox, and the app
@@ -388,6 +391,7 @@ class TerminalApp
         'freeze' => ['z'],
         'unfreeze' => ['Z'],
         'send' => ['s'],
+        'receipt' => ['p'],
         'cancel' => ['x'],
         'delete' => [Key::BACKSPACE, "\x08", Key::DELETE],
     ];
@@ -838,6 +842,7 @@ class TerminalApp
             $key === Key::ESCAPE => $this->anchor = null,
             in_array($key, [Key::ENTER, "\r", Key::RIGHT, Key::RIGHT_ARROW, 'l'], true) => $this->open(),
             $key === 'c' => $this->chart = $this->chart === 'quarters' ? 'years' : 'quarters',
+            $key === '+' => $this->newReceipt(),
             $key === 'f' && count($this->profiles) > 1 => $this->toPicker(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
@@ -868,6 +873,7 @@ class TerminalApp
             $key === Key::SHIFT_TAB => $this->cycleFilter(-1),
             in_array($key, [Key::ENTER, "\r", Key::RIGHT, Key::RIGHT_ARROW, 'l'], true) => $this->openInvoice(),
             $key === 'n' => $this->newInvoice(),
+            $key === '+' => $this->newReceipt(),
             $key === 'f' && count($this->profiles) > 1 => $this->toPicker(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
@@ -918,6 +924,7 @@ class TerminalApp
             Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->scroll = 0,
             Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->scroll = PHP_INT_MAX >> 1,
             in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h', Key::BACKSPACE], true) => $this->screen = self::Overview,
+            $key === '+' => $this->newReceipt(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
             default => null,
@@ -1472,12 +1479,13 @@ class TerminalApp
                 ['?', $key('help'), 7],
                 ['q', $key('quit'), 8],
             ])),
-            self::Quarter => [[$arrows, $key('scroll'), 5], ['esc', $key('back'), 9], ...$common],
+            self::Quarter => array_values(array_filter([[$arrows, $key('scroll'), 5], ['esc', $key('back'), 9], $this->receiptKey(), ...$common])),
             self::Invoices => array_values(array_filter([
                 [$arrows, $key('move'), 5],
                 ['tab', $key('filter'), 6],
                 InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter) !== [] ? ['enter', $key('open'), 9] : null,
                 $this->writes() && ($this->invoices['can_create'] ?? false) ? ['n', $key('new'), 6] : null,
+                $this->receiptKey(),
                 count($this->profiles) > 1 ? ['f', $key('profile'), 4] : null,
                 ...$common,
             ])),
@@ -1492,6 +1500,7 @@ class TerminalApp
                 [$arrows, $key('move'), 5],
                 ['J/K', $key('range'), 3],
                 ['enter', $key('open'), 9],
+                $this->receiptKey(),
                 $this->hasPanel ? ['c', $key('chart'), 1] : null,
                 count($this->profiles) > 1 ? ['f', $key('profile'), 4] : null,
                 ...$common,
@@ -1534,9 +1543,20 @@ class TerminalApp
     }
 
     /**
+     * Get the footer's key of a receipt without an invoice (`+`), while changes are allowed and the role may record
+     * one, or null.
+     *
+     * @return array{0: string, 1: string, 2: int}|null
+     */
+    protected function receiptKey(): ?array
+    {
+        return $this->writes() && ($this->overview['can_receive'] ?? false) ? ['+', trans('terminal.app.keys.receipt'), 6] : null;
+    }
+
+    /**
      * Ask, on the footer, the write the key stands for on the open invoice, where its status allows it: freeze,
-     * unfreeze, cancel, delete (yes or no) or sent (a date, today filled in); without changes allowed, say where an
-     * owner allows them instead.
+     * unfreeze, cancel, delete (yes or no) or sent (a date, today filled in), or a receipt's form (`newReceipt()`);
+     * without changes allowed, say where an owner allows them instead.
      *
      * @param string $key
      *
@@ -1553,6 +1573,12 @@ class TerminalApp
 
         if (!$this->writes()) {
             $this->message = trans('terminal.errors.read_only');
+
+            return;
+        }
+
+        if ($action === 'receipt') {
+            $this->newReceipt((int) $invoice['id']);
 
             return;
         }
@@ -1703,6 +1729,95 @@ class TerminalApp
         $this->filter = in_array('draft', InvoicesData::FILTERS[$this->filter], true) ? $this->filter : 'all';
         $this->afterWrite();
         $this->notice = trans('terminal.app.done.created', ['number' => trans('terminal.invoices.next', ['number' => $data['number_preview'] ?? trans('terminal.invoices.no_number')])]);
+    }
+
+    /**
+     * Ask a receipt's form (`NewReceiptForm`) on the normal screen: of the invoice (`p` on it), or without an invoice
+     * (`+` on the overview, a quarter or the list); then come back to the same place and read again everything the
+     * receipt changes (the overview, the quarters, the list, the invoice: its receipts, what is left, its status),
+     * saying what was recorded (and the invoice marked paid, where the receipt pays it); a refusal said, nothing said
+     * when it was cancelled. Without changes allowed, or a role that may record one, say so instead.
+     *
+     * @param int|null $invoice The invoice's id, or null for a receipt without an invoice.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function newReceipt(?int $invoice = null): void
+    {
+        if ($this->overview === null || $this->writer === null || $this->profile === null) {
+            return;
+        }
+
+        if (!$this->writes()) {
+            $this->message = trans('terminal.errors.read_only');
+
+            return;
+        }
+
+        if ($invoice === null && !($this->overview['can_receive'] ?? false)) {
+            $this->message = trans('terminal.app.cant_receive');
+
+            return;
+        }
+
+        try {
+            $receipts = $this->writer->newReceipt($this->profile);
+            $given = $invoice === null ? [] : ['invoice' => $receipts->invoice((string) $invoice)];
+            [, $answer] = $this->inForm(fn () => (new NewReceiptForm($receipts, $given))->run());
+        } catch (FormCancelled) {
+            return;
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        if (!$answer->ok()) {
+            $this->message = trans('terminal.app.refused', ['message' => NewInvoice::refusalOf($answer)]);
+
+            return;
+        }
+
+        $this->reload();
+        $this->receiptPaid($receipts, $answer);
+    }
+
+    /**
+     * Mark the invoice, which the recorded receipt pays in full, paid, and say on the footer what was recorded, and the
+     * invoice marked paid; or, where marking it is refused, that it isn't, and why.
+     *
+     * @param NewReceipt $receipts
+     * @param ApiAnswer $answer The recorded receipt's answer.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function receiptPaid(NewReceipt $receipts, ApiAnswer $answer): void
+    {
+        $receipt = (array) $answer->data();
+        $coverage = $answer->body['meta']['invoice'] ?? null;
+        $number = is_array($coverage) ? (string) ($coverage['number'] ?? $coverage['id']) : '';
+
+        try {
+            $paid = $receipts->markPaid($answer);
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = $receipts->recorded($receipt, null) . ' ' . trans('terminal.receipt.not_marked', ['number' => $number, 'message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        if ($paid !== null && !$paid->ok()) {
+            $this->message = $receipts->recorded($receipt, null) . ' ' . trans('terminal.receipt.not_marked', ['number' => $number, 'message' => NewInvoice::refusalOf($paid)]);
+
+            return;
+        }
+
+        $this->notice = $receipts->recorded($receipt, $paid === null ? null : $number);
     }
 
     /**

@@ -5,10 +5,11 @@ namespace PryTax\Console\Terminal;
 /**
  * Class HelpScreen.
  *
- * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices (a new one too), of an
- * invoice (its writes too), of the footer's question, of the ФОП picker (when there are several ФОП) and of every
- * screen, each with what it does, as `TerminalApp` handles them, and, while the integration allows no changes, that
- * they are off and where an owner allows them; scrolled where it is taller than the body.
+ * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices (a new one too), each
+ * with `+` for a receipt without an invoice, of an invoice (its writes too, a receipt of it), of the footer's
+ * question, of the ФОП picker (when there are several ФОП) and of every screen, each with what it does, as
+ * `TerminalApp` handles them, and, while the integration allows no changes, that they are off and where an owner
+ * allows them; scrolled where it is taller than the body.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -61,12 +62,14 @@ final class HelpScreen
                 ['Esc', $help('drop')],
                 ["Enter  $glyphs->right  l", $help('open')],
                 ['c', $help('chart')],
+                ['+', $help('receipt_without')],
                 $this->hasProfiles ? ['f', $help('profile')] : null,
             ])),
             'quarter' => [
                 ["$arrows  k/j  PgUp/PgDn  Space", $help('scroll')],
                 ['Home/End  g/G', $help('receipts_ends')],
                 ["Esc  $glyphs->left  h  Backspace", $help('back')],
+                ['+', $help('receipt_without')],
             ],
             'invoices' => [
                 ["$arrows  k/j  PgUp/PgDn", $help('invoice_move')],
@@ -74,6 +77,7 @@ final class HelpScreen
                 ['Tab  Shift+Tab', $help('filter')],
                 ["Enter  $glyphs->right  l", $help('invoice_open')],
                 ['n', $help('new')],
+                ['+', $help('receipt_without')],
             ],
             'invoice' => [
                 ["$arrows  k/j  PgUp/PgDn  Space", $help('invoice_scroll')],
@@ -82,6 +86,7 @@ final class HelpScreen
                 ['z', $help('freeze')],
                 ['Z', $help('unfreeze')],
                 ['s', $help('send')],
+                ['p', $help('receipt')],
                 ['x', $help('cancel')],
                 ['Backspace  Delete', $help('delete')],
                 ['d', $help('pdf')],

@@ -12,15 +12,20 @@ use function Laravel\Prompts\warning;
 /**
  * Class NewInvoiceForm.
  *
- * The form of a new invoice (R4, design §4), asked with Laravel Prompts on the normal screen, by the full-screen app's
- * `n` and by `prytax:invoice:new` on a terminal: the client (a search in a long list, a select in a short one, skipped
- * when there is one; one the terminal can't invoice refused as soon as it is chosen), its contract (skipped when there
- * is one), the month (the one before today's; from the contract's start to twelve months ahead, refused in place
- * otherwise), then the hours at the contract's rate for the month, or the amount where it gives none; then the summary (`NewInvoice::summary()`:
- * the number the freeze would give, the total, the due date, the account) and the question. What the options give is
- * not asked. A 422 of the API puts its messages under the fields they belong to (the rest above the summary) and asks
- * the form again with what was typed; any other answer is the caller's. Every text fits the width: labels are short,
- * the summary and long messages are wrapped.
+ * The form of a new invoice (R4, design §4, fix plan 1 session 1b), asked with Laravel Prompts on the normal screen, by
+ * the full-screen app's `n` and by `prytax:invoice:new` on a terminal: the client (a search in a long list, a select in
+ * a short one, skipped when there is one; one the terminal can't invoice refused as soon as it is chosen), its contract
+ * (skipped when there is one; refused when the client has work types and it has nothing to repeat), the way where both
+ * are possible (as the last one first, then one line), the month (the one before today's; from the contract's start to
+ * twelve months ahead, refused in place otherwise); then, as the last one, which invoice it repeats with its lines and
+ * a question per line (its hours, or its amount with the last one filled in; `0` or nothing leaves it out), or, as one
+ * line, the hours at the contract's rate for the month or the amount where it gives none; then the summary
+ * (`NewInvoice::summary()`: every line, the total, the number the freeze would give, the due date, the account) and the
+ * question: for the lines create / change the descriptions (each asked filled with the present one, then the summary
+ * again) / cancel, for one line yes or no. What the options give is not asked. A 422 of the API puts its messages under
+ * the fields they belong to (a line's under its line; the rest above the summary) and asks the form again with what
+ * was typed; any other answer is the caller's. Every text fits the width: labels are short, the summary, the lines and
+ * long messages are wrapped.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -35,10 +40,18 @@ final class NewInvoiceForm
     public const int LISTED = 8;
 
     /**
+     * What the plan of the lines of the last one was made of, for the descriptions changed: the client, contract,
+     * month, defaults, the last invoice, its lines and the values kept.
+     *
+     * @var array{0: array<string, mixed>, 1: array<string, mixed>, 2: CarbonImmutable, 3: array<string, mixed>, 4: array<string, mixed>, 5: list<array<string, mixed>>, 6: array<int, string|null>}|array{}
+     */
+    protected array $context = [];
+
+    /**
      * NewInvoiceForm constructor.
      *
      * @param NewInvoice $invoices
-     * @param array{client?: array{id: int, name: string}, contract?: array{id: int, name: string}, month?: CarbonImmutable, quantity?: string, kind?: string} $given What the options give (`kind`: `hours` or `amount`), not asked unless the API refuses it.
+     * @param array{client?: array{id: int, name: string}, contract?: array{id: int, name: string}, month?: CarbonImmutable, way?: string, hours?: list<string>, amount?: list<string>, descriptions?: list<string>} $given What the options give, not asked unless the API refuses it: `way` (`NewInvoice::AS_LAST`, by `--as-last`); the values of `--hours` and `--amount` (one line's one value, or, as the last one, a value for each line of the kind in the lines' order, `0` leaving it out); `--description`'s for the lines in their order (empty keeps a line's own).
      * @param bool $confirms Whether the summary is followed by the question (not with `--yes`).
      * @param bool $freezes Whether the draft is frozen after (`--freeze`), which the question says.
      */
@@ -67,10 +80,26 @@ final class NewInvoiceForm
                 warning($this->wrapped($message));
             }
 
-            note($this->wrapped(implode(PHP_EOL, $this->summaryLines($plan))));
+            while (true) {
+                note(implode(PHP_EOL, $this->summaryLines($plan)));
 
-            if ($this->confirms && !$this->confirm()) {
-                throw new FormCancelled;
+                if (!$this->confirms) {
+                    break;
+                }
+
+                $choice = $plan['way'] === NewInvoice::AS_LAST ? $this->choose() : ($this->confirm() ? 'create' : 'cancel');
+
+                if ($choice === 'cancel') {
+                    throw new FormCancelled;
+                }
+
+                if ($choice === 'create') {
+                    break;
+                }
+
+                // The descriptions changed, then the summary again
+                $typed['descriptions'] = $this->askDescriptions($plan);
+                $plan = $this->replan($plan, $typed['descriptions']);
             }
 
             $answer = $this->invoices->create($plan);
@@ -82,7 +111,7 @@ final class NewInvoiceForm
             [$errors, $general] = [[], []];
 
             foreach ($answer->errors() as $key => $messages) {
-                $field = NewInvoice::fieldOf((string) $key);
+                $field = NewInvoice::fieldOf((string) $key, $plan);
 
                 if ($field === null) {
                     array_push($general, ...$messages);
@@ -111,6 +140,8 @@ final class NewInvoiceForm
     {
         $client = $this->askClient($typed['client'] ?? null, $errors['client'] ?? null);
         $contract = $this->askContract($client, $typed['contract'] ?? null, $errors['contract'] ?? null);
+        $this->invoices->assertContract($client, $contract);
+        $way = $this->askWay($client, $contract, $typed['way'] ?? null);
 
         if (isset($this->given['month']) && !isset($errors['month'])) {
             $month = $this->given['month'];
@@ -128,23 +159,33 @@ final class NewInvoiceForm
             $month = NewInvoice::monthOf($monthTyped);
         }
 
+        $base = ['client' => $client['id'], 'contract' => $contract['id'], 'way' => $way, 'month' => $monthTyped];
+
+        if ($way === NewInvoice::AS_LAST) {
+            return $this->askLines($client, $contract, $month, $typed, $errors, $base);
+        }
+
+        if (($this->given['descriptions'] ?? []) !== []) {
+            throw new TerminalException(trans('terminal.errors.description_one_line'));
+        }
+
         $defaults = $this->invoices->defaults($client, $contract, $month);
         $hourly = ($defaults['hourly_rate'] ?? null) !== null;
-        $kind = $this->given['kind'] ?? null;
+        [$given, $kind] = NewInvoice::oneValue($this->given['hours'] ?? [], $this->given['amount'] ?? []);
 
         if ($kind !== null && $kind !== ($hourly ? 'hours' : 'amount')) {
             throw new TerminalException(trans($hourly ? 'terminal.errors.need_hours' : 'terminal.errors.need_amount'));
         }
 
-        if (isset($this->given['quantity']) && !isset($errors['quantity'])) {
-            $quantity = $this->given['quantity'];
+        if ($given !== null && !isset($errors['quantity'])) {
+            $quantity = $given;
         } else {
             $text = $this->invoices->text();
             $quantity = $this->text(
                 $hourly
                     ? trans('terminal.new_invoice.hours', ['rate' => $text->money($defaults['hourly_rate'], (string) $defaults['currency'])])
                     : trans('terminal.new_invoice.amount', ['currency' => $defaults['currency']]),
-                $typed['quantity'] ?? $this->given['quantity'] ?? '',
+                $typed['quantity'] ?? $given ?? '',
                 fn (string $value) => NewInvoice::quantityOf($value) === null ? trans($hourly ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount') : null,
                 $errors['quantity'] ?? null,
             );
@@ -152,7 +193,202 @@ final class NewInvoiceForm
 
         $plan = $this->invoices->plan($client, $contract, $month, $defaults, (string) NewInvoice::quantityOf($quantity));
 
-        return [$plan, ['client' => $client['id'], 'contract' => $contract['id'], 'month' => $monthTyped, 'quantity' => $quantity]];
+        return [$plan, [...$base, 'quantity' => $quantity]];
+    }
+
+    /**
+     * Ask the way, where both are possible (as the last one first; the one given, or chosen before, highlighted); else
+     * the only one.
+     *
+     * @param array{id: int, name: string} $client
+     * @param array{id: int, name: string} $contract
+     * @param string|null $before
+     *
+     * @return string `NewInvoice::AS_LAST` or `NewInvoice::ONE_LINE`.
+     * @throws FormCancelled
+     * @throws TerminalException When the way given isn't possible.
+     */
+    protected function askWay(array $client, array $contract, ?string $before): string
+    {
+        $ways = $this->invoices->ways($client, $contract);
+        $given = $this->given['way'] ?? null;
+
+        if ($given !== null) {
+            return in_array($given, $ways, true) ? $given : throw new TerminalException(trans('terminal.errors.no_template'));
+        }
+
+        // Values given without --as-last are one line's, where one line can be made
+        if (count($ways) === 1 || (($this->given['hours'] ?? []) !== [] || ($this->given['amount'] ?? []) !== []) && in_array(NewInvoice::ONE_LINE, $ways, true)) {
+            return count($ways) === 1 ? $ways[0] : NewInvoice::ONE_LINE;
+        }
+
+        $template = (array) $this->invoices->template($contract);
+        $options = [
+            NewInvoice::AS_LAST => trans('terminal.new_invoice.way_as_last', ['number' => $template['number'] ?? "#{$template['id']}"]),
+            NewInvoice::ONE_LINE => trans('terminal.new_invoice.way_one_line'),
+        ];
+
+        return (string) $this->select(trans('terminal.new_invoice.way'), $options, $before, null);
+    }
+
+    /**
+     * Ask the lines of the last invoice: which invoice it repeats and its lines (each numbered, with its project, work
+     * type and description, wrapped), then each line's hours (nothing filled in) or amount (the last one filled in),
+     * unless the options give them; `0` or nothing leaves a line out, and at least one is kept. Get the plan and what
+     * was typed.
+     *
+     * @param array{id: int, name: string} $client
+     * @param array{id: int, name: string} $contract
+     * @param CarbonImmutable $month
+     * @param array<string, mixed> $typed What was typed before.
+     * @param array<string, string> $errors The API's messages by field.
+     * @param array<string, mixed> $base What was typed of the fields before the lines.
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     * @throws FormCancelled
+     * @throws TerminalException
+     */
+    protected function askLines(array $client, array $contract, CarbonImmutable $month, array $typed, array $errors, array $base): array
+    {
+        $template = (array) $this->invoices->template($contract);
+        $defaults = $this->invoices->defaults($client, $contract, $month, NewInvoice::AS_LAST);
+        $lines = $this->invoices->lines($template, $defaults, $month);
+        $text = $this->invoices->text();
+        $given = $this->invoices->valuesOf($template, $lines, $this->given['hours'] ?? [], $this->given['amount'] ?? []);
+        $descriptions = $typed['descriptions'] ?? $this->invoices->descriptionsOf($template, $lines, $this->given['descriptions'] ?? []);
+        $values = $typed['values'] ?? [];
+
+        note(implode(PHP_EOL, $this->templateLines($template, $lines, $text)));
+
+        while (true) {
+            $kept = [];
+
+            foreach ($lines as $line) {
+                $field = 'line.' . $line['index'];
+
+                if ($given !== null && !isset($errors[$field])) {
+                    $values[$line['index']] = (string) ($given[$line['index']] ?? '');
+                } else {
+                    $hours = $line['kind'] === 'hours';
+                    $values[$line['index']] = (string) (new FormText(
+                        trans($hours ? 'terminal.new_invoice.line_hours' : 'terminal.new_invoice.line_amount', [
+                            'line' => $line['index'] + 1,
+                            'rate' => $hours ? $text->money($line['unit_price'], (string) $defaults['currency']) : '',
+                            'currency' => $defaults['currency'],
+                        ]),
+                        $values[$line['index']] ?? ($hours ? '' : (string) $line['last']),
+                        fn (string $value) => NewInvoice::lineValueOf($value) === false ? trans($hours ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount') : null,
+                        $this->fitted($errors[$field] ?? null),
+                        $hours ? trans('terminal.new_invoice.line_skip') : '',
+                        required: false,
+                    ))->prompt();
+                }
+
+                $kept[$line['index']] = NewInvoice::lineValueOf($values[$line['index']]) ?: null;
+            }
+
+            if (array_filter($kept) !== []) {
+                break;
+            }
+
+            if ($given !== null) {
+                throw new TerminalException(trans('terminal.errors.no_lines'));
+            }
+
+            // Every line left out: asked again, saying so under the first
+            $errors = ['line.' . $lines[0]['index'] => trans('terminal.new_invoice.no_lines')];
+        }
+
+        $this->context = [$client, $contract, $month, $defaults, $template, $lines, $kept];
+        $plan = $this->invoices->linesPlan($client, $contract, $month, $defaults, $template, $lines, $kept, $descriptions);
+
+        return [$plan, [...$base, 'values' => $values, 'descriptions' => $descriptions]];
+    }
+
+    /**
+     * Ask whether to create the draft of the lines, change their descriptions, or cancel.
+     *
+     * @return string `create`, `describe` or `cancel`.
+     * @throws FormCancelled
+     */
+    protected function choose(): string
+    {
+        return (string) $this->select(trans($this->freezes ? 'terminal.new_invoice.confirm_freeze' : 'terminal.new_invoice.confirm'), [
+            'create' => trans('terminal.new_invoice.create'),
+            'describe' => trans('terminal.new_invoice.describe'),
+            'cancel' => trans('terminal.new_invoice.cancel'),
+        ], 'create', null);
+    }
+
+    /**
+     * Ask each kept line's description, filled with the present one.
+     *
+     * @param array<string, mixed> $plan
+     *
+     * @return array<int, string> The descriptions, by the line's index.
+     * @throws FormCancelled
+     */
+    protected function askDescriptions(array $plan): array
+    {
+        $descriptions = [];
+
+        foreach ($plan['lines'] as $line) {
+            $descriptions[$line['index']] = $line['description'];
+
+            if ($line['quantity'] === null) {
+                continue;
+            }
+
+            $descriptions[$line['index']] = (string) (new FormText(
+                trans('terminal.new_invoice.description', ['line' => $line['index'] + 1]),
+                $line['description'],
+                fn (string $value) => mb_strlen(trim($value)) > 2000 ? trans('terminal.new_invoice.bad_description') : null,
+            ))->prompt();
+        }
+
+        return $descriptions;
+    }
+
+    /**
+     * Get the plan of the lines again, with the descriptions changed.
+     *
+     * @param array<string, mixed> $plan
+     * @param array<int, string> $descriptions
+     *
+     * @return array<string, mixed>
+     */
+    protected function replan(array $plan, array $descriptions): array
+    {
+        [$client, $contract, $month, $defaults, $template, $lines, $kept] = $this->context;
+
+        return $this->invoices->linesPlan($client, $contract, $month, $defaults, $template, $lines, $kept, $descriptions);
+    }
+
+    /**
+     * Get the lines that say which invoice is repeated and its lines: each numbered, its project and work type and
+     * how it is counted, its description under it; wrapped to the width, nothing cut.
+     *
+     * @param array<string, mixed> $template
+     * @param list<array<string, mixed>> $lines
+     * @param InvoiceText $text
+     *
+     * @return list<string>
+     */
+    protected function templateLines(array $template, array $lines, InvoiceText $text): array
+    {
+        $width = FormPrompts::cols() - 2;
+        $out = NewInvoice::wrapText(trans('terminal.new_invoice.as_last_title', ['invoice' => NewInvoice::templateName($template, $text)]), $width);
+
+        foreach ($lines as $line) {
+            $head = implode(' · ', array_filter([NewInvoice::headOf($line), $line['kind'] === 'hours' ? trans('terminal.invoices.units.hour') : trans('terminal.new_invoice.fixed')]));
+            array_push($out, ...NewInvoice::wrapText(($line['index'] + 1) . ". $head", $width));
+
+            foreach (NewInvoice::wrapText($line['description'], $width - 3) as $part) {
+                $out[] = "   $part";
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -322,7 +558,8 @@ final class NewInvoiceForm
     }
 
     /**
-     * Get the summary's lines: each label, padded, and its value.
+     * Get the summary's lines: each label, padded, and its value wrapped beside it to the terminal's width, less the
+     * margin Prompts writes it with.
      *
      * @param array<string, mixed> $plan
      *
@@ -330,10 +567,7 @@ final class NewInvoiceForm
      */
     protected function summaryLines(array $plan): array
     {
-        $summary = $this->invoices->summary($plan);
-        $width = max(array_map(fn (array $row) => Cells::width($row[0]), $summary));
-
-        return array_map(fn (array $row) => Cells::pad($row[0], $width) . '  ' . $row[1], $summary);
+        return NewInvoice::summaryLines($this->invoices->summary($plan), FormPrompts::cols() - 2);
     }
 
     /**

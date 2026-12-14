@@ -21,6 +21,10 @@ use Throwable;
  * client was killed or its window closed, so neither an end of input nor a hangup ever comes there, and only the
  * silence tells.
  *
+ * While the app has left its full screen for a form (`pause()`), the silence isn't watched: a read waits its whole
+ * timeout and the device attributes aren't asked; on the way back (`resume()`) the terminal counts as heard just now,
+ * so the time spent in the form never makes it look gone.
+ *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
@@ -94,6 +98,13 @@ class AppTerminal extends Terminal
      * @var float|null
      */
     protected ?float $probed = null;
+
+    /**
+     * Whether the silence isn't watched now: the app has left its full screen for a form.
+     *
+     * @var bool
+     */
+    public bool $paused = false;
 
     /**
      * AppTerminal constructor.
@@ -171,7 +182,7 @@ class AppTerminal extends Terminal
      */
     public function alive(): bool
     {
-        if ($this->gone || !$this->answers) {
+        if ($this->gone || !$this->answers || $this->paused) {
             return !$this->gone;
         }
 
@@ -194,6 +205,30 @@ class AppTerminal extends Terminal
         }
 
         return !$this->gone;
+    }
+
+    /**
+     * Stop watching the silence, while the app has left its full screen for a form: no ask is made, and a read waits
+     * its whole timeout.
+     *
+     * @return void
+     */
+    public function pause(): void
+    {
+        $this->paused = true;
+    }
+
+    /**
+     * Watch the silence again, after a form: the terminal counts as heard just now, and an ask made before the form
+     * no longer counts.
+     *
+     * @return void
+     */
+    public function resume(): void
+    {
+        $this->paused = false;
+        $this->heard = microtime(true);
+        $this->probed = null;
     }
 
     /**
@@ -253,7 +288,7 @@ class AppTerminal extends Terminal
      */
     protected function untilProbe(): float
     {
-        if (!$this->answers) {
+        if (!$this->answers || $this->paused) {
             return $this->timeout;
         }
 

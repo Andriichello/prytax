@@ -3,6 +3,7 @@
 namespace Tests\Feature\Console\Terminal;
 
 use Illuminate\Support\Facades\App;
+use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
@@ -18,9 +19,11 @@ use Tests\TestCase;
  *
  * A guard over every screen of the full-screen app (the overview with a quarter selected and with a range, at each
  * cursor; a quarter and a range's quarter, at each scroll; the list of invoices in each filter, at each cursor, and
- * empty, with its panel where wide; an invoice of each kind, at each scroll; the picker; the help, at each scroll), at
- * every size from the smallest up to a wide one, in each language, in Unicode and ASCII: no text is cut with the ellipsis but a person's or a company's
- * name, so no number, date, heading or sentence is ever shown in part.
+ * empty, with its panel where wide; an invoice of each kind, at each scroll, with its write keys, each of their
+ * questions on the footer, a date refused there, a write's refusal and what a write did; the picker; the help, at each
+ * scroll), at every size from the smallest up to a wide one, in each language, in Unicode and ASCII, without colour: no
+ * text is cut with the ellipsis but a person's or a company's name, so no number, date, heading or sentence is ever
+ * shown in part.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -137,6 +140,26 @@ class NothingCutTest extends TestCase
                 $app->invoiceScroll = $scroll;
                 $frames["invoice $invoice, scroll $scroll"] = $app->frame();
             }
+
+            // Each write's question, a date refused in place, a refusal and what a write did
+            foreach (['z', 'Z', 's', 'x', Key::DELETE] as $key) {
+                $app->handle($key);
+                $frames["invoice $invoice, question $key"] = $app->frame();
+                $app->question = null;
+            }
+
+            $app->handle('s');
+            array_map($app->handle(...), [Key::CTRL_U, ...str_split('32.13.2026'), Key::ENTER]);
+            $frames["invoice $invoice, a date refused"] = $app->frame();
+            $app->question = null;
+            $app->message = trans('terminal.app.refused', ['message' => trans('The invoice has :amount :currency of receipts: move them to the invoice, which replaces it, before cancelling it.', ['amount' => '12500.00', 'currency' => 'USD'])]);
+            $frames["invoice $invoice, a refusal of the API"] = $app->frame();
+            $app->message = trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.charge_types')])]);
+            $frames["invoice $invoice, a refusal"] = $app->frame();
+            $app->message = null;
+            $app->notice = trans('terminal.app.done.send', ['number' => 'LS-2026-10-15-11', 'date' => '05.12.2026']);
+            $frames["invoice $invoice, done"] = $app->frame();
+            $app->notice = null;
         }
 
         $app->tab = 'overview';
@@ -229,7 +252,7 @@ class NothingCutTest extends TestCase
      */
     private function app(int $cols, int $rows, bool $ascii): TerminalApp
     {
-        $source = $this->sourceFixture(3);
+        $source = $this->writingSourceFixture(3);
         $app = new TerminalApp($source, new Terminal, new BufferedOutput(decorated: true), 1, 'auto', $ascii, ['NO_COLOR' => '1']);
         $app->profiles = $source->profiles();
         $app->overview = $source->overview(1);
@@ -238,8 +261,14 @@ class NothingCutTest extends TestCase
             '2026-2' => $this->quarterFixture(2026, 2, 3),
             '2026-3' => $this->quarterFixture(2026, 3, 12),
         ];
-        $app->invoices = $this->invoicesFixture();
+        $app->invoices = $source->invoices(1);
         $app->invoiceDetails = [100 => $this->invoiceFixture(100, 0), 97 => $this->invoiceFixture(97, 6), 92 => $this->invoiceFixture(92, 1), 90 => $this->invoiceFixture(90, 2)];
+
+        // Every write offered, so its key and question are drawn whatever the status
+        foreach ($app->invoiceDetails as $id => $invoice) {
+            $app->invoiceDetails[$id]['actions'] = ['freeze', 'unfreeze', 'send', 'cancel', 'delete'];
+        }
+
         $app->size = [$cols, $rows];
 
         return $app;

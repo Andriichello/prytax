@@ -1,0 +1,511 @@
+<?php
+
+namespace Tests\Feature\Console\Terminal;
+
+use Core\Models\AuditLog;
+use Core\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Laravel\Prompts\Key;
+use Laravel\Prompts\Prompt;
+use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\SessionEnded;
+use PryTax\Console\Terminal\SessionSource;
+use PryTax\Console\Terminal\TerminalApi;
+use PryTax\Console\Terminal\TerminalApp;
+use PryTax\Console\Terminal\TerminalSession;
+use PryTax\Enums\InvoiceStatus;
+use PryTax\Models\Account;
+use PryTax\Models\Client;
+use PryTax\Models\Contract;
+use PryTax\Models\Integration;
+use PryTax\Models\Invoice;
+use PryTax\Models\Profile;
+use PryTax\Services\Invoices\InvoiceWriter;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\Concerns\ActsInProfiles;
+use Tests\Concerns\TerminalFixtures;
+use Tests\TestCase;
+
+/**
+ * Class TerminalWritesTest.
+ *
+ * The full-screen app's writes (R4), driven by keys through the fake terminal on the app's own API and database: an
+ * invoice's status keys ask on the footer (a date for «sent», refused in place when it isn't one) and land as the
+ * web app's requests do (status, number, dates, the audit entry naming the terminal), the list and the invoice read
+ * again; only the keys the status allows answer; without changes allowed the keys are left out and say where an owner
+ * allows them; a refusal is one line on the footer with the tables as they were; a new invoice's form on the normal
+ * screen makes the draft the web app's form makes, and the app comes back to the same place with the terminal's modes
+ * right however the form ends (finished, Esc, Ctrl+C, a 422 asked again, a resize meanwhile).
+ *
+ * @author Andrii Prykhodko <andriichello@gmail.com>
+ * @package Tests\Feature\Console\Terminal
+ */
+class TerminalWritesTest extends TestCase
+{
+    use ActsInProfiles;
+    use RefreshDatabase;
+    use TerminalFixtures;
+
+    /**
+     * The ФОП.
+     *
+     * @var Profile
+     */
+    private Profile $profile;
+
+    /**
+     * Its owner, whom the terminal acts as.
+     *
+     * @var User
+     */
+    private User $owner;
+
+    /**
+     * Its USD account.
+     *
+     * @var Account
+     */
+    private Account $account;
+
+    /**
+     * The app's output.
+     *
+     * @var BufferedOutput
+     */
+    private BufferedOutput $output;
+
+    /**
+     * Set up the test: a ФОП with a USD account, on 5 December 2026, in Ukrainian.
+     *
+     * @return void
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+        $this->travelTo('2026-12-05 10:00:00');
+        App::setLocale('uk');
+        $this->profile = $this->createProfile(attributes: ['full_name' => 'Коваленко Олена Петрівна']);
+        $this->owner = $this->userOf($this->profile->organization);
+        $this->account = $this->createAccount($this->profile);
+        $this->output = new BufferedOutput(decorated: false);
+    }
+
+    /**
+     * Test that `n` on the list asks the new invoice's form on the normal screen (the client chosen among two, its
+     * only contract skipped, the month before today's filled in, the hours at the contract's rate), shows the summary, and makes
+     * the draft the web app's form makes for one line: then the app is back on the list, the draft selected and said.
+     *
+     * @return void
+     */
+    public function testMakesANewInvoiceThroughTheForm(): void
+    {
+        [$client, $contract] = $this->createClientWithContract($this->profile);
+        $this->createClientWithContract($this->profile, ['name' => 'Zephyr Works', 'abbreviation' => 'ZW']);
+        $app = $this->runApp(['2', 'n', Key::DOWN, Key::UP, Key::ENTER, Key::ENTER, '8', '6', ',', '5', Key::ENTER, Key::ENTER, 'q']);
+        $form = Prompt::strippedContent();
+
+        $invoice = Invoice::query()->withoutGlobalScopes()->with('items')->sole();
+        $this->assertSame(InvoiceStatus::Draft, $invoice->status);
+        $this->assertSame([$client->id, $contract->id, $this->account->id], [$invoice->client_id, $invoice->contract_id, $invoice->receiving_account_id]);
+        $this->assertSame(['2026-11-01', '2026-11-30', '2026-11-30', '2026-12-14'], [$invoice->period_start->toDateString(), $invoice->period_end->toDateString(), $invoice->issued_at->toDateString(), $invoice->due_at->toDateString()]);
+        $this->assertSame(['USD', '3892.50', '3892.50'], [$invoice->currency, $invoice->subtotal, $invoice->total]);
+        $this->assertSame([['hour', '86.50', '45.00', '3892.50', 'IT services in accordance with the Service Agreement dated April 13, 2023']], $invoice->items->map(fn ($item) => [$item->unit->value, $item->quantity, $item->unit_price, $item->amount, $item->description])->all());
+        $this->assertAuditedByTheTerminal($invoice, 'created');
+
+        $this->assertStringContainsString('Новий інвойс · ', $form);
+        $this->assertMatchesRegularExpression('/┌ Клієнт ─+┐\n │ › ● Brightline Labs LLC +│\n │   ○ Zephyr Works +│/u', $form);
+        $this->assertMatchesRegularExpression('/Разом\s+3.892\.50 USD/u', $form);
+        $this->assertMatchesRegularExpression('/Сплатити до\s+14\.12\.2026/u', $form);
+        $this->assertMatchesRegularExpression('/Рахунок\s+Wise USD/u', $form);
+        $this->assertSame([TerminalApp::Invoices, $invoice->id], [$app->screen, $app->invoice]);
+        $this->assertStringContainsString('Створено чернетку наст. ', Cells::strip($this->output->fetch()));
+    }
+
+    /**
+     * Test that `z` on a draft asks on the footer, naming it, and Enter freezes it as the API's freeze does (its
+     * number, its status), audited as the terminal's; the list and the invoice are read again.
+     *
+     * @return void
+     */
+    public function testFreezesADraftAfterTheQuestion(): void
+    {
+        $draft = $this->createDraft();
+        $app = $this->runApp(['2', Key::ENTER, 'z', Key::ENTER, 'q']);
+        $output = Cells::strip($this->output->fetch());
+        $draft->refresh();
+
+        $this->assertSame(InvoiceStatus::Ready, $draft->status);
+        $this->assertNotNull($draft->number);
+        $this->assertStringContainsString('? Заморозити чернетку наст. ' . $draft->number . '?  enter так  esc ні', $output);
+        $this->assertStringContainsString('Заморожено: ' . $draft->number . '.', $output);
+        $this->assertAuditedByTheTerminal($draft, 'updated');
+        $this->assertSame('ready', $app->invoiceDetails[$draft->id]['status']);
+    }
+
+    /**
+     * Test that `s` on a ready invoice asks a date with today filled in, refuses one that isn't a date in place
+     * (keeping what was typed), and marks it as sent on the date typed.
+     *
+     * @return void
+     */
+    public function testMarksAnInvoiceAsSentOnTheDateTyped(): void
+    {
+        $invoice = $this->createFrozenInvoice($this->profile, $this->account);
+        $keys = ['2', Key::ENTER, 's', ...array_fill(0, 10, Key::BACKSPACE), ...str_split('32.13.2026'), Key::ENTER, Key::CTRL_U, ...str_split('01.12.2026'), Key::ENTER, 'q'];
+        $this->runApp($keys);
+        $output = Cells::strip($this->output->fetch());
+
+        $this->assertStringContainsString('? Надіслано інвойс ' . $invoice->number . ': 05.12.2026', $output);
+        $this->assertStringContainsString('! Дата — як ДД.ММ.РРРР: 32.13.2026', $output);
+        $this->assertSame([InvoiceStatus::Sent, '2026-12-01'], [$invoice->refresh()->status, $invoice->sent_at->toDateString()]);
+        $this->assertStringContainsString('Надіслано: ' . $invoice->number . ', 01.12.2026.', $output);
+    }
+
+    /**
+     * Test that a no, Esc or Ctrl+C leaves the question and writes nothing; and Backspace on a draft deletes it after a
+     * yes, back on the list.
+     *
+     * @return void
+     */
+    public function testLeavesTheQuestionOrDeletesTheDraft(): void
+    {
+        $draft = $this->createDraft();
+        $app = $this->runApp(['2', Key::ENTER, Key::BACKSPACE, 'n', Key::DELETE, Key::ESCAPE, 'z', Key::CTRL_C, 'q']);
+
+        $this->assertSame(InvoiceStatus::Draft, $draft->refresh()->status);
+        $this->assertSame(TerminalApp::Invoice, $app->screen);
+        $this->assertFalse($app->quitting && $app->exitCode !== 0);
+
+        $app = $this->runApp(['2', Key::ENTER, Key::BACKSPACE, 'y', 'q']);
+
+        // Deleted as the API's DELETE deletes a draft: softly
+        $this->assertSoftDeleted('invoices', ['id' => $draft->id]);
+        $this->assertSame(TerminalApp::Invoices, $app->screen);
+        $this->assertStringContainsString('Видалено чернетку наст. ', Cells::strip($this->output->fetch()));
+    }
+
+    /**
+     * Test that the keys an invoice's status doesn't allow neither show nor answer, and that a refusal of the API (a
+     * cancel of an invoice with receipts) is one line on the footer, the tables as they were.
+     *
+     * @return void
+     */
+    public function testAnswersOnlyTheStatussKeysAndSaysARefusal(): void
+    {
+        $invoice = $this->createFrozenInvoice($this->profile, $this->account);
+        $this->cacheRates(['USD' => ['2026-10-05' => '41.3478']]);
+        $this->recordReceipt($this->profile, $invoice, $this->account, ['amount' => '100.00']);
+        $before = $this->tables();
+        $app = $this->runApp(['2', Key::ENTER, 'z', Key::BACKSPACE, 'x', Key::ENTER, 'q']);
+        $output = Cells::strip($this->output->fetch());
+
+        $this->assertStringContainsString('s надіслано  x скасувати', $output);
+        $this->assertStringNotContainsString('заморозити', $output);
+        $this->assertStringNotContainsString('у чернетки', $output);
+        $this->assertStringNotContainsString('Видалити', $output);
+        $this->assertMatchesRegularExpression('/! Не зроблено: .*100\.00 USD/u', $output);
+        $this->assertSame($before, $this->tables());
+        $this->assertSame(InvoiceStatus::Ready, $invoice->refresh()->status);
+        $this->assertSame(TerminalApp::Invoice, $app->screen);
+    }
+
+    /**
+     * Test that without changes allowed the write keys are left out of the footer, pressing one says where an owner
+     * allows them, and nothing is written; changes taken back after the app read them refuse the write itself.
+     *
+     * @return void
+     */
+    public function testWritesNothingWithoutChangesAllowed(): void
+    {
+        $draft = $this->createDraft();
+        $before = $this->tables();
+        $footer = $this->footerAfter(['2', Key::ENTER, 'z'], writes: false);
+
+        $this->assertStringNotContainsString('заморозити', Cells::strip($this->output->fetch()));
+        $this->assertSame('! ' . trans('terminal.errors.read_only'), $footer);
+        $footer = $this->footerAfter(['2', 'n'], writes: false);
+        $this->assertStringNotContainsString('n новий', Cells::strip($this->output->fetch()));
+        $this->assertSame('! ' . trans('terminal.errors.read_only'), $footer);
+        $this->assertSame($before, $this->tables());
+
+        // Allowed when the app read the integration, taken back before the yes: the write is refused on the footer
+        $footer = $this->footerAfter(['2', Key::ENTER, 'z', function () {
+            Integration::of($this->profile->organization_id, Integration::TERMINAL)->forceFill(['writes_enabled_at' => null])->save();
+
+            return Key::ENTER;
+        }]);
+
+        $this->assertSame('! ' . trans('terminal.app.refused', ['message' => trans('terminal.errors.read_only')]), $footer);
+        $this->assertSame(InvoiceStatus::Draft, $draft->refresh()->status);
+    }
+
+    /**
+     * Test that the integration turned off before the yes ends the app: the terminal restored, the session's end
+     * passed on for the command to say.
+     *
+     * @return void
+     */
+    public function testLeavesWhenTheIntegrationIsTurnedOffBeforeTheWrite(): void
+    {
+        $draft = $this->createDraft();
+        Prompt::fake(['2', Key::ENTER, 'z']);
+        $app = $this->app();
+        Prompt::terminal()->shouldReceive('read')->once()->andReturnUsing(function () {
+            Integration::of($this->profile->organization_id, Integration::TERMINAL)->forceFill(['enabled_at' => null, 'disabled_at' => now()])->save();
+
+            return Key::ENTER;
+        });
+
+        try {
+            $app->run();
+            $this->fail('The app went on after the terminal was turned off.');
+        } catch (SessionEnded $ended) {
+            $this->assertSame(trans('terminal.errors.off'), $ended->getMessage());
+        }
+
+        $this->assertStringEndsWith("\e[?25h\e[?1049l", $this->output->fetch());
+        $this->assertSame(InvoiceStatus::Draft, $draft->refresh()->status);
+    }
+
+    /**
+     * Test that a form left by Esc, or by Ctrl+C (which Prompts would end the process with), writes nothing and comes
+     * back to the same place: the full screen taken back, the app's tty mode set again, the cursor hidden, the line
+     * wrap off; and the app quits normally after.
+     *
+     * @return void
+     */
+    public function testComesBackFromACancelledForm(): void
+    {
+        $this->createClientWithContract($this->profile);
+        $before = $this->tables();
+
+        foreach ([Key::ESCAPE, Key::CTRL_C] as $key) {
+            Prompt::fake(['2', Key::DOWN, 'n', $key, 'q']);
+            Prompt::terminal()->shouldReceive('setTty')->with('-icanon -isig -echo -ixon')->twice();
+            $app = $this->app();
+
+            $this->assertSame(0, $app->run());
+
+            $output = $this->output->fetch();
+            $this->assertSame($before, $this->tables());
+            $this->assertSame([TerminalApp::Invoices, 'invoices'], [$app->screen, $app->tab]);
+            $this->assertStringContainsString("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l\e[?1049h\e[?25l\e[?7l\e[2J", $output);
+            $this->assertStringEndsWith("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l", $output);
+            $this->assertStringContainsString('Скасовано.', Prompt::strippedContent());
+        }
+    }
+
+    /**
+     * Test that a 422 of the API puts its message under the field it belongs to and asks the form again with what was
+     * typed; the draft is made with what is typed then.
+     *
+     * @return void
+     */
+    public function testAsksTheFormAgainAfterTheApiRefusesIt(): void
+    {
+        $this->createClientWithContract($this->profile);
+        $this->runApp(['2', 'n', Key::ENTER, ...str_split('99999999.99'), Key::ENTER, Key::ENTER, Key::ENTER, ...array_fill(0, 11, Key::BACKSPACE), '1', '0', Key::ENTER, Key::ENTER, 'q']);
+        $form = Prompt::strippedContent();
+
+        // Asked again with what was typed, the API's message (its max) under the hours' field
+        $this->assertMatchesRegularExpression('/┌ Години \(ставка 45\.00 USD\) ─+┐\n │ 99999999\.99 +│\n └─+┘\n  ⚠ [^\n]*99999999/u', $form);
+        $this->assertSame('450.00', Invoice::query()->withoutGlobalScopes()->sole()->total);
+    }
+
+    /**
+     * Test that a long list of clients is searched by what is typed, and that a client whose charge types the web app's
+     * form would put on the line is refused with "make it in the web app", on the footer, nothing written.
+     *
+     * @return void
+     */
+    public function testSearchesTheClientsAndRefusesWhatOnlyTheWebAppMakes(): void
+    {
+        foreach (range(1, 8) as $index) {
+            $this->createClientWithContract($this->profile, ['name' => "Client $index", 'abbreviation' => "C$index"]);
+        }
+
+        [$nordwave] = $this->createClientWithContract($this->profile, ['name' => 'Nordwave GmbH', 'abbreviation' => 'NW']);
+        $this->inProfile($this->profile, fn () => $nordwave->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $this->profile->id]));
+        $before = $this->tables();
+        $footer = $this->footerAfter(['2', 'n', 'n', 'o', 'r', 'd', Key::DOWN, Key::ENTER, Key::ENTER]);
+
+        $this->assertStringContainsString('почніть вводити назву', Prompt::strippedContent());
+        $this->assertSame('! ' . trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.charge_types')])]), $footer);
+        $this->assertSame($before, $this->tables());
+    }
+
+    /**
+     * Test that at 60 columns the form, its summary and its messages are cut nowhere, and a resize meanwhile is drawn
+     * at when the app comes back.
+     *
+     * @return void
+     */
+    public function testFitsTheFormIn60ColumnsAndTakesTheNewSizeBack(): void
+    {
+        $this->createClientWithContract($this->profile, ['name' => 'Brightline Labs Limited Liability Company of Delaware']);
+        $cols = 60;
+        $keys = ['2', 'n', Key::ENTER, '8', Key::ENTER, Key::ENTER, 'q'];
+        Prompt::fake([]);
+        Prompt::terminal()->shouldReceive('cols')->andReturnUsing(function () use (&$cols) {
+            return $cols;
+        });
+        Prompt::terminal()->shouldReceive('lines')->andReturn(15);
+        Prompt::terminal()->shouldReceive('read')->andReturnUsing(function () use (&$keys, &$cols) {
+            $key = array_shift($keys);
+            // The window is made wider while the summary's question is asked
+            $cols = $key === 'q' ? 100 : $cols;
+
+            return $key;
+        });
+        $app = $this->app();
+        $app->run();
+
+        foreach (explode("\n", Prompt::strippedContent()) as $line) {
+            $this->assertLessThanOrEqual(60, mb_strwidth($line), $line);
+            $this->assertStringNotContainsString('…', $line);
+        }
+
+        $this->assertStringContainsString('Delaware', Prompt::strippedContent());
+        $this->assertSame([100, 15], $app->size);
+    }
+
+    /**
+     * Create a draft of the ФОП: 10 hours at 45.00 for November 2026.
+     *
+     * @return Invoice
+     */
+    private function createDraft(): Invoice
+    {
+        [$client, $contract] = $this->createClientWithContract($this->profile);
+
+        return $this->inProfile($this->profile, fn () => app(InvoiceWriter::class)->create($this->profile, [
+            'client_id' => $client->id,
+            'contract_id' => $contract->id,
+            'receiving_account_id' => $this->account->id,
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-11-30',
+            'items' => [['quantity' => '10']],
+        ]));
+    }
+
+    /**
+     * Run the app on the keys, at 80×24, through the terminal's integration (changes allowed unless asked not to).
+     *
+     * @param list<string> $keys
+     * @param bool $writes
+     *
+     * @return TerminalApp
+     */
+    private function runApp(array $keys, bool $writes = true): TerminalApp
+    {
+        Prompt::fake($keys);
+        $app = $this->app($writes);
+        $app->run();
+
+        return $app;
+    }
+
+    /**
+     * Get the app on the ФОП, on the faked terminal, through a session of the terminal's integration.
+     *
+     * @param bool $writes
+     *
+     * @return TerminalApp
+     */
+    private function app(bool $writes = true): TerminalApp
+    {
+        $integration = Integration::query()->withoutGlobalScopes()->where('organization_id', $this->profile->organization_id)->where('kind', Integration::TERMINAL)->first()
+            ?? $this->turnTerminalOn($this->owner, $writes);
+        $integration->forceFill(['writes_enabled_at' => $writes ? now() : null, 'writes_enabled_by_user_id' => $writes ? $this->owner->id : null])->save();
+
+        return new TerminalApp(new SessionSource(new TerminalSession($this->owner, $integration->refresh())), Prompt::terminal(), $this->output, $this->profile->id, 'auto', false, ['TERM' => 'xterm-256color']);
+    }
+
+    /**
+     * Run the app on the keys (a closure is called for its key when it is read), and get the footer's message as it is
+     * drawn after the last of them; then `q` quits.
+     *
+     * @param list<string|callable(): string> $keys
+     * @param bool $writes
+     *
+     * @return string
+     */
+    private function footerAfter(array $keys, bool $writes = true): string
+    {
+        Prompt::fake([]);
+        $app = $this->app($writes);
+        $footer = '';
+
+        foreach ($keys as $key) {
+            Prompt::terminal()->shouldReceive('read')->once()->andReturnUsing(is_string($key) ? fn () => $key : $key);
+        }
+
+        Prompt::terminal()->shouldReceive('read')->once()->andReturnUsing(function () use ($app, &$footer) {
+            $footer = $this->footerOf($app);
+
+            return 'q';
+        });
+        $app->run();
+
+        return $footer;
+    }
+
+    /**
+     * Get the footer's message of the app's frame, its lines joined.
+     *
+     * @param TerminalApp $app
+     *
+     * @return string
+     */
+    private function footerOf(TerminalApp $app): string
+    {
+        $lines = array_map(fn (string $line) => trim(Cells::strip($line)), $app->frame());
+        $first = array_key_last(array_filter($lines, fn (string $line) => str_starts_with($line, '! ') || str_starts_with($line, '● ')));
+
+        return implode(' ', array_slice($lines, (int) $first));
+    }
+
+    /**
+     * Get the rows of the tables a write of an invoice changes.
+     *
+     * @return array<string, mixed>
+     */
+    private function tables(): array
+    {
+        return [
+            'invoices' => DB::table('invoices')->orderBy('id')->get()->map(fn ($row) => (array) $row)->all(),
+            'invoice_items' => DB::table('invoice_items')->count(),
+            'payments' => DB::table('payments')->count(),
+            'clients' => Client::query()->withoutGlobalScopes()->count(),
+            'contracts' => Contract::query()->withoutGlobalScopes()->count(),
+        ];
+    }
+
+    /**
+     * Assert that the invoice's audit entry of the event names the terminal as its user agent, and the owner as its
+     * causer.
+     *
+     * @param Invoice $invoice
+     * @param string $event
+     *
+     * @return void
+     */
+    private function assertAuditedByTheTerminal(Invoice $invoice, string $event): void
+    {
+        $entry = AuditLog::query()->withoutGlobalScopes()
+            ->where('subject_type', $invoice->getMorphClass())
+            ->where('subject_id', $invoice->id)
+            ->where('event', $event)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($entry, "No $event entry.");
+        $this->assertSame($this->owner->id, (int) $entry->causer_id);
+        $this->assertSame(TerminalApi::USER_AGENT, $entry->metadata['user_agent']);
+    }
+}

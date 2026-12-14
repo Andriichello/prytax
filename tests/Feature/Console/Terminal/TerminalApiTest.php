@@ -2,15 +2,18 @@
 
 namespace Tests\Feature\Console\Terminal;
 
+use ArrayObject;
 use Core\Helpers\CurrentOrganization;
 use Core\Models\AuditLog;
 use Core\Models\File;
 use Core\Models\Organization;
+use Core\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use PryTax\Console\Terminal\ApiAnswer;
 use PryTax\Console\Terminal\SessionEnded;
 use PryTax\Console\Terminal\TerminalApi;
 use PryTax\Console\Terminal\TerminalException;
@@ -22,6 +25,7 @@ use PryTax\Models\Client;
 use PryTax\Models\Integration;
 use PryTax\Models\Invoice;
 use PryTax\Models\Profile;
+use PryTax\Services\Api\InProcessApi;
 use PryTax\Services\Invoices\InvoiceWriter;
 use PryTax\Services\Taxes\DeadlineScheduler;
 use Tests\Concerns\ActsInProfiles;
@@ -70,6 +74,61 @@ class TerminalApiTest extends TestCase
             ->sole();
         $this->assertSame($owner->id, (int) $entry->causer_id);
         $this->assertSame(TerminalApi::USER_AGENT, $entry->metadata['user_agent']);
+    }
+
+    /**
+     * Test that a signal arriving while a write runs takes effect only once the write has returned, so the process
+     * never ends between the write and its idempotency key.
+     *
+     * @return void
+     */
+    public function testHoldsSignalsBackWhileAWriteRuns(): void
+    {
+        if (!function_exists('pcntl_sigprocmask') || !function_exists('posix_kill')) {
+            $this->markTestSkipped('pcntl and posix are needed.');
+        }
+
+        $profile = $this->createProfile();
+        $session = $this->terminalSession($this->userOf($profile->organization), writes: true);
+        $order = new ArrayObject;
+        $this->app->instance(TerminalApi::class, new class(app(InProcessApi::class), $order) extends TerminalApi
+        {
+            /**
+             * @param InProcessApi $api
+             * @param ArrayObject<int, string> $order
+             */
+            public function __construct(InProcessApi $api, private readonly ArrayObject $order)
+            {
+                parent::__construct($api);
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            public function call(User $user, string $method, string $path, array $query = [], ?array $body = null, array $headers = []): ApiAnswer
+            {
+                posix_kill(getmypid(), SIGTERM);
+                $answer = parent::call($user, $method, $path, $query, $body, $headers);
+                $this->order[] = 'write';
+
+                return $answer;
+            }
+        });
+        $previous = pcntl_signal_get_handler(SIGTERM);
+        $async = pcntl_async_signals(true);
+        pcntl_signal(SIGTERM, function () use ($order): void {
+            $order[] = 'signal';
+        });
+
+        try {
+            $answer = $session->apiWrite('POST', "profiles/$profile->id/clients", ['name' => 'Nordwave GmbH', 'abbreviation' => 'NW', 'currency' => 'EUR']);
+        } finally {
+            pcntl_signal(SIGTERM, $previous);
+            pcntl_async_signals($async);
+        }
+
+        $this->assertSame(201, $answer->status);
+        $this->assertSame(['write', 'signal'], $order->getArrayCopy());
     }
 
     /**

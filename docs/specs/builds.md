@@ -792,15 +792,20 @@ as the integration's user, only while an owner allows changes, and asks first.**
   to four lines, more where the body keeps five beside them (`TerminalApp::footerLines()`), and a word wider than a
   line, a file's path, is broken at its `/`, never cut (`Style::flow`)). A form of several fields (a new invoice, a receipt)
   leaves the full screen for Laravel Prompts on the normal screen (`TerminalApp::inForm()`, `FormPrompts::run()`,
-  `FormTerminal`, `FormText`, `FormSelect`): the tty in its normal mode meanwhile but for its signal keys (`-isig`, kept
-  between the prompts too), so the Ctrl+C key and Esc cancel the form only (`FormCancelled`), while a SIGINT signal, as
+  `FormTerminal`, `FormText`, `FormSelect`): the tty in its normal mode meanwhile but for its signal keys and echo
+  (`-isig -echo`, kept between the prompts too), so the Ctrl+C key and Esc cancel the form only (`FormCancelled`), while a SIGINT signal, as
   SIGTERM and SIGHUP, cancels it at once and ends the app (130, nothing written); drawn as the screens are
   (`FormOutput`: no colour codes where the app has no colour, bold and reverse kept; Prompts' box and bullet characters
-  ASCII with `--ascii`; with colour and Unicode Prompts' own); the terminal's liveness isn't watched, a resize is
+  ASCII with `--ascii`, and the `…` Prompts cuts a long field's text with a `~`, never read as a full stop; with colour
+  and Unicode Prompts' own); the terminal is watched as on a screen (below, "The terminal gone"; `FormTerminal` asks
+  `AppTerminal::alive()` after each read), so a form left behind is cancelled, nothing written, and the app ends with
+  129, while a live terminal's form is never ended however long it stays open; a resize is
   picked up on return, and the app comes back to the same place however the form ended. A 422 puts its messages under the form's fields and asks again with what was
   typed; any other refusal is one line on the footer («Не зроблено: …»), nothing changed. After a write the data it
   changes is read again. Without changes allowed the write keys are left out of the footer and the help says where an
-  owner allows them; pressing one says so (`terminal.errors.read_only`). In plain commands, as `InvoiceNew::readAs()`
+  owner allows them; pressing one says so (`terminal.errors.read_only`). An invoice's write key pressed where its
+  status doesn't allow it says in one line why not, as the API's rules are (`TerminalApp::whyNot()`; `x` on one with
+  receipts: delete them, or cancel it in the web app); keys of no meaning on the screen stay silent. In plain commands, as `InvoiceNew::readAs()`
   does: refused without changes allowed; on a terminal the same summary and question (a Prompts confirm, or the form);
   without one, or to skip it, `--yes`, without which nothing is written and the command fails saying so; `--json`
   prints the API's answer (its `data`) on one line; a refusal exits 1 with the API's message on stderr.
@@ -818,34 +823,40 @@ as the integration's user, only while an owner allows changes, and asks first.**
   72 columns wide (`InvoiceScreen::WIDTH`), its items' amounts and totals in one column. `tab`
   cycles the filter (усі / неоплачені / чернетки). An overdue invoice shows its due date itself, as the overview does.
   Writes: `n` on the list, a new invoice (`NewInvoice`, `NewInvoiceForm`): client, contract (only the client's), the
-  way where both are possible, month (the one before today's), then the lines, the summary (every line, total, number
-  preview, due date, account; notes) and a draft through `POST invoices` with everything else from
+  way where both are possible, month (as the last one, the month after the one the template's period ends in, never
+  later than today's; else the one before today's: `NewInvoice::defaultMonth()`), then the lines, the summary (every
+  line, total, «Наступний номер» (the number the freeze would give), due date, account; notes, the first of them the
+  client's invoices under the contract whose period overlaps the month, drafts too, not cancelled or deleted:
+  «за 11.2026 вже є інвойс …», `NewInvoice::overlapping()`, which doesn't refuse) and a draft through `POST invoices` with everything else from
   `invoices/defaults`, the body the web app's form sends for those lines. **As the last one** (fix plan 1, session
   1b; `NewInvoice::AS_LAST`): the template is the contract's latest invoice with lines by period end, then issue date,
   then id, not a draft, cancelled or deleted, generated or uploaded, never a virtual record (`template()`); its lines
   are repeated in order with their project, work type, unit and description (`lines()`): an hour line asks only its
-  hours, nothing filled in (`0` or nothing leaves it out, one must stay), at the contract's rate for the new period for
+  hours, nothing filled in (only `0` leaves it out, an empty field is refused in place, so a stray Enter never drops a
+  line; one must stay), at the contract's rate for the new period for
   its work type (`charge_type_rates`, else `hourly_rate`), never the old price; a fixed line asks its amount, the last
-  one filled in. The form first says which invoice it repeats and lists its lines, wrapped; a description naming the
+  one filled in (emptied, refused the same way). The form first says which invoice it repeats and lists its lines, wrapped; a description naming the
   template's month as `August 2026` / `серпень 2026` names the new one (a note says so), and a template that wasn't
   for one whole month gets a note to check the descriptions (the contract's own description, `Contract::describe()`,
   doesn't depend on the period, so a line with it stays the same). The summary's question offers create / change the
   descriptions (each kept line's asked, filled with the present one, then the summary again) / cancel; a 422 of a line
   goes under that line's question. Refused to the web app, saying why: a client with work types and no template under
   any active contract (as soon as it is chosen), or a contract of such a client without one (as soon as it is chosen);
-  a line whose project or work type is no longer active or gone, a work type without a rate for the period, a line in
-  pieces, a fixed line of another quantity than one, a contract now in another currency than the template's, a
-  template with an adjustment (a discount or surcharge is usually particular to an invoice: not carried over).
+  as soon as the template is known, before the month is asked (`NewInvoice::assertRepeatable()`): a line whose project
+  or work type is no longer active or gone, a line in pieces, a fixed line of another quantity than one, a template
+  with an adjustment; once the month is known: a work type without a rate for the period, a contract now in another
+  currency than the template's (a discount or surcharge is usually particular to an invoice: not carried over).
   **One line** (design decision 4; `ONE_LINE`), offered while the client has no active work types: hours at the
-  contract's rate for the month or an amount; a contract without a description is refused once its defaults are read.
+  contract's rate for the month or an amount, its summary showing the description that will stand on the invoice; a
+  contract without a description is refused once its defaults are read.
   Where both are possible the form asks, as the last one first. In `prytax:invoice:new`, `--as-last` takes the lines
   (the default when it is the only way); `--hours` and `--amount` are repeated, one per template line of that kind in
   the lines' order (`--hours=0` leaves a line out), `--description` one per line of any kind in the lines' order
   (empty keeps a line's own); without a terminal every line needs its value; without `--as-last`, where one line can
   be made, the values are one line's; the summary printed numbers the lines and names each one's option
   (`(--hours #2)`), and a 422 of a line is said after that option. A client without an active contract is refused as
-  soon as it is chosen or named (`NewInvoice::assertInvoiceable()`); a month before the contract's start or more than
-  twelve months ahead is refused in place (and as `--period`), and one not ended yet is allowed, the summary saying so. On an invoice, `z` freeze, `Z` unfreeze
+  soon as it is chosen or named (`NewInvoice::assertInvoiceable()`); a month before the contract's start, beginning
+  after its end date (`ends_at`) or more than twelve months ahead is refused in place (and as `--period`), and one not ended yet is allowed, the summary saying so. On an invoice, `z` freeze, `Z` unfreeze
   (while it has no receipts), `s` sent (a date), `x` cancel, Backspace/Delete a draft deleted: each asks naming the
   invoice, and only the keys its `actions` allow are shown and answer; a key the status allows and the role doesn't
   says so, naming the role, as `n`, `p` and `+` do.
@@ -858,7 +869,8 @@ as the integration's user, only while an owner allows changes, and asks first.**
   over**: it writes where it is (`place()`) as `<run>.resume.json` and exits 75 (`TerminalFiles::HANDOVER`), the
   launcher moves the files and starts it again with the same options and `--resume`, passing the names saved
   (`PRYTAX_TERMINAL_SAVED`), and it comes back to the same screen, selection and filter saying what was saved (a blink
-  of about a second). Run any other way: into the folder it runs in when writable, else `storage/app/terminal/saved/`,
+  of about a second); a file the launcher couldn't put into that folder it keeps in a temporary folder and hands back
+  by its full path, which the footer says with why (`Terminal::savedNotice()`). Run any other way: into the folder it runs in when writable, else `storage/app/terminal/saved/`,
   its full path said, and that the folder couldn't be written (`TerminalFiles::$fellBack`). `--output=<path>` (or `-`, stdout) chooses. Outboxes older than a day go whenever one is made;
   an exit 75 with nothing to move ends the launcher's loop with a failure. `--open=<place>` (`Terminal::placeOf()`:
   `overview`, `quarter:2026Q3`, `invoices`, `invoices:unpaid|drafts`, `invoice:<number or id>`) starts the app there.
@@ -1004,7 +1016,16 @@ as the integration's user, only while an owner allows changes, and asks first.**
   a `docker exec` whose client was killed or whose window was closed (the README's one-line command, or `./start`
   itself killed): Docker keeps the container's pseudo-terminal open, so neither an end of input nor a hangup comes,
   and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never asked again
-  nor given up on.
+  nor given up on. The same watch runs during a form (fix plan 2; it was paused there, so a form left behind stayed in
+  the container for good): the form is cancelled, nothing written, and the app ends with 129, about 30–45 s after the
+  terminal was last heard; and a plain command's form on a terminal (`prytax:invoice:new` asking its questions, which
+  a killed `docker exec` would otherwise leave waiting for ever) reads through an `AppTerminal` that asks the device
+  attributes once before it (`AppTerminal::watching()`), and is cancelled the same way (exit 1, «нічого не записано»).
+  The answers arrive on the same input as the typing, so `AppTerminal::read()` takes them out: also one glued to a
+  typed key, or split across two reads (its start held back until its rest comes), and an Esc read while an answer is
+  awaited (within `probeAfter` of an ask) is given 0.5 s (`REST_WITHIN`) for the answer's rest, so it is never taken
+  for the Esc that cancels a form; between a form's prompts the tty's echo stays off, so an answer arriving there is
+  never shown.
 - **`./start terminal [options]`** and the other words (bash; R7): `invoices`, `invoice new`, `invoice pdf`,
   `receipt add`, `tax pay`, `declaration` and `declaration filed` run the matching artisan command with the rest of the
   line as its options, through the same guarded run, valid for bash 3.2 (macOS). After each run it moves what the run's

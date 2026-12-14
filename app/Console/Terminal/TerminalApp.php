@@ -32,6 +32,14 @@ use Throwable;
  * read again. Without changes allowed the write keys are left out of the footer, and pressing one says where an owner
  * allows them.
  *
+ * `d` on a frozen invoice saves its PDF (R5), read through the source (`TerminalFileSource`), with or without changes
+ * allowed, under the invoice's own file name (`TerminalFiles`): run by the launcher, into the run's outbox, and the app
+ * **hands over**: it keeps where it is (`place()`) beside the outbox and ends with exit code 75, restoring the terminal
+ * as a quit does, so that the launcher moves the file into the folder it was started from and starts the app again
+ * with `--resume`, which comes back to the same place and says what was saved on the footer; run any other way, into
+ * the folder it runs in (or `storage/app/terminal/saved/`), said with its full path on the footer. A draft has no PDF:
+ * `d` says to freeze it first.
+ *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
@@ -351,6 +359,13 @@ class TerminalApp
     protected ?TerminalWriter $writer;
 
     /**
+     * Where a file saved for the person lands.
+     *
+     * @var TerminalFiles
+     */
+    protected TerminalFiles $files;
+
+    /**
      * The question asked on the footer, or null.
      *
      * @var FooterQuestion|null
@@ -389,6 +404,7 @@ class TerminalApp
      * @param array<string, string|false> $env The environment (`NO_COLOR`, `TERM`, `COLORTERM`, `PRYTAX_TERMINAL_*`).
      * @param array<string, mixed> $place Where to open (`place()`'s keys, or a part of them, as `--open` gives), on
      *                                    the ФОП, or on the first one chosen on the picker.
+     * @param TerminalFiles|null $files Where a file saved for the person lands; as the environment says by default.
      */
     public function __construct(
         protected TerminalSource $source,
@@ -398,10 +414,12 @@ class TerminalApp
         protected string $theme = 'auto',
         protected bool $ascii = false,
         protected array $env = [],
-        protected array $place = []
+        protected array $place = [],
+        ?TerminalFiles $files = null,
     ) {
         $this->profile = $profile;
         $this->writer = $source instanceof TerminalWriter ? $source : null;
+        $this->files = $files ?? TerminalFiles::fromEnvironment($env);
         $this->style = new Style(new Theme(Theme::depthFor($env, $output->isDecorated())), Glyphs::of(Glyphs::asciiFor($ascii, $env)));
     }
 
@@ -859,7 +877,8 @@ class TerminalApp
 
     /**
      * Handle a key on an invoice: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll it; Esc, ← or h back
-     * to the list; `z`, `Z`, `s`, `x` and Backspace/Delete its status's writes (`ask()`); `r` reload, `?` help.
+     * to the list; `z`, `Z`, `s`, `x` and Backspace/Delete its status's writes (`ask()`); `d` its PDF (`savePdf()`);
+     * `r` reload, `?` help.
      *
      * @param string $key
      *
@@ -875,6 +894,7 @@ class TerminalApp
             Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->invoiceScroll = 0,
             Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->invoiceScroll = PHP_INT_MAX >> 1,
             in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h'], true) => $this->screen = self::Invoices,
+            $key === 'd' => $this->savePdf(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
             default => $this->ask($key),
@@ -1307,8 +1327,7 @@ class TerminalApp
         if ($this->seek !== null) {
             $seek = $this->seek;
             $this->seek = null;
-            $found = array_find(InvoicesData::shown($this->invoices, 'all'), fn (array $invoice) => (ctype_digit($seek) && $invoice['id'] === (int) $seek)
-                || mb_strtolower((string) $invoice['number']) === mb_strtolower($seek));
+            $found = InvoicesData::find($this->invoices, $seek);
 
             if ($found === null) {
                 $this->message = trans('terminal.errors.no_invoice', ['invoice' => $seek]);
@@ -1466,6 +1485,7 @@ class TerminalApp
                 $this->invoiceScrolls ? [$arrows, $key('scroll'), 5] : null,
                 ['esc', $key('back'), 9],
                 ...$this->actionKeys(),
+                $this->source instanceof TerminalFileSource && in_array('pdf', $this->invoiceDetails[(int) $this->invoice]['actions'] ?? [], true) ? ['d', $key('pdf'), 6] : null,
                 ...$common,
             ])),
             default => array_values(array_filter([
@@ -1683,6 +1703,69 @@ class TerminalApp
         $this->filter = in_array('draft', InvoicesData::FILTERS[$this->filter], true) ? $this->filter : 'all';
         $this->afterWrite();
         $this->notice = trans('terminal.app.done.created', ['number' => trans('terminal.invoices.next', ['number' => $data['number_preview'] ?? trans('terminal.invoices.no_number')])]);
+    }
+
+    /**
+     * Save the open invoice's PDF (R5), read through the source, under its own file name: run by the launcher, into the
+     * run's outbox, then hand over (the place kept beside it, the app ended with exit code 75, the terminal restored as
+     * a quit restores it); otherwise into the folder the app runs in (or `storage/app/terminal/saved/`), never over a
+     * file, said with its full path. A draft says to freeze it first; a refusal is one line on the footer.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function savePdf(): void
+    {
+        $invoice = $this->invoiceDetails[(int) $this->invoice] ?? null;
+
+        if ($invoice === null || $this->profile === null || !$this->source instanceof TerminalFileSource) {
+            return;
+        }
+
+        if ($invoice['status'] === 'draft') {
+            $this->message = trans('terminal.pdf.draft');
+
+            return;
+        }
+
+        if (!in_array('pdf', $invoice['actions'], true)) {
+            $this->message = trans('terminal.pdf.none');
+
+            return;
+        }
+
+        // The PDF may be rendered again first, which takes a moment
+        $this->notice = trans('terminal.pdf.reading');
+        $this->draw();
+        $this->notice = null;
+
+        try {
+            $answer = $this->source->invoicePdf($this->profile, (int) $invoice['id']);
+
+            if (!$answer->ok() || $answer->file === null) {
+                $this->message = trans('terminal.app.refused', ['message' => NewInvoice::refusalOf($answer)]);
+
+                return;
+            }
+
+            $name = TerminalFiles::nameOf($answer->file['name'] ?? null, $invoice['file_name'] ?? (($invoice['number'] ?? 'invoice') . '.pdf'));
+            $path = $this->files->save($name, $answer->file['bytes']);
+
+            if ($this->files->handsOver()) {
+                $this->files->keepResume($this->place());
+                $this->quit(TerminalFiles::HANDOVER);
+
+                return;
+            }
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        $this->notice = trans('terminal.pdf.saved', ['path' => $path]);
     }
 
     /**

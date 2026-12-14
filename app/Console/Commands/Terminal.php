@@ -13,6 +13,7 @@ use PryTax\Console\Terminal\SessionSource;
 use PryTax\Console\Terminal\TerminalApp;
 use PryTax\Console\Terminal\TerminalCommand;
 use PryTax\Console\Terminal\TerminalException;
+use PryTax\Console\Terminal\TerminalFiles;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalText;
 use PryTax\Models\Payment;
@@ -27,7 +28,9 @@ use PryTax\Models\TaxPayment;
  * full-screen app, opened where `--open` says (the overview, a quarter, the invoices in a filter, an invoice);
  * otherwise (piped, `--no-interaction`) the overview printed once as a plain aligned table, or with `--json` the same
  * data (`OverviewData`) as JSON on one line. It reads as `--user` (or the only user), the ФОП of `--profile` (or the
- * only one), in `--locale` (or the user's language), and keeps nothing.
+ * only one), in `--locale` (or the user's language), and keeps nothing. `--resume` is the launcher's: after the app
+ * handed over to save a PDF (exit code 75, `TerminalFiles`), it starts where the app was (the state it kept, which is
+ * then deleted; without one, as usual) and says on the footer what the launcher saved.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -39,6 +42,7 @@ use PryTax\Models\TaxPayment;
     {--theme=auto : The full-screen app\'s theme: auto, light or dark}
     {--ascii : The full-screen app without box drawing or block glyphs}
     {--open= : Where the full-screen app opens: overview, quarter:2026Q3, invoices, invoices:unpaid, invoices:drafts or invoice:<number or id>}
+    {--resume : The launcher\'s: start where the app handed over to save a file, and say what was saved}
     {--json : The overview as JSON, on one line}')]
 #[Description('Show a ФОП\'s quarters and taxes: a full-screen overview on a terminal, a table or JSON otherwise')]
 class Terminal extends TerminalCommand
@@ -159,18 +163,50 @@ class Terminal extends TerminalCommand
      */
     protected function runFullScreen(TerminalSession $session): int
     {
+        $files = TerminalFiles::fromEnvironment(getenv());
+        [$place, $profile, $notice] = self::resumed($files, (bool) $this->option('resume'), $this->place, $session->profiles()->pluck('id')->all());
+
         $app = new TerminalApp(
             new SessionSource($session),
             new AppTerminal,
             $this->output->getOutput(),
-            $this->profileToOpen($session),
+            $profile ?? $this->profileToOpen($session),
             (string) $this->option('theme'),
             (bool) $this->option('ascii'),
             getenv(),
-            $this->place,
+            $place,
+            $files,
         );
+        $app->notice = $notice;
 
         return $app->run();
+    }
+
+    /**
+     * Get where the app starts: with `--resume`, the place the app kept when it handed over (taken, so deleted), on its
+     * ФОП when that can still be seen; else `--open`'s place, on the ФОП `--profile` names; and the footer's notice of
+     * what the launcher saved meanwhile, or null.
+     *
+     * @param TerminalFiles $files
+     * @param bool $resume
+     * @param array<string, mixed> $place `--open`'s place.
+     * @param list<int> $profiles The ids of the ФОП the session sees.
+     *
+     * @return array{0: array<string, mixed>, 1: int|null, 2: string|null}
+     */
+    public static function resumed(TerminalFiles $files, bool $resume, array $place, array $profiles): array
+    {
+        $state = $resume ? $files->takeResume() : null;
+        $saved = $files->saved();
+        $notice = $saved === [] ? null : trans('terminal.pdf.saved', ['path' => implode(', ', $saved)]);
+
+        if ($state === null) {
+            return [$place, null, $notice];
+        }
+
+        $profile = is_int($state['profile'] ?? null) && in_array($state['profile'], $profiles, true) ? $state['profile'] : null;
+
+        return [$profile === null ? $place : $state, $profile, $notice];
     }
 
     /**

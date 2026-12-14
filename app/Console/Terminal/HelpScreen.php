@@ -84,6 +84,7 @@ final class HelpScreen
                 ['s', $help('send')],
                 ['x', $help('cancel')],
                 ['Backspace  Delete', $help('delete')],
+                ['d', $help('pdf')],
             ],
             'question' => [
                 ['Enter  y', $help('answer_yes')],

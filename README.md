@@ -115,6 +115,17 @@ dates of what happened (a receipt, a tax paid, an invoice sent, a declaration fi
   and `./start declaration filed 2026Q3 [--date=…]`. A monthly cron line:
   `./start invoice new --client=… --contract=… --hours=… --freeze --pdf --yes`.
 
+A new invoice (`n`, `invoice new`) repeats the lines of the client's last invoice under the contract (the latest by
+period, not a draft or cancelled): each line keeps its project, work type and description, an hour line asks only its
+hours (`0` or nothing leaves it out) at the contract's rate for the new month, a fixed line its amount (the last one
+filled in); the summary lists every line and offers to change the descriptions. Or it is one line, a contract's hours
+or an amount, while the client has no work types; the form asks which when both are possible. In the command,
+`--as-last` takes the lines (the default for a client with work types), `--hours` and `--amount` are repeated, one per
+line of that kind in the lines' order (`--hours=80 --hours=6.5 --amount=300`), `--description` one per line of any
+kind, and the summary numbers the lines with the option each took. What the terminal can't repeat as it was (a client
+with work types and no invoice yet, a work type or project no longer active, no rate for the month, an adjustment, a
+contract now in another currency) it refuses, saying why: make that one in the web app.
+
 Taxes are marked paid from the account set as primary in Settings → Taxes and notifications → Paying taxes (asked when
 several are listed and none is primary); a payment from a foreign-currency account, and anything else the terminal
 doesn't do, is recorded in the web app. `P` and `tax pay` leave sent payments as they are (each is confirmed with `p`

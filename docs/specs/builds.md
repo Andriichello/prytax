@@ -726,8 +726,8 @@ as the integration's user, only while an owner allows changes, and asks first.**
 - **The commands** (`app/Console/Commands`, on `TerminalCommand`): reads `prytax:terminal {--user=} {--profile=}
   {--locale=} {--theme=auto} {--ascii} {--open=} {--resume} {--json}`, `prytax:declaration {period?} {--json}`
   (`2026Q3`; the last completed quarter by default, the one normally declared) and `prytax:invoices {--status=}
-  {--year=} {--json}`; writes `prytax:invoice:new {--client=} {--contract=} {--period=} {--hours=|--amount=} {--freeze}
-  {--pdf} {--yes} {--json}`, `prytax:receipt:add {--invoice=}|({--client=} {--contract=} {--period=}) {--date=}
+  {--year=} {--json}`; writes `prytax:invoice:new {--client=} {--contract=} {--period=} {--as-last} {--hours=*} {--amount=*}
+  {--description=*} {--freeze} {--pdf} {--yes} {--json}`, `prytax:receipt:add {--invoice=}|({--client=} {--contract=} {--period=}) {--date=}
   {--amount=} {--account=} {--yes} {--json}`, `prytax:tax:pay {period?} {--tax=} {--date=} {--account=} {--yes}
   {--json}` and `prytax:declaration:filed {period?} {--date=} {--clear} {--yes}`; and `prytax:invoice:pdf {invoice}
   {--output=}` (a read, which saves a file). Each takes `--user`, `--profile`, `--locale`. On a terminal (stdin and
@@ -817,13 +817,35 @@ as the integration's user, only while an owner allows changes, and asks first.**
   (`InvoicePanel`: items, totals, received, outstanding, file name); `InvoiceScreen` scrolls whole when short, at most
   72 columns wide (`InvoiceScreen::WIDTH`), its items' amounts and totals in one column. `tab`
   cycles the filter (усі / неоплачені / чернетки). An overdue invoice shows its due date itself, as the overview does.
-  Writes: `n` on the list, a new invoice (`NewInvoice`, `NewInvoiceForm`; design decision 4): client, contract (only
-  the client's), month (the one before today's), hours at the contract's rate for the month or an amount, then the
-  summary (number preview, total, due date, account) and a draft through `POST invoices` with everything else from
-  `invoices/defaults`; a client with charge types of its own or without an active contract is refused with "make it in
-  the web app" as soon as it is chosen or named (`NewInvoice::assertInvoiceable()`), a contract without a description
-  once its defaults are read; a month before the contract's start or more than twelve months ahead is refused in place
-  (and as `--period`), and one not ended yet is allowed, the summary saying so. On an invoice, `z` freeze, `Z` unfreeze
+  Writes: `n` on the list, a new invoice (`NewInvoice`, `NewInvoiceForm`): client, contract (only the client's), the
+  way where both are possible, month (the one before today's), then the lines, the summary (every line, total, number
+  preview, due date, account; notes) and a draft through `POST invoices` with everything else from
+  `invoices/defaults`, the body the web app's form sends for those lines. **As the last one** (fix plan 1, session
+  1b; `NewInvoice::AS_LAST`): the template is the contract's latest invoice with lines by period end, then issue date,
+  then id, not a draft, cancelled or deleted, generated or uploaded, never a virtual record (`template()`); its lines
+  are repeated in order with their project, work type, unit and description (`lines()`): an hour line asks only its
+  hours, nothing filled in (`0` or nothing leaves it out, one must stay), at the contract's rate for the new period for
+  its work type (`charge_type_rates`, else `hourly_rate`), never the old price; a fixed line asks its amount, the last
+  one filled in. The form first says which invoice it repeats and lists its lines, wrapped; a description naming the
+  template's month as `August 2026` / `серпень 2026` names the new one (a note says so), and a template that wasn't
+  for one whole month gets a note to check the descriptions (the contract's own description, `Contract::describe()`,
+  doesn't depend on the period, so a line with it stays the same). The summary's question offers create / change the
+  descriptions (each kept line's asked, filled with the present one, then the summary again) / cancel; a 422 of a line
+  goes under that line's question. Refused to the web app, saying why: a client with work types and no template under
+  any active contract (as soon as it is chosen), or a contract of such a client without one (as soon as it is chosen);
+  a line whose project or work type is no longer active or gone, a work type without a rate for the period, a line in
+  pieces, a fixed line of another quantity than one, a contract now in another currency than the template's, a
+  template with an adjustment (a discount or surcharge is usually particular to an invoice: not carried over).
+  **One line** (design decision 4; `ONE_LINE`), offered while the client has no active work types: hours at the
+  contract's rate for the month or an amount; a contract without a description is refused once its defaults are read.
+  Where both are possible the form asks, as the last one first. In `prytax:invoice:new`, `--as-last` takes the lines
+  (the default when it is the only way); `--hours` and `--amount` are repeated, one per template line of that kind in
+  the lines' order (`--hours=0` leaves a line out), `--description` one per line of any kind in the lines' order
+  (empty keeps a line's own); without a terminal every line needs its value; without `--as-last`, where one line can
+  be made, the values are one line's; the summary printed numbers the lines and names each one's option
+  (`(--hours #2)`), and a 422 of a line is said after that option. A client without an active contract is refused as
+  soon as it is chosen or named (`NewInvoice::assertInvoiceable()`); a month before the contract's start or more than
+  twelve months ahead is refused in place (and as `--period`), and one not ended yet is allowed, the summary saying so. On an invoice, `z` freeze, `Z` unfreeze
   (while it has no receipts), `s` sent (a date), `x` cancel, Backspace/Delete a draft deleted: each asks naming the
   invoice, and only the keys its `actions` allow are shown and answer; a key the status allows and the role doesn't
   says so, naming the role, as `n`, `p` and `+` do.
@@ -1000,7 +1022,8 @@ as the integration's user, only while an owner allows changes, and asks first.**
   (the screen, the cursor, `stty` as it was) and exits 143, 129 or 130; when the client ends by a signal (it was
   killed: 137), the same with `SIGTERM`. Seen: each takes about 0.2 s, and nothing is left in the container.
 - **Not covered:** editing an invoice's items, invoice settings, clients, contracts, accounts, transfers, refunds,
-  uploads, statement import and backups (the web app's); several lines or charge types in a new invoice; a receipt
+  uploads, statement import and backups (the web app's); a new invoice's lines beyond repeating the last invoice's
+  (adding or reordering lines, other projects or work types, an adjustment, items in pieces); a receipt
   landing on an account of another currency, a correction note for a declared quarter, a tax payment from a
   foreign-currency account (the amount that left it), opening balances, a tax payment allocated to a whole quarter, and
   taking a submitted declaration back (which the API doesn't allow at all): each is refused or shown read-only, saying
@@ -1044,12 +1067,15 @@ as the integration's user, only while an owner allows changes, and asks first.**
   and 160×40, uk and en, Unicode and ASCII: no `…`/`...` but at the end of a name; every write key, question, refusal
   and what a write did; a quarter's tax lines of every kind with the cursor on each, its question, and `P`'s and
   `D`'s), round 2's `FooterQuestionTest`, `InvoicesDataTest`, `InvoiceScreensTest`, `TerminalWritesTest` (the
-  invoice's writes as the web app's), `TerminalFilesTest`, `TerminalPdfTest` (the outbox, the hand-over, `--resume`),
+  invoice's writes as the web app's; the lines of the last invoice re-rated for the new period, the rows equal to the
+  API's for the web form's body, a line left out, a line's 422 under it, fixed lines and descriptions changed, nothing
+  written when left at any step), `TerminalFilesTest`, `TerminalPdfTest` (the outbox, the hand-over, `--resume`),
   `TerminalReceiptsTest`, `TerminalTaxesTest` (a line paid, an ЄСВ month, a sent payment confirmed, a payment undone,
   each the row the web app's request leaves and audited as the terminal's; `P` with the quarter's and the overview's
   figures then the API's and `prytax:declaration --json`'s; `P` stopped at a refusal; `D` and the lock; the account
   chosen; a foreign-currency account, a range and changes not allowed refused), `QuarterDataTest` (the tax lines are the
-  API ledger's items of the quarter and add up to its summary), and the commands' `InvoicesTest`, `InvoiceNewTest`,
+  API ledger's items of the quarter and add up to its summary), and the commands' `InvoicesTest`, `InvoiceNewTest` (also the template chosen, the repeated options, each
+  refusal of what can't be repeated), `NothingCutTest`'s lines form at 60×15 with long descriptions,
   `InvoicePdfTest`, `ReceiptAddTest`, `TaxPayTest`, `DeclarationFiledTest`, `WriteRefusalsTest` (a role refused
   first, naming it; an early refusal in the acting user's language), `FormOutputTest` (the forms without colour and in
   ASCII), `TerminalSignalsTest` (a signal during a form ends the app, the Ctrl+C key cancels the form only, the tty's

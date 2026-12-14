@@ -184,6 +184,39 @@ class AppTerminalTest extends TestCase
     }
 
     /**
+     * Test that while the app is in a form (`pause()`) the silence isn't watched: nothing is asked and the terminal
+     * isn't given up on, however long the form takes; on the way back (`resume()`) the silence counts from then, so the
+     * time spent in the form doesn't make it look gone, nor asked at once.
+     *
+     * @return void
+     */
+    public function testDoesNotWatchTheSilenceDuringAForm(): void
+    {
+        $terminal = $this->terminal();
+        fwrite($this->input[1], "\e[?62;22c");
+        $this->assertTrue($terminal->probe());
+        fread($this->output[1], 64);
+
+        $terminal->pause();
+        $start = microtime(true);
+
+        // Longer than the last ask and its wait: a read waits its whole timeout, and nothing is asked
+        $this->assertSame(0, $this->idle($terminal, 0.25));
+        $this->assertFalse($terminal->gone);
+        $this->assertTrue($terminal->alive());
+        $this->assertLessThan(0.4, microtime(true) - $start);
+
+        $terminal->resume();
+
+        $this->assertSame(0, $this->idle($terminal, 0.03));
+        $this->assertTrue($terminal->alive());
+        $this->assertFalse($terminal->gone);
+
+        // Watched again: silent past `probeAfter` since the return, it is asked
+        $this->assertGreaterThanOrEqual(1, $this->idle($terminal, 0.08));
+    }
+
+    /**
      * Get the terminal on the sockets, with short waits: asked after 0.05 s of silence and every 0.05 s after, for
      * the last time after 0.15 s, and gone 0.03 s later.
      *

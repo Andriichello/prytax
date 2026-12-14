@@ -140,6 +140,37 @@ class TerminalApiTest extends TestCase
     }
 
     /**
+     * Test that a frozen invoice's PDF comes back from the real endpoint with the bytes stored, under its file name,
+     * without changes allowed; and that a generated PDF whose file is missing comes back rendered again (a PDF), the
+     * invoice's own document left as it was (the row of the file rendered meanwhile rolled back with the read).
+     *
+     * @return void
+     */
+    public function testAnInvoicesPdfComesBackWithTheStoredBytes(): void
+    {
+        Storage::fake((string) config('api-core.files.disk'));
+        $profile = $this->createProfile();
+        $session = $this->terminalSession($this->userOf($profile->organization));
+        $invoice = $this->createFrozenInvoice($profile, $this->createAccount($profile))->load('primaryFile');
+        $stored = $invoice->primaryFile->contents();
+
+        $answer = $session->invoicePdf($profile->id, $invoice->id);
+
+        $this->assertSame(200, $answer->status);
+        $this->assertStringStartsWith('%PDF-', $stored);
+        $this->assertSame($stored, $answer->file['bytes']);
+        $this->assertSame($invoice->primaryFile->name, $answer->file['name']);
+        $this->assertSame('application/pdf', $answer->file['type']);
+
+        $invoice->primaryFile->storage()->delete($invoice->primaryFile->path);
+        $again = $session->invoicePdf($profile->id, $invoice->id);
+
+        $this->assertSame(200, $again->status);
+        $this->assertStringStartsWith('%PDF-', $again->file['bytes']);
+        $this->assertSame($invoice->primary_file_id, $invoice->fresh()->primary_file_id);
+    }
+
+    /**
      * Test that a read through the API keeps nothing, and that after a request the locale, the signed-in user and
      * guard, and the current organization and ФОП are as before it.
      *

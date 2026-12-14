@@ -5,6 +5,7 @@ namespace Tests\Feature\Console\Commands;
 use Carbon\CarbonImmutable;
 use Core\Models\AuditLog;
 use Core\Models\User;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Artisan;
@@ -172,6 +173,41 @@ class InvoiceNewTest extends TestCase
         $this->assertSame(InvoiceStatus::Ready, $invoice->status);
         $this->assertSame(['2026-10-01', '2026-10-31', '450.00'], [$invoice->period_start->toDateString(), $invoice->period_end->toDateString(), $invoice->total]);
         $this->assertAuditedByTheTerminal($invoice, 'updated');
+    }
+
+    /**
+     * Test that `--pdf` saves the frozen invoice's PDF under its own name into the folder the command runs in, saying
+     * where on stderr while stdout holds the JSON; and that without `--freeze` it is refused before anything is written.
+     *
+     * @return void
+     */
+    public function testSavesTheFrozenInvoicesPdf(): void
+    {
+        $folder = sys_get_temp_dir() . '/prytax-invoice-new-' . bin2hex(random_bytes(6));
+        mkdir($folder);
+        $before = (string) getcwd();
+        chdir($folder);
+
+        try {
+            $refused = Artisan::call('prytax:invoice:new', ['--hours' => '10', '--pdf' => true, '--yes' => true, '--no-interaction' => true]);
+            $refusal = Artisan::output();
+            $this->assertSame(1, $refused);
+            $this->assertSame(trans('terminal.pdf.needs_freeze', [], 'uk') . PHP_EOL, $refusal);
+            $this->assertSame(0, Invoice::query()->withoutGlobalScopes()->count());
+
+            $code = Artisan::call('prytax:invoice:new', ['--hours' => '10', '--freeze' => true, '--pdf' => true, '--yes' => true, '--json' => true]);
+            $lines = explode(PHP_EOL, trim(Artisan::output()));
+            $invoice = Invoice::query()->withoutGlobalScopes()->with('primaryFile')->sole();
+            $name = $invoice->primaryFile->name;
+
+            $this->assertSame(0, $code, implode(PHP_EOL, $lines));
+            $this->assertSame($invoice->number, json_decode($lines[0], true, flags: JSON_THROW_ON_ERROR)['number']);
+            $this->assertSame("Збережено: $folder/$name", $lines[1]);
+            $this->assertSame($invoice->primaryFile->contents(), file_get_contents("$folder/$name"));
+        } finally {
+            chdir($before);
+            (new Filesystem)->deleteDirectory($folder);
+        }
     }
 
     /**

@@ -127,6 +127,12 @@ class WriteRefusalsTest extends TestCase
         $this->assertSame(1, Artisan::call('prytax:invoices', ['--no-interaction' => true]));
         $this->assertStringContainsString('Термінал вимкнено', Artisan::output());
 
+        // Turned off with only the user who turned it on known (no one chosen, no one recorded turning it off): theirs
+        config(['app.locale' => 'en']);
+        DB::table('integrations')->update(['acting_user_id' => null, 'enabled_by_user_id' => $this->owner->id, 'disabled_by_user_id' => null]);
+        $this->assertSame(1, Artisan::call('prytax:invoices', ['--no-interaction' => true]));
+        $this->assertStringContainsString('Термінал вимкнено', Artisan::output());
+
         // Setting a language sets `app.locale`: the app's English again
         config(['app.locale' => 'en']);
         DB::table('integrations')->delete();

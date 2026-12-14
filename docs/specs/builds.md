@@ -712,19 +712,30 @@ the app, no longer only Boost's).
 - **Tests:** `IntegrationControllerTest` (9), `McpSessionTest` (8), `PryTaxServerTest` (8), `ClaudeConnectionTest`
   (2), `StartTest` (Tools → Claude; refused in the container); SPA `integrations.test.ts`.
 
-## 8. The terminal (`prytax:terminal`, read-only)
+## 8. The terminal (`prytax:terminal`)
 
 Added on 2026-12-05, at the owner's request: a full-screen overview of a ФОП's quarters and taxes in the terminal, like
 [quarterback](https://github.com/boatri/quarterback), for the Docker local app (`./start`). It is part of the app's
 image: artisan commands in PHP, reading through the app's own services in-process, as the MCP server's read tools do
-(§7). **Read-only.** Built on branch `feat/terminal` in two sessions (the data and the commands; the full-screen app).
-- **The commands** (`app/Console/Commands`, on `TerminalCommand`): `prytax:terminal {--user=} {--profile=} {--locale=}
-  {--theme=auto} {--ascii} {--json}` and `prytax:declaration {period?} {--user=} {--profile=} {--locale=} {--json}`
-  (`2026Q3`; the last completed quarter by default, the one normally declared). On a terminal (stdin and stdout TTYs,
-  interaction allowed) `prytax:terminal` is the full-screen app; piped or with `--no-interaction`, the overview printed
-  once as a plain aligned table (`PlainOverview`, `PlainTable`: columns by display width), or with `--json` the same
-  data on one line; no escape codes off a terminal. `prytax:declaration` prints a quarter as the form reads
-  (`PlainDeclaration`) or JSON. Errors go to stderr with a failure and say what to do (`TerminalException`).
+(§7). Round 1 (read-only) was built on branch `feat/terminal` in two sessions (the data and the commands; the
+full-screen app). Round 2 (`storage/handoff/terminal-round-2.md`, the design; `terminal-round-2-build.md`, the plan
+with its rules R1–R7) made it an integration of its own and added invoices and quick records, the terminal's first
+writes, in four sessions: the gate and the way to write; invoices to read; invoices to write and the PDF with the
+launcher; receipts, taxes paid and the declaration filed. **Every write goes through the app's own API, in-process,
+as the integration's user, only while an owner allows changes, and asks first.**
+- **The commands** (`app/Console/Commands`, on `TerminalCommand`): reads `prytax:terminal {--user=} {--profile=}
+  {--locale=} {--theme=auto} {--ascii} {--open=} {--resume} {--json}`, `prytax:declaration {period?} {--json}`
+  (`2026Q3`; the last completed quarter by default, the one normally declared) and `prytax:invoices {--status=}
+  {--year=} {--json}`; writes `prytax:invoice:new {--client=} {--contract=} {--period=} {--hours=|--amount=} {--freeze}
+  {--pdf} {--yes} {--json}`, `prytax:receipt:add {--invoice=}|({--client=} {--contract=} {--period=}) {--date=}
+  {--amount=} {--account=} {--yes} {--json}`, `prytax:tax:pay {period?} {--tax=} {--date=} {--account=} {--yes}
+  {--json}` and `prytax:declaration:filed {period?} {--date=} {--clear} {--yes}`; and `prytax:invoice:pdf {invoice}
+  {--output=}` (a read, which saves a file). Each takes `--user`, `--profile`, `--locale`. On a terminal (stdin and
+  stdout TTYs, interaction allowed) `prytax:terminal` is the full-screen app; piped or with `--no-interaction`, the
+  overview printed once as a plain aligned table (`PlainOverview`, `PlainTable`: columns by display width), or with
+  `--json` the same data on one line; no escape codes off a terminal. `prytax:declaration` prints a quarter as the form
+  reads (`PlainDeclaration`) or JSON (`QuarterData`, its tax lines too); `prytax:invoices` a table (`PlainInvoices`) or
+  JSON. Errors go to stderr with a failure and say what to do (`TerminalException`).
 - **The gate** (round 2, `storage/handoff/terminal-round-2-build.md` R1; built 2026-12-05): the terminal is an
   integration of its own, `Integration::TERMINAL` beside Claude's, one per organization: off until an owner turns it on
   in Налаштування → Інтеграції (who, when), «Дозволити зміни» apart (who, when), an acting user (chosen, else the one
@@ -751,7 +762,7 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   language:** `--locale`, else the user's; `lang/{uk,en}/terminal.php` through `trans()` (not `__()`, which
   `LocalizationTest` holds to `uk.json`); English keeps ФОП, ЄП, ВЗ and ЄСВ. Each read runs in the organization and the
   ФОП **in a transaction always rolled back** (the services ensure tax periods and ЄСВ months as they go).
-- **The way to write** (R3; no command writes yet): `InProcessApi` (`app/Services/Api`), the part of Claude's
+- **The way to write** (R3): `InProcessApi` (`app/Services/Api`), the part of Claude's
   `ApiDispatcher` that builds a request to `/api/…` and hands it to `app()->handle()` as a user, now shared: JSON or a
   form with uploads, the user agent given, the guards made afresh with the user signed in, and after it the locale, the
   signed-in user and default guard, the container's request, the current organization and ФОП as before; while it runs,
@@ -767,12 +778,98 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   `refresh()`, refused (`terminal.errors.read_only`, nothing sent) while changes aren't allowed; the API's refusals
   (403, 409 a locked quarter, 422) come back as the answer, with their messages in the session's language. Both refuse
   a path of a ФОП the integration doesn't allow; `organization/integrations` is never reached.
+- **Asking** (R4). Every write says what it will do and asks first. In the full-screen app one question is asked on
+  the footer (`FooterQuestion`: yes or no, or a date with today filled in, typed in the language's date format;
+  `Enter`/`y` does it, `Esc`/`n` leaves it; a date which isn't one is refused in place; a question wider than the
+  footer wraps onto up to four lines, which the body gives up). A form of several fields (a new invoice, a receipt)
+  leaves the full screen for Laravel Prompts on the normal screen (`TerminalApp::inForm()`, `FormPrompts::run()`,
+  `FormTerminal`, `FormText`, `FormSelect`): the tty in its normal mode meanwhile, Ctrl+C and Esc cancel the form only
+  (`FormCancelled`), the terminal's liveness isn't watched, a resize is picked up on return, and the app comes back to
+  the same place however the form ended. A 422 puts its messages under the form's fields and asks again with what was
+  typed; any other refusal is one line on the footer («Не зроблено: …»), nothing changed. After a write the data it
+  changes is read again. Without changes allowed the write keys are left out of the footer and the help says where an
+  owner allows them; pressing one says so (`terminal.errors.read_only`). In plain commands, as `InvoiceNew::readAs()`
+  does: refused without changes allowed; on a terminal the same summary and question (a Prompts confirm, or the form);
+  without one, or to skip it, `--yes`, without which nothing is written and the command fails saying so; `--json`
+  prints the API's answer (its `data`) on one line; a refusal exits 1 with the API's message on stderr.
+- **Invoices** (tab `2`). `InvoicesData` (a ФОП's invoices, newest first by year: number or the freeze's preview,
+  client, period, total and currency, status, due date, received and outstanding, overdue since; counts per filter;
+  `find()` by number in any case or id) and `InvoiceData` (one invoice: its fields, items, totals, receipts, file name,
+  and `actions`, those its status and the API's policy allow the user: freeze, unfreeze, send, receipt, pdf, cancel,
+  delete), plain arrays from the queries and resources the web app's list and page use. `InvoicesScreen` gives up the
+  due date, then the period, where narrow (a number is never cut), with year headings and a side panel when wide
+  (`InvoicePanel`: items, totals, received, outstanding, file name); `InvoiceScreen` scrolls whole when short. `tab`
+  cycles the filter (усі / неоплачені / чернетки). An overdue invoice shows its due date itself, as the overview does.
+  Writes: `n` on the list, a new invoice (`NewInvoice`, `NewInvoiceForm`; design decision 4): client, contract (only
+  the client's), month (the one before today's), hours at the contract's rate for the month or an amount, then the
+  summary (number preview, total, due date, account) and a draft through `POST invoices` with everything else from
+  `invoices/defaults`; a contract whose client has charge types of their own, a client without an active contract or a
+  contract without a description is refused with "make it in the web app". On an invoice, `z` freeze, `Z` unfreeze
+  (while it has no receipts), `s` sent (a date), `x` cancel, Backspace/Delete a draft deleted: each asks naming the
+  invoice, and only the keys its `actions` allow are shown and answer.
+- **A file for the person** (R5, the PDF). `d` on a frozen invoice (a draft says to freeze it first), and
+  `prytax:invoice:pdf`, read the API's PDF (`TerminalSession::invoicePdf()`: not rolled back, as the web app's GET
+  regenerates and attaches a missing file) and save it under the invoice's own file name (`InvoiceFileNamer`), never
+  over a file (`name (2).pdf`), through `TerminalFiles`: run by the launcher (`PRYTAX_TERMINAL_HANDOVER=1` beside
+  `PRYTAX_TERMINAL_RUN`) into the run's outbox, `storage/app/terminal/outbox/<run>/`, which the launcher moves into
+  the folder it was started from (`Saved: ./<name>` on stderr); the full-screen app, which can't end there, **hands
+  over**: it writes where it is (`place()`) as `<run>.resume.json` and exits 75 (`TerminalFiles::HANDOVER`), the
+  launcher moves the files and starts it again with the same options and `--resume`, passing the names saved
+  (`PRYTAX_TERMINAL_SAVED`), and it comes back to the same screen, selection and filter saying what was saved (a blink
+  of about a second). Run any other way: into the folder it runs in when writable, else `storage/app/terminal/saved/`,
+  its full path said. `--output=<path>` (or `-`, stdout) chooses. Outboxes older than a day go whenever one is made;
+  an exit 75 with nothing to move ends the launcher's loop with a failure. `--open=<place>` (`Terminal::placeOf()`:
+  `overview`, `quarter:2026Q3`, `invoices`, `invoices:unpaid|drafts`, `invoice:<number or id>`) starts the app there.
+- **Receipts.** `p` on an invoice with something left (the amount filled with it, the invoice's receiving account,
+  today), and `+` on the overview, a quarter or the list for one without an invoice (client, contract, month: the
+  API's virtual invoice), ask `NewReceiptForm` (`NewReceipt`): only the ФОП's active business accounts of the
+  receipt's currency are offered (one in another currency needs the amount that arrived, which the web app asks); the
+  summary is the API's own preview (`POST payments/preview` in a rolled-back read: the NBU rate and its date, UAH, ЄП,
+  ВЗ, what it leaves of the invoice); a preview the API refuses, or one whose quarter is declared (a correction needs a
+  note the web app asks for), is said under the date and asked again. The receipt is the web form's body (`POST
+  payments` with an `Idempotency-Key`), and an invoice it pays in full is marked paid on its date (`POST
+  invoices/{id}/pay`), as the form does by default. After it everything is read again.
+- **Taxes paid and the declaration filed** (on a quarter; `QuarterTaxes`). The quarter's tax lines are the tax
+  ledger's own items (`TaxLedger::items`, the API's `taxes/{year}/ledger`, the web app's Податки), those which belong to
+  the quarter: a receipt's ЄП and ВЗ to the receipt's quarter, ЄСВ's month to its quarter, a payment to the quarter of
+  its tax wherever it was made (a payment made in the quarter for an earlier quarter is that quarter's). They are what
+  is still owed (`unpaid`: a receipt's tax with no payment that didn't fail; what a month's payments, which didn't
+  fail, leave of its ЄСВ, for every month of a quarter once it has started) and the payments (`sent`, `paid`,
+  `failed`), the unpaid first, then failed, sent and paid, each oldest first; the app adds what the user's role may
+  write (`can`: create, update and delete tax payments, update the tax period). A line reads tax · what for (the
+  receipt's date and client, or ЄСВ's month, or the quarter for a payment allocated to a whole quarter) · amount · due
+  (of what is owed or sent) · status (не сплачено, надіслано / сплачено / не пройшов with its date). Writes, each the
+  request the web app sends: `p` on an unpaid line is the web form's new payment (`POST tax-payments` with an
+  `Idempotency-Key`; a receipt's ЄП or ВЗ names `payment_id` and the API takes the amount from the receipt; ЄСВ names
+  its year and month and the amount the line still owes, as the web form fills it; status `paid`, the date asked with
+  today filled in); `p` on a sent payment is its edit to `paid` on the date asked (its own date filled in), keeping
+  its account and amount (`PATCH tax-payments/{id}`); `u` deletes a payment (`DELETE`, the web form's «Видалити
+  платіж»), only one the web app opens (a receipt's ЄП or ВЗ, a month's ЄСВ); `P` pays every unpaid line of one quarter
+  after a summary (how many, the sums per tax, the account), one by one since the API has no request for several,
+  stopping at the first refusal and saying how many were recorded and which line was refused, the quarter read again
+  either way; `D` marks the declaration submitted (`PATCH tax-periods/{id}`: `declaration_status` `submitted`,
+  `declaration_submitted_at` the date asked), which locks the quarter (`TaxPeriodRepository`): a receipt in it or in an
+  earlier quarter of its year then needs a correction note, which the question says; the title then reads «подана
+  05.12.2026», and the overview's panel leaves the declaration's deadline out (as the app's alerts do for a submitted,
+  accepted or corrected one). The account is one taxes are paid from (Налаштування → Податки й сповіщення → Сплата
+  податків): the primary one, which the web form starts with; else the only one listed; else none; where several are
+  listed and none is primary, a Prompts select asks. One in a foreign currency is refused with "record it in the web
+  app" (the amount that left it is typed there): the terminal never guesses an amount. Opening balances are not netted
+  in the lines (as on Податки), while the quarter's «до сплати» is the declaration's, net of them. **A submitted
+  declaration can't be taken back**: the API moves it only to accepted or rejected (`assertTransition`), so `D` isn't
+  offered on it and says so, and `prytax:declaration:filed --clear` only takes a «filled in» mark back to none. The
+  quarter's own cursor is moved by Tab and Shift+Tab (round from the last to the first); the arrows still scroll the
+  receipts, or the whole body. `p` and `u` show only where the cursor's line can take them and the role allows it; `P`
+  and `D` only on one quarter (a range says to open one), `P` while it has unpaid lines, `D` once the quarter has
+  ended and its declaration can be submitted. `prytax:tax:pay` does `P` (`--tax=` some taxes, by name or as ЄП, ВЗ,
+  ЄСВ; sent and failed payments left as they are; nothing unpaid succeeds writing nothing), `prytax:declaration:filed`
+  does `D`.
 - **The data** (plain arrays): `OverviewData` (years from the first with data to the current one, newest first, each
   with its income, cap, taxes, amounts received per currency and its quarters: income, the reconciler's owed, paid,
   balance, deadline and state of each tax, the status and deadlines) and `QuarterData` (the declaration's readings since
   1 January, previously declared and this quarter, ЄСВ, the cap, what is left to pay, deadlines, the receipts). Every
   figure is the services' (`AccountingBooks`, `TaxReconciler`, `DeadlineScheduler`, `DeclarationFigures`,
-  `TaxLiabilityCalculator`, `AccountingView`); `QuarterStatus` turns the reconciler's states into in progress, overdue,
+  `TaxLiabilityCalculator`, `AccountingView`, `TaxLedger`); `QuarterStatus` turns the reconciler's states into in progress, overdue,
   due, paid or none; `ReceivedAmounts` sums receipts less refunds per currency. The overview takes 50–90 ms on the
   demo data, a quarter about 170 ms: the app loads the overview at start and each quarter when it is opened, and keeps
   what it loaded until `r`.
@@ -797,7 +894,12 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   (`QuarterScreen`; a range lists every quarter's receipts, the declaration is the last one's): the period, the
   status, what is left to pay, its dates; the declaration as the form has it (the last column in bold), ЄСВ, the cap,
   what is left of each tax, the deadlines; the receipts (date, amount, currency, NBU rate, UAH, from whom), scrolled,
-  saying which are in view («Надходження 1–5 / 10», counting receipts, not a range's quarter headings). It fits from
+  saying which are in view («Надходження 1–5 / 10», counting receipts, not a range's quarter headings); between them,
+  where the quarter has tax lines, those lines in a window of their own (at least three rows, more where the receipts
+  leave room), which keeps the cursor in view and says which lines it shows («Податки 3–6 / 11»), the cursor's row
+  marked by `›` (`>` in ASCII) and the selection's background (reverse video without colour); narrow, a tax line gives
+  up its deadline first, then its client's room shrinks, then the client is left out; the amount, the status and the
+  dates stay; a quarter without tax lines draws as round 1 did. It fits from
   60 columns without cutting a number, a date or a heading: the declaration takes short headings («З поч. року»,
   «Попередньо», «Since 1 Jan», «Previously»; `terminal.declaration.columns_short`) where the full ones don't fit, and
   puts them on two lines where even those don't; the running text (the heading line, a range's note, ЄСВ, the cap,
@@ -805,8 +907,9 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   quarter's name or a span of dates; first at a ` · `, which is left out there), the following lines indented; the
   receipts give up the NBU rate, then the currency's column (put beside the amount), where «from whom» wouldn't get 12
   columns, and only the name is cut with `…`, in a column at least as wide as its heading or left out. Where fewer
-  than five receipts would show under the declaration (a short window), the whole body scrolls as one (header and
-  footer fixed), without the blank lines between its blocks, its last line saying which receipts are in view and
+  than five receipts (or three tax lines) would show under the declaration (a short window), the whole body scrolls as
+  one (header and footer fixed), the tax lines in it; Tab scrolls it to the cursor, and scrolling away takes the cursor
+  to the nearest tax line in view; without the blank lines between its blocks, its last line saying which receipts are in view and
   whether it goes on below the window («Надходження 1–8 / 10 · далі нижче», «Далі нижче · надходжень: 10», «Далі
   нижче»; "More below"), and empty once its end is in view without receipts («Надходжень немає.» is said once).
   The panel's deadlines wrap under their label the same way, and the help wraps a description under its own column. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
@@ -814,9 +917,11 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window.
 - **The keys:** overview: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn, Home/End (g/G); J/K or Shift+↑/↓ extend the selection to a
   range, Esc drops it; Enter, → or l open; `c` the chart by quarter or year (shown while the panel is); `f` the picker
-  (several ФОП). Quarter: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll the receipts; Esc, ←, h
-  or Backspace back. Picker: ↑/↓ or k/j, Home/End; Enter, → or l open; Esc, ← or h back once a ФОП is open. Overview
-  and quarter: `r` reload. Everywhere: `?` help (Esc, `?`, Enter, ← or h close it), `q`, Ctrl+C or Ctrl+D quit.
+  (several ФОП); `+` a receipt. Quarter: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll the
+  receipts; Tab/Shift+Tab the tax line; `p`, `P`, `u`, `D`, `+`; Esc, ←, h or Backspace back. Invoices: the same moves,
+  `tab` the filter, Enter, `n`, `+`, `f`. An invoice: scroll, `z`, `Z`, `s`, `p`, `x`, Backspace/Delete, `d`; Esc, ← or
+  h back. The footer's question: Enter or `y`, Esc or `n`. Picker: ↑/↓ or k/j, Home/End; Enter, → or l open; Esc, ← or h back once a ФОП is open. Overview
+  and quarter: `r` reload. On a ФОП's screens `1` and `2` the tabs. Everywhere: `?` help (Esc, `?`, Enter, ← or h close it), `q`, Ctrl+C or Ctrl+D quit.
 - **Drawing** (`Cells`, `Glyphs`, `Theme`, `Style`): each frame is exactly the terminal's rows of at most its columns,
   built by pure functions, written from the top with each line placed and cleared to its end (not after a full-width
   line), inside synchronized output, with the line wrap off; the alternate screen and a hidden cursor while it runs.
@@ -851,7 +956,11 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   itself killed): Docker keeps the container's pseudo-terminal open, so neither an end of input nor a hangup comes,
   and `docker exec` passes no signal on. A terminal that never answered (some test harnesses) is never asked again
   nor given up on.
-- **`./start terminal [options]`** (bash): when the local app runs, `docker compose --env-file .env.docker.local exec`
+- **`./start terminal [options]`** and the other words (bash; R7): `invoices`, `invoice new`, `invoice pdf`,
+  `receipt add`, `tax pay`, `declaration` and `declaration filed` run the matching artisan command with the rest of the
+  line as its options, through the same guarded run, valid for bash 3.2 (macOS). After each run it moves what the run's
+  outbox holds (R5); it hands over only for `terminal` on a tty, `invoice pdf`, and `invoice new` with `--pdf`. For
+  `terminal`: when the local app runs, `docker compose --env-file .env.docker.local exec`
   with `-e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII`, `-T` when stdin or stdout
   isn't a terminal, `app php artisan prytax:terminal "$@"`; when it doesn't run, it says to run `./start` first. Not
   `exec`'d: the client runs in the background with the terminal's input, in the same process group (keys, Ctrl+C and
@@ -861,8 +970,13 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   touched), `SIGKILL` to any still there 2 s later, waits a second for the client, then restores the terminal itself
   (the screen, the cursor, `stty` as it was) and exits 143, 129 or 130; when the client ends by a signal (it was
   killed: 137), the same with `SIGTERM`. Seen: each takes about 0.2 s, and nothing is left in the container.
-- **Not covered:** writes in any screen or command (round 2's sessions 2–4 build them on `apiWrite`); the desktop app; a hosted server; a native Windows launcher (the README gives the one-line
-  `docker compose … exec` command instead).
+- **Not covered:** editing an invoice's items, invoice settings, clients, contracts, accounts, transfers, refunds,
+  uploads, statement import and backups (the web app's); several lines or charge types in a new invoice; a receipt
+  landing on an account of another currency, a correction note for a declared quarter, a tax payment from a
+  foreign-currency account (the amount that left it), opening balances, a tax payment allocated to a whole quarter, and
+  taking a submitted declaration back (which the API doesn't allow at all): each is refused or shown read-only, saying
+  so; the desktop app; a hosted server; a native Windows launcher (the README gives the one-line `docker compose …
+  exec` command instead).
 - **Checked** in a pseudo-terminal (a harness on `pyte`) on the scratch demo data at 120×40, 80×24, 200×50 and 50×12,
   in uk and en, 24-bit, 256, `NO_COLOR` and `--ascii`, a light and a dark answer and none, after resizes, and quitting by
   `q`, Ctrl+C, `SIGTERM` and `SIGHUP` (the screen, cursor and tty mode restored each time). After the test run, the
@@ -878,7 +992,10 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   for 20 s and answering again stays (asked 5, answered 3), one silent for good ends with 129 about 35 s after it was
   last heard (asked 4), one answering 1.5 s late is asked every ~11 s and stays, one that never answers is asked once
   and stays. `./start` itself killed by `SIGKILL` can't restore the terminal; its run ends by the
-  silence as above where the terminal answers the device attributes.
+  silence as above where the terminal answers the device attributes. Round 2 (invoices, forms, the PDF's hand-over,
+  receipts, taxes and the declaration) is checked by its tests and by hand only through the plain commands on a copy
+  of the scratch demo database; not yet in a pseudo-terminal, a real terminal emulator, on macOS or Windows, or with
+  the launcher's hand-over through real Docker.
 - **Tests:** `TerminalSessionTest` (round 2: off, the actor, another user named, an actor who can't sign in, several
   organizations, the ФОП allowed, the use recorded, read afresh), `TerminalApiTest` (a write through the API with the
   terminal's user agent in its audit entry, a viewer refused by the API, a locked quarter's message in both languages,
@@ -889,8 +1006,17 @@ image: artisan commands in PHP, reading through the app's own services in-proces
   panel, the comparisons and their narrowest fit, the panel at every height from 15 to 40 rows, the columns given up at 60×15, the help's keys and scroll and its
   wrapping, the quarter at 60 columns and scrolled whole in a short window (saying it goes on below, without blank
   lines, «no receipts» once), the scroll, too small, without colour),
-  `NothingCutTest` (every screen, at each cursor and scroll, at 60×15, 66×20, 72×20, 80×24, 100×30 and 120×40, uk and
-  en, Unicode and ASCII: no `…`/`...` but at the end of a name), `StyleTest` (unit: wrapping running text),
+  `NothingCutTest` (every screen, at each cursor and scroll, at 60×15, 66×20, 72×20, 80×24, 100×30, 120×40, 160×15
+  and 160×40, uk and en, Unicode and ASCII: no `…`/`...` but at the end of a name; every write key, question, refusal
+  and what a write did; a quarter's tax lines of every kind with the cursor on each, its question, and `P`'s and
+  `D`'s), round 2's `FooterQuestionTest`, `InvoicesDataTest`, `InvoiceScreensTest`, `TerminalWritesTest` (the
+  invoice's writes as the web app's), `TerminalFilesTest`, `TerminalPdfTest` (the outbox, the hand-over, `--resume`),
+  `TerminalReceiptsTest`, `TerminalTaxesTest` (a line paid, an ЄСВ month, a sent payment confirmed, a payment undone,
+  each the row the web app's request leaves and audited as the terminal's; `P` with the quarter's and the overview's
+  figures then the API's and `prytax:declaration --json`'s; `P` stopped at a refusal; `D` and the lock; the account
+  chosen; a foreign-currency account, a range and changes not allowed refused), `QuarterDataTest` (the tax lines are the
+  API ledger's items of the quarter and add up to its summary), and the commands' `InvoicesTest`, `InvoiceNewTest`,
+  `InvoicePdfTest`, `ReceiptAddTest`, `TaxPayTest`, `DeclarationFiledTest`, `StyleTest` (unit: wrapping running text),
   `AppTerminalTest` (unit: the input ended, a lost answer made up for by the next ask, a terminal that stops
   answering asked three times before it is gone, a first answer later than the start-up wait, one that never
   answered, the patient defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until

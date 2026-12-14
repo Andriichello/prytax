@@ -1739,7 +1739,8 @@ class TerminalApp
 
     /**
      * Get why the invoice's status doesn't allow the write, in one line, as the API's rules are
-     * (`InvoicePolicy`, `InvoiceLifecycle`): freeze and delete a draft only; unfreeze a ready invoice without receipts;
+     * (`InvoicePolicy`, `InvoiceLifecycle`): freeze and delete a draft only; unfreeze a ready invoice without receipts
+     * (one with receipts, of any status, is refused for them);
      * mark a ready one sent; cancel a ready or sent one without receipts (else delete them, or cancel it in the web app,
      * moving them to the invoice that replaces it); a receipt for a frozen one with something outstanding.
      *
@@ -1753,7 +1754,8 @@ class TerminalApp
         $status = trans("terminal.invoices.status.{$invoice['status']}");
         $receipts = Decimal::of((string) ($invoice['received'] ?? '0'))->isPositive() || (($invoice['receipts'] ?? []) !== []);
         $key = match (true) {
-            $action === 'unfreeze' && $invoice['status'] === 'ready' => 'unfreeze_receipts',
+            // A sent (or paid) one with receipts: they are what keeps it frozen, as the API refuses a ready one for them
+            $action === 'unfreeze' && ($invoice['status'] === 'ready' || $receipts) => 'unfreeze_receipts',
             $action === 'cancel' && in_array($invoice['status'], ['ready', 'sent'], true) && $receipts => 'cancel_receipts',
             $action === 'receipt' && ($invoice['outstanding'] ?? null) !== null => 'receipt_paid',
             default => $action,

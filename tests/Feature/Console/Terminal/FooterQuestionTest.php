@@ -15,7 +15,8 @@ use Tests\TestCase;
  * The full-screen app's question on its footer line: a date typed in the ФОП's date format of the language (and
  * nothing else taken for one), edited with Backspace and Ctrl+U, refused in place with how to type it, or as after
  * today; yes by Enter or `y` (only `y` where the write can't be taken back), no by Esc, `n` or Ctrl+C; its line drops
- * the keys' words, then the keys, before the question is cut, and wraps onto more lines where the app gives them.
+ * the keys' words before the question is cut, wraps onto more lines where the app gives them, and never leaves out
+ * the keys.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -121,11 +122,12 @@ class FooterQuestionTest extends TestCase
     }
 
     /**
-     * Test that the line drops the keys' words, then the keys, where it is short, before the question is cut.
+     * Test that the line drops the keys' words where it is short, and puts the keys on a line of their own before it
+     * leaves them out.
      *
      * @return void
      */
-    public function testDropsTheKeysBeforeTheQuestion(): void
+    public function testDropsTheKeysWordsButNeverTheKeys(): void
     {
         App::setLocale('uk');
         $question = FooterQuestion::confirm('Заморозити чернетку наст. BL-2026-11-30-14?', fn () => null);
@@ -133,6 +135,39 @@ class FooterQuestionTest extends TestCase
 
         $this->assertSame('? Заморозити чернетку наст. BL-2026-11-30-14?  enter так  esc ні', Cells::strip($question->line(78, $style)));
         $this->assertSame('? Заморозити чернетку наст. BL-2026-11-30-14?  enter/esc', Cells::strip($question->line(58, $style)));
-        $this->assertSame('? Заморозити чернетку наст. BL-2026-11-30-14?', Cells::strip($question->line(46, $style)));
+        $this->assertSame("? Заморозити чернетку наст. BL-2026-11-30-14?\n  enter так  esc ні", Cells::strip($question->line(46, $style)));
+    }
+
+    /**
+     * Test that a question wrapped onto lines whose last leaves no room for the keys (a tax line's payment at 80
+     * columns, its date after it; a payment's undoing) shows them on a line of their own, and that one wrapped onto
+     * every line it may take shows them after its last line, cut short.
+     *
+     * @return void
+     */
+    public function testShowsTheKeysOfAWrappedQuestion(): void
+    {
+        App::setLocale('uk');
+        $style = Style::plain();
+        $pay = FooterQuestion::date('Записати сплату: ВЗ 1 302.47 з надходження 19.10.2026 · Brightline Labs LLC, з рахунку ПриватБанк ФОП. Дата сплати:', '2026-12-14', fn () => null);
+        $undo = FooterQuestion::confirm('Скасувати сплату ВЗ 1 643.79 з надходження 05.10.2026 · Brightline Labs LLC (сплачено 12.10.2026)? Платіж буде видалено.', fn () => null);
+
+        $this->assertSame([
+            '? Записати сплату: ВЗ 1 302.47 з надходження 19.10.2026',
+            '  · Brightline Labs LLC, з рахунку ПриватБанк ФОП. Дата сплати: 14.12.2026',
+            '  enter так  esc ні',
+        ], array_map(rtrim(...), explode("\n", Cells::strip($pay->line(78, $style, 17)))));
+        $this->assertSame([
+            '? Скасувати сплату ВЗ 1 643.79 з надходження 05.10.2026',
+            '  · Brightline Labs LLC (сплачено 12.10.2026)? Платіж буде видалено.',
+            '  enter так  esc ні',
+        ], explode("\n", Cells::strip($undo->line(78, $style, 17))));
+
+        $long = FooterQuestion::confirm(str_repeat('Записати сплату всіх несплачених рядків за IV кв. 2026. ', 6), fn () => null);
+        $lines = explode("\n", Cells::strip($long->line(58, $style)));
+
+        $this->assertCount(4, $lines);
+        $this->assertStringEndsWith('…  enter/esc', $lines[3]);
+        $this->assertLessThanOrEqual(58, Cells::width($lines[3]));
     }
 }

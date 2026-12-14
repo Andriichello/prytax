@@ -53,6 +53,13 @@ class NothingCutTest extends TestCase
     use TerminalFixtures;
 
     /**
+     * The frames with a question on the footer, by their names.
+     *
+     * @var list<string>
+     */
+    private array $asked = [];
+
+    /**
      * Test that a new invoice's form of the lines of the last one (which invoice it repeats, its lines, each line's
      * question, the summary with every line and its question) cuts nothing at 60×15, in both languages, with long
      * descriptions and a word longer than a line: they wrap.
@@ -114,7 +121,9 @@ class NothingCutTest extends TestCase
         $names = $this->names($app, $ascii);
         $ellipsis = $ascii ? '...' : '…';
 
-        foreach ($this->frames($app) as $screen => $frame) {
+        $frames = $this->frames($app);
+
+        foreach ($frames as $screen => $frame) {
             $this->assertCount($rows, $frame, $screen);
 
             foreach ($frame as $index => $line) {
@@ -125,6 +134,13 @@ class NothingCutTest extends TestCase
                 $this->assertLessThanOrEqual($cols, Cells::width($text), "$screen, line $index: $text");
                 $this->assertSame([], $this->cuts($bars, $ellipsis, $names), "$screen, line $index: $text");
             }
+        }
+
+        $this->assertNotEmpty($this->asked);
+
+        // A question's keys are never left out: they end its last line, the footer's
+        foreach ($this->asked as $screen) {
+            $this->assertMatchesRegularExpression('/ (enter|y) \S+  esc \S+$| (enter|y)\/esc$/u', rtrim(Cells::strip($frames[$screen][$rows - 1])), $screen);
         }
     }
 
@@ -188,6 +204,7 @@ class NothingCutTest extends TestCase
                 $question = QuarterTaxes::payable($line) ? QuarterTaxes::payQuestion($line, $account, $text, $app->style) : QuarterTaxes::undoQuestion($line, $text, $app->style);
                 $app->question = QuarterTaxes::payable($line) ? FooterQuestion::date($question, '2026-12-05', fn () => null) : FooterQuestion::confirm($question, fn () => null);
                 $frames["$name, tax line $index, its question"] = $app->frame();
+                $this->asked[] = "$name, tax line $index, its question";
                 $app->question = null;
                 $app->notice = trans('terminal.taxes.paid', ['line' => QuarterTaxes::describe($line, $text, $app->style), 'date' => '05.12.2026']);
                 $frames["$name, tax line $index, paid"] = $app->frame();
@@ -206,10 +223,12 @@ class NothingCutTest extends TestCase
                 // The declaration submitted can't be taken back: only `y` does it, and Enter says so
                 $app->question = FooterQuestion::date($question, '2026-12-05', fn () => null, $what === 'file');
                 $frames["$name, $what"] = $app->frame();
+                $this->asked[] = "$name, $what";
 
                 if ($what === 'file') {
                     $app->question->handle(Key::ENTER);
                     $frames["$name, $what, enter"] = $app->frame();
+                    $this->asked[] = "$name, $what, enter";
                 }
 
                 $app->question = null;
@@ -260,6 +279,11 @@ class NothingCutTest extends TestCase
             foreach (['z', 'Z', 's', 'x', Key::DELETE] as $key) {
                 $app->handle($key);
                 $frames["invoice $invoice, question $key"] = $app->frame();
+
+                if ($app->question !== null) {
+                    $this->asked[] = "invoice $invoice, question $key";
+                }
+
                 $app->question = null;
             }
 
@@ -268,6 +292,11 @@ class NothingCutTest extends TestCase
             $frames["invoice $invoice, a date refused"] = $app->frame();
             array_map($app->handle(...), [Key::CTRL_U, ...str_split('06.12.2099'), Key::ENTER]);
             $frames["invoice $invoice, a date after today refused"] = $app->frame();
+
+            if ($app->question !== null) {
+                array_push($this->asked, "invoice $invoice, a date refused", "invoice $invoice, a date after today refused");
+            }
+
             $app->question = null;
             $app->message = TerminalText::roleRefuses('change_invoice', 'accountant');
             $frames["invoice $invoice, the role refuses"] = $app->frame();

@@ -7,6 +7,7 @@ use PryTax\Helpers\Decimal;
 use PryTax\Models\Profile;
 use PryTax\Services\Reports\AccountingView;
 use PryTax\Services\Reports\DeclarationFigures;
+use PryTax\Services\Taxes\TaxLedger;
 use PryTax\Services\Taxes\TaxLiabilityCalculator;
 use PryTax\Services\Taxes\TaxReconciler;
 use PryTax\Services\Taxes\TaxTracking;
@@ -19,8 +20,12 @@ use PryTax\Services\Taxes\TaxTracking;
  * the receipts (and refunds) behind it. Every figure is the services': `DeclarationFigures::forQuarter` (the API's
  * `declarations/{year}/{quarter}`), the income's three readings of `TaxLiabilityCalculator::forQuarter`, the states of
  * `TaxReconciler::forYear` for the status (`QuarterStatus`), the rows of Облік (`AccountingView::rows`), and the
- * amounts per currency of `ReceivedAmounts`. The total left to pay adds up the taxes'. Run it inside
- * `TerminalSession::read()`.
+ * amounts per currency of `ReceivedAmounts`. The total left to pay adds up the taxes'. Its tax lines are the tax
+ * ledger's own items (`TaxLedger::items`, the API's `taxes/{year}/ledger`, the web app's Податки), those which belong to
+ * the quarter (a receipt's ЄП and ВЗ to the receipt's quarter, ЄСВ's month to its quarter, a payment to the quarter of
+ * its tax, wherever it was made): what is still owed (`unpaid`) and the payments (`sent`, `paid`, `failed`), with their
+ * receipts or months, amounts, deadlines and dates; the unpaid ones first, then failed, sent and paid, each oldest
+ * first. Run it inside `TerminalSession::read()`.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -36,6 +41,7 @@ class QuarterData
      * @param TaxTracking $tracking
      * @param AccountingView $accounting
      * @param ReceivedAmounts $received
+     * @param TaxLedger $ledger
      */
     public function __construct(
         protected DeclarationFigures $declarations,
@@ -43,7 +49,8 @@ class QuarterData
         protected TaxReconciler $reconciler,
         protected TaxTracking $tracking,
         protected AccountingView $accounting,
-        protected ReceivedAmounts $received
+        protected ReceivedAmounts $received,
+        protected TaxLedger $ledger
     ) {}
 
     /**
@@ -61,11 +68,14 @@ class QuarterData
      *     start: string,
      *     end: string,
      *     is_current: bool,
+     *     is_ended: bool,
+     *     today: string,
      *     is_annual: bool,
      *     is_tracked: bool,
      *     status: string,
      *     due_at: string|null,
      *     declaration: array{
+     *         period_id: int,
      *         status: string,
      *         submitted_at: string|null,
      *         is_locked: bool,
@@ -80,6 +90,7 @@ class QuarterData
      *     due: array{declaration: string, taxes: string, esv: string},
      *     received: list<array{currency: string, amount: string}>,
      *     receipts: list<array{kind: string, date: string, amount: string, currency: string, nbu_rate: string, uah_amount: string, client: string|null, invoice_number: string|null, description: string|null}>,
+     *     taxes: list<array{kind: string, tax_type: string, amount: string, status: string, tax_payment_id: int|null, receipt: array<string, mixed>|null, period_month: int|null, paid_at: string|null, account: array{id: int, name: string, currency: string}|null, quarter: array{year: int, quarter: int}, month: string, due_at: string}>,
      * }
      */
     public function make(Profile $profile, int $year, int $quarter, ?CarbonImmutable $today = null): array
@@ -108,10 +119,13 @@ class QuarterData
             'start' => $start->toDateString(),
             'end' => $start->endOfQuarter()->toDateString(),
             'is_current' => $isCurrent,
+            'is_ended' => $start->endOfQuarter()->startOfDay()->lt($today),
+            'today' => $today->toDateString(),
             'is_annual' => $figures['is_annual'],
             'is_tracked' => $tracked,
             ...QuarterStatus::of($isCurrent, $states),
             'declaration' => [
+                'period_id' => (int) $figures['period']['id'],
                 'status' => $figures['period']['declaration_status'],
                 'submitted_at' => $figures['period']['declaration_submitted_at'],
                 'is_locked' => $figures['period']['is_locked'],
@@ -145,6 +159,33 @@ class QuarterData
                 'invoice_number' => $row['invoice_number'],
                 'description' => $row['description'],
             ])->values()->all(),
+            'taxes' => $this->taxes($profile, $year, $quarter, $today),
         ];
+    }
+
+    /**
+     * Get the tax ledger's items, which belong to the quarter: the unpaid first, then failed, sent and paid; each
+     * oldest first (a receipt's date, ЄСВ's month, a payment's date), a receipt's ЄП before its ВЗ.
+     *
+     * @param Profile $profile
+     * @param int $year
+     * @param int $quarter
+     * @param CarbonImmutable $today
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function taxes(Profile $profile, int $year, int $quarter, CarbonImmutable $today): array
+    {
+        $order = ['single_tax' => 0, 'military_levy' => 1, 'social_contribution' => 2];
+        $date = fn (array $item) => $item['paid_at'] ?? $item['receipt']['received_at'] ?? ($item['month'] . '-01');
+
+        return $this->ledger->items($profile, $year, [$quarter], $today)
+            ->filter(fn (array $item) => (int) $item['quarter']['year'] === $year && (int) $item['quarter']['quarter'] === $quarter)
+            ->sort(fn (array $a, array $b) => array_search($a['status'], TaxLedger::STATUSES, true) <=> array_search($b['status'], TaxLedger::STATUSES, true)
+                ?: $date($a) <=> $date($b)
+                ?: ($a['receipt']['id'] ?? $a['tax_payment_id'] ?? 0) <=> ($b['receipt']['id'] ?? $b['tax_payment_id'] ?? 0)
+                ?: $order[$a['tax_type']] <=> $order[$b['tax_type']])
+            ->values()
+            ->all();
     }
 }

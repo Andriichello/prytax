@@ -5,6 +5,7 @@ namespace PryTax\Console\Terminal;
 use Closure;
 use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
+use PryTax\Helpers\Decimal;
 use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
@@ -1695,8 +1696,10 @@ class TerminalApp
         }
 
         if (!in_array($action, $invoice['actions'], true)) {
-            // The status allows it, the role doesn't: said, as `n`, `p` and `+` say it
-            if (in_array($action, $invoice['status_actions'] ?? [], true) && $this->writes()) {
+            // The status allows it, the role doesn't: said, as `n`, `p` and `+` say it; the status doesn't: said why
+            if (!in_array($action, $invoice['status_actions'] ?? [], true)) {
+                $this->message = self::whyNot($action, $invoice);
+            } elseif ($this->writes()) {
                 $this->message = $this->roleRefuses($action === 'receipt' ? 'receipt' : 'change_invoice');
             }
 
@@ -1732,6 +1735,31 @@ class TerminalApp
         $this->question = $action === 'send'
             ? FooterQuestion::date($question, $invoice['today'], $then)
             : FooterQuestion::confirm($question, $then);
+    }
+
+    /**
+     * Get why the invoice's status doesn't allow the write, in one line, as the API's rules are
+     * (`InvoicePolicy`, `InvoiceLifecycle`): freeze and delete a draft only; unfreeze a ready invoice without receipts;
+     * mark a ready one sent; cancel a ready or sent one without receipts (else delete them, or cancel it in the web app,
+     * moving them to the invoice that replaces it); a receipt for a frozen one with something outstanding.
+     *
+     * @param string $action A key of `ACTION_KEYS`.
+     * @param array<string, mixed> $invoice As `InvoiceData` gives it.
+     *
+     * @return string
+     */
+    public static function whyNot(string $action, array $invoice): string
+    {
+        $status = trans("terminal.invoices.status.{$invoice['status']}");
+        $receipts = Decimal::of((string) ($invoice['received'] ?? '0'))->isPositive() || (($invoice['receipts'] ?? []) !== []);
+        $key = match (true) {
+            $action === 'unfreeze' && $invoice['status'] === 'ready' => 'unfreeze_receipts',
+            $action === 'cancel' && in_array($invoice['status'], ['ready', 'sent'], true) && $receipts => 'cancel_receipts',
+            $action === 'receipt' && ($invoice['outstanding'] ?? null) !== null => 'receipt_paid',
+            default => $action,
+        };
+
+        return trans("terminal.app.why_not.$key", ['status' => $status]);
     }
 
     /**
@@ -2432,12 +2460,13 @@ class TerminalApp
     /**
      * Leave the full screen for a form of Laravel Prompts on the normal screen, and take it back after, however the
      * form ends (finished, cancelled, refused, the terminal gone, the app ending): the tty in its mode before the app
-     * for the form but for its signals' keys (`-isig`, between the prompts too), so the Ctrl+C key is a byte, which
-     * cancels the form only, while a SIGINT signal (as SIGTERM and SIGHUP) still ends the app: the form is cancelled at
-     * once, nothing written, and the app quits with 130. The form is drawn in the app's colour depth and glyphs
-     * (`FormOutput`: no colour as the app has none, ASCII with `--ascii`). The terminal's liveness isn't watched
-     * meanwhile and is counted from the return; then the app's tty mode, the alternate screen, the cursor hidden, the
-     * line wrap off, the size measured anew (a resize meanwhile) and the whole frame drawn.
+     * for the form but for its signals' keys and its echo (`-isig -echo`, between the prompts too), so the Ctrl+C key is
+     * a byte, which cancels the form only, while a SIGINT signal (as SIGTERM and SIGHUP) still ends the app: the form
+     * is cancelled at once, nothing written, and the app quits with 130. The form is drawn in the app's colour depth and
+     * glyphs (`FormOutput`: no colour as the app has none, ASCII with `--ascii`). The terminal is watched meanwhile as
+     * on a screen (`FormTerminal`): gone, the form is cancelled, nothing written, and the loop ends the app with 129.
+     * Then the app's tty mode, the alternate screen, the cursor hidden, the line wrap off, the size measured anew (a
+     * resize meanwhile) and the whole frame drawn.
      *
      * @template TResult
      *
@@ -2455,13 +2484,11 @@ class TerminalApp
         // Ctrl+C typed is a key for the whole form (`FormTerminal` keeps it so between the prompts), never a SIGINT
         if ($terminal !== null) {
             try {
-                $terminal->setTty('-isig');
+                $terminal->setTty('-isig -echo');
             } catch (Throwable) {
                 // The terminal is gone: the form's first read cancels it
             }
         }
-
-        $terminal?->pause();
 
         try {
             return FormPrompts::run($form, $this->terminal, fn () => $this->quitting, $this->style->theme->depth !== Theme::NoColor, $this->style->glyphs->ascii);
@@ -2475,7 +2502,6 @@ class TerminalApp
                 // The terminal is gone: the loop ends the app
             }
 
-            $terminal?->resume();
             $this->write("\e[?1049h\e[?25l\e[?7l\e[2J");
             $this->measure();
             $this->resized = false;

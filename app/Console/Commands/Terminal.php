@@ -197,8 +197,7 @@ class Terminal extends TerminalCommand
     public static function resumed(TerminalFiles $files, bool $resume, array $place, array $profiles): array
     {
         $state = $resume ? $files->takeResume() : null;
-        $saved = $files->saved();
-        $notice = $saved === [] ? null : trans('terminal.pdf.saved', ['path' => implode(', ', $saved)]);
+        $notice = self::savedNotice($files->saved());
 
         if ($state === null) {
             return [$place, null, $notice];
@@ -207,6 +206,27 @@ class Terminal extends TerminalCommand
         $profile = is_int($state['profile'] ?? null) && in_array($state['profile'], $profiles, true) ? $state['profile'] : null;
 
         return [$profile === null ? $place : $state, $profile, $notice];
+    }
+
+    /**
+     * Get the footer's notice of the files the launcher saved, as it handed them back: those in the folder `./start`
+     * was run from (`./name.pdf`) said as saved; any other (a temporary folder, where that folder couldn't be written)
+     * said with why it is there; or null for none.
+     *
+     * @param list<string> $saved
+     *
+     * @return string|null
+     */
+    public static function savedNotice(array $saved): ?string
+    {
+        $here = array_values(array_filter($saved, fn (string $path) => str_starts_with($path, './')));
+        $elsewhere = array_values(array_diff($saved, $here));
+        $notices = array_filter([
+            $here === [] ? null : trans('terminal.pdf.saved', ['path' => implode(', ', $here)]),
+            $elsewhere === [] ? null : trans('terminal.pdf.saved_elsewhere', ['path' => implode(', ', $elsewhere)]),
+        ]);
+
+        return $notices === [] ? null : implode(' ', $notices);
     }
 
     /**

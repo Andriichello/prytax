@@ -735,7 +735,14 @@ as the integration's user, only while an owner allows changes, and asks first.**
   overview printed once as a plain aligned table (`PlainOverview`, `PlainTable`: columns by display width), or with
   `--json` the same data on one line; no escape codes off a terminal. `prytax:declaration` prints a quarter as the form
   reads (`PlainDeclaration`) or JSON (`QuarterData`, its tax lines too); `prytax:invoices` a table (`PlainInvoices`) or
-  JSON. Errors go to stderr with a failure and say what to do (`TerminalException`).
+  JSON. Errors go to stderr with a failure and say what to do (`TerminalException`); one raised before the session is
+  open is said in `--locale` when it is valid, else in the language of the integration's acting user where one can be
+  found (`TerminalSession::earlyLocale()`), else the app's. Each write command checks the role first
+  (`TerminalSession::mayWrite()`, the policy's ability) and refuses before anything is read or shown, naming the role
+  («Роль користувача термінала (перегляд) не дозволяє записувати надходження.», `TerminalText::roleRefuses()`); a
+  policy's bare 403 that still comes back from the API is shown as that message too (`apiWrite()`), never as the
+  English line. A `--date` after today is refused (a receipt's, a tax paid, a declaration filed), though the API
+  takes a receipt a day ahead; `prytax:invoices --year` takes any year (one without invoices lists none).
 - **The gate** (round 2, `storage/handoff/terminal-round-2-build.md` R1; built 2026-12-05): the terminal is an
   integration of its own, `Integration::TERMINAL` beside Claude's, one per organization: off until an owner turns it on
   in Налаштування → Інтеграції (who, when), «Дозволити зміни» apart (who, when), an acting user (chosen, else the one
@@ -780,12 +787,17 @@ as the integration's user, only while an owner allows changes, and asks first.**
   a path of a ФОП the integration doesn't allow; `organization/integrations` is never reached.
 - **Asking** (R4). Every write says what it will do and asks first. In the full-screen app one question is asked on
   the footer (`FooterQuestion`: yes or no, or a date with today filled in, typed in the language's date format;
-  `Enter`/`y` does it, `Esc`/`n` leaves it; a date which isn't one is refused in place; a question wider than the
-  footer wraps onto up to four lines, which the body gives up). A form of several fields (a new invoice, a receipt)
+  `Enter`/`y` does it, `Esc`/`n` leaves it; `D`, which can't be taken back, only by `y`, and Enter says so; a date
+  which isn't one, or is after today, is refused in place; a question or message wider than the footer wraps onto up
+  to four lines, more where the body keeps five beside them (`TerminalApp::footerLines()`), and a word wider than a
+  line, a file's path, is broken at its `/`, never cut (`Style::flow`)). A form of several fields (a new invoice, a receipt)
   leaves the full screen for Laravel Prompts on the normal screen (`TerminalApp::inForm()`, `FormPrompts::run()`,
-  `FormTerminal`, `FormText`, `FormSelect`): the tty in its normal mode meanwhile, Ctrl+C and Esc cancel the form only
-  (`FormCancelled`), the terminal's liveness isn't watched, a resize is picked up on return, and the app comes back to
-  the same place however the form ended. A 422 puts its messages under the form's fields and asks again with what was
+  `FormTerminal`, `FormText`, `FormSelect`): the tty in its normal mode meanwhile but for its signal keys (`-isig`, kept
+  between the prompts too), so the Ctrl+C key and Esc cancel the form only (`FormCancelled`), while a SIGINT signal, as
+  SIGTERM and SIGHUP, cancels it at once and ends the app (130, nothing written); drawn as the screens are
+  (`FormOutput`: no colour codes where the app has no colour, bold and reverse kept; Prompts' box and bullet characters
+  ASCII with `--ascii`; with colour and Unicode Prompts' own); the terminal's liveness isn't watched, a resize is
+  picked up on return, and the app comes back to the same place however the form ended. A 422 puts its messages under the form's fields and asks again with what was
   typed; any other refusal is one line on the footer («Не зроблено: …»), nothing changed. After a write the data it
   changes is read again. Without changes allowed the write keys are left out of the footer and the help says where an
   owner allows them; pressing one says so (`terminal.errors.read_only`). In plain commands, as `InvoiceNew::readAs()`
@@ -794,19 +806,27 @@ as the integration's user, only while an owner allows changes, and asks first.**
   prints the API's answer (its `data`) on one line; a refusal exits 1 with the API's message on stderr.
 - **Invoices** (tab `2`). `InvoicesData` (a ФОП's invoices, newest first by year: number or the freeze's preview,
   client, period, total and currency, status, due date, received and outstanding, overdue since; counts per filter;
-  `find()` by number in any case or id) and `InvoiceData` (one invoice: its fields, items, totals, receipts, file name,
-  and `actions`, those its status and the API's policy allow the user: freeze, unfreeze, send, receipt, pdf, cancel,
-  delete), plain arrays from the queries and resources the web app's list and page use. `InvoicesScreen` gives up the
+  `find()` by number in any case or id) and `InvoiceData` (one invoice: its fields, items, totals, receipts, file name
+  (none for a draft), and `actions`, those its status and the API's policy allow the user: freeze, unfreeze, send,
+  receipt, pdf, cancel (not while money of its receipts is kept, which `InvoiceLifecycle::cancel` refuses), delete;
+  and `status_actions`, those the status allows whatever the role, so that a key the role refuses says so), plain
+  arrays from the queries and resources the web app's list and page use. A draft's preview number stands as it is in a
+  table (its status beside it, dim in the list) and is written out in a title or a message: «чернетка, наступний номер
+  BL-2026-10-31-14» ("a draft, next number …"). `InvoicesScreen` gives up the
   due date, then the period, where narrow (a number is never cut), with year headings and a side panel when wide
-  (`InvoicePanel`: items, totals, received, outstanding, file name); `InvoiceScreen` scrolls whole when short. `tab`
+  (`InvoicePanel`: items, totals, received, outstanding, file name); `InvoiceScreen` scrolls whole when short, at most
+  72 columns wide (`InvoiceScreen::WIDTH`), its items' amounts and totals in one column. `tab`
   cycles the filter (усі / неоплачені / чернетки). An overdue invoice shows its due date itself, as the overview does.
   Writes: `n` on the list, a new invoice (`NewInvoice`, `NewInvoiceForm`; design decision 4): client, contract (only
   the client's), month (the one before today's), hours at the contract's rate for the month or an amount, then the
   summary (number preview, total, due date, account) and a draft through `POST invoices` with everything else from
-  `invoices/defaults`; a contract whose client has charge types of their own, a client without an active contract or a
-  contract without a description is refused with "make it in the web app". On an invoice, `z` freeze, `Z` unfreeze
+  `invoices/defaults`; a client with charge types of its own or without an active contract is refused with "make it in
+  the web app" as soon as it is chosen or named (`NewInvoice::assertInvoiceable()`), a contract without a description
+  once its defaults are read; a month before the contract's start or more than twelve months ahead is refused in place
+  (and as `--period`), and one not ended yet is allowed, the summary saying so. On an invoice, `z` freeze, `Z` unfreeze
   (while it has no receipts), `s` sent (a date), `x` cancel, Backspace/Delete a draft deleted: each asks naming the
-  invoice, and only the keys its `actions` allow are shown and answer.
+  invoice, and only the keys its `actions` allow are shown and answer; a key the status allows and the role doesn't
+  says so, naming the role, as `n`, `p` and `+` do.
 - **A file for the person** (R5, the PDF). `d` on a frozen invoice (a draft says to freeze it first), and
   `prytax:invoice:pdf`, read the API's PDF (`TerminalSession::invoicePdf()`: not rolled back, as the web app's GET
   regenerates and attaches a missing file) and save it under the invoice's own file name (`InvoiceFileNamer`), never
@@ -817,7 +837,7 @@ as the integration's user, only while an owner allows changes, and asks first.**
   launcher moves the files and starts it again with the same options and `--resume`, passing the names saved
   (`PRYTAX_TERMINAL_SAVED`), and it comes back to the same screen, selection and filter saying what was saved (a blink
   of about a second). Run any other way: into the folder it runs in when writable, else `storage/app/terminal/saved/`,
-  its full path said. `--output=<path>` (or `-`, stdout) chooses. Outboxes older than a day go whenever one is made;
+  its full path said, and that the folder couldn't be written (`TerminalFiles::$fellBack`). `--output=<path>` (or `-`, stdout) chooses. Outboxes older than a day go whenever one is made;
   an exit 75 with nothing to move ends the launcher's loop with a failure. `--open=<place>` (`Terminal::placeOf()`:
   `overview`, `quarter:2026Q3`, `invoices`, `invoices:unpaid|drafts`, `invoice:<number or id>`) starts the app there.
 - **Receipts.** `p` on an invoice with something left (the amount filled with it, the invoice's receiving account,
@@ -825,7 +845,8 @@ as the integration's user, only while an owner allows changes, and asks first.**
   API's virtual invoice), ask `NewReceiptForm` (`NewReceipt`): only the ФОП's active business accounts of the
   receipt's currency are offered (one in another currency needs the amount that arrived, which the web app asks); the
   summary is the API's own preview (`POST payments/preview` in a rolled-back read: the NBU rate and its date, UAH, ЄП,
-  ВЗ, what it leaves of the invoice); a preview the API refuses, or one whose quarter is declared (a correction needs a
+  ВЗ, what it leaves of the invoice, and by how much it is more than was left, which the API allows); a date after today
+  is refused in place; a preview the API refuses, or one whose quarter is declared (a correction needs a
   note the web app asks for), is said under the date and asked again. The receipt is the web form's body (`POST
   payments` with an `Idempotency-Key`), and an invoice it pays in full is marked paid on its date (`POST
   invoices/{id}/pay`), as the form does by default. After it everything is read again.
@@ -845,10 +866,13 @@ as the integration's user, only while an owner allows changes, and asks first.**
   today filled in); `p` on a sent payment is its edit to `paid` on the date asked (its own date filled in), keeping
   its account and amount (`PATCH tax-payments/{id}`); `u` deletes a payment (`DELETE`, the web form's «Видалити
   платіж»), only one the web app opens (a receipt's ЄП or ВЗ, a month's ЄСВ); `P` pays every unpaid line of one quarter
-  after a summary (how many, the sums per tax, the account), one by one since the API has no request for several,
-  stopping at the first refusal and saying how many were recorded and which line was refused, the quarter read again
-  either way; `D` marks the declaration submitted (`PATCH tax-periods/{id}`: `declaration_status` `submitted`,
-  `declaration_submitted_at` the date asked), which locks the quarter (`TaxPeriodRepository`): a receipt in it or in an
+  after a summary (how many, the sums per tax, the account, and what it leaves out: the sent payments, how many and
+  their sums, confirmed each with `p`; a failed payment's obligation is an unpaid line again, so nothing failed is
+  left out), one by one since the API has no request for several, stopping at the first refusal and saying how many
+  were recorded and which line was refused, then what is still to pay for the quarter as its declaration says, the
+  quarter read again either way; `D` marks the declaration submitted (`PATCH tax-periods/{id}`: `declaration_status` `submitted`,
+  `declaration_submitted_at` the date asked; confirmed only with `y`, the question saying the mark can't be taken
+  back), which locks the quarter (`TaxPeriodRepository`): a receipt in it or in an
   earlier quarter of its year then needs a correction note, which the question says; the title then reads «подана
   05.12.2026», and the overview's panel leaves the declaration's deadline out (as the app's alerts do for a submitted,
   accepted or corrected one). The account is one taxes are paid from (Налаштування → Податки й сповіщення → Сплата
@@ -862,8 +886,10 @@ as the integration's user, only while an owner allows changes, and asks first.**
   receipts, or the whole body. `p` and `u` show only where the cursor's line can take them and the role allows it; `P`
   and `D` only on one quarter (a range says to open one), `P` while it has unpaid lines, `D` once the quarter has
   ended and its declaration can be submitted. `prytax:tax:pay` does `P` (`--tax=` some taxes, by name or as ЄП, ВЗ,
-  ЄСВ; sent and failed payments left as they are; nothing unpaid succeeds writing nothing), `prytax:declaration:filed`
-  does `D`.
+  ЄСВ; sent and failed payments left as they are, the sent ones said; after it, what is still to pay; `--json` one
+  object: `recorded`, `left_out.sent` (count, sums per tax), `to_pay` (total, per tax, read after the write),
+  `refused`; nothing unpaid succeeds writing nothing), `prytax:declaration:filed` does `D` (on a terminal its question's
+  default is «no», the summary saying the mark can't be taken back).
 - **The data** (plain arrays): `OverviewData` (years from the first with data to the current one, newest first, each
   with its income, cap, taxes, amounts received per currency and its quarters: income, the reconciler's owed, paid,
   balance, deadline and state of each tax, the status and deadlines) and `QuarterData` (the declaration's readings since
@@ -914,7 +940,8 @@ as the integration's user, only while an owner allows changes, and asks first.**
   нижче»; "More below"), and empty once its end is in view without receipts («Надходжень немає.» is said once).
   The panel's deadlines wrap under their label the same way, and the help wraps a description under its own column. **ФОП picker** (`PickerScreen`): the active first, the closed marked. **Help**
   (`HelpScreen`): every key below, by screen (the picker's when there are several ФОП), scrolled with ↑/↓, k/j,
-  PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window.
+  PgUp/PgDn, Space, Home/End or g/G where it is taller than the window. **Too small** (under 60×15): a centred message asking for a larger window;
+  meanwhile only quitting (and a resize) does anything, every other key is ignored.
 - **The keys:** overview: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn, Home/End (g/G); J/K or Shift+↑/↓ extend the selection to a
   range, Esc drops it; Enter, → or l open; `c` the chart by quarter or year (shown while the panel is); `f` the picker
   (several ФОП); `+` a receipt. Quarter: ↑/↓ or k/j (Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll the
@@ -941,7 +968,7 @@ as the integration's user, only while an owner allows changes, and asks first.**
   keeps the `COLUMNS`/`LINES` the console put at start); with `pcntl`, `SIGWINCH` re-measures and redraws, and a read
   waits a second; without it, a read waits 0.25 s and the size is re-measured on every key and idle moment. Keys read
   together are split (`Keys`). The terminal is always restored (colours, line wrap, cursor, the screen before, the
-  tty's mode, the signals' handlers): on `q`/Ctrl+C (exit 0), `SIGTERM` (143), `SIGHUP` (129), `SIGINT` (130), an
+  tty's mode, the signals' handlers): on `q`/Ctrl+C (exit 0), `SIGTERM` (143), `SIGHUP` (129), `SIGINT` (130; during a form too), an
   exception (rethrown) and a fatal error (a shutdown function), as far as the terminal is still there. The tty's mode
   is `-icanon -isig -echo -ixon` (Ctrl+S doesn't stop the output). **The terminal gone:** the app ends by itself (129)
   when its input ends or fails, and, when the terminal answered the device attributes (`ESC [ c`) at start, when it
@@ -967,7 +994,9 @@ as the integration's user, only while an owner allows changes, and asks first.**
   resizes reach it as before), and the run is marked in its environment (`PRYTAX_TERMINAL_RUN`, a fresh id). On
   `SIGTERM`, `SIGHUP` or `SIGINT` `./start` sends the same signal to the processes in the container with its mark
   (found through `/proc/*/environ`; the image has no `ps`; another terminal's run in the same container is never
-  touched), `SIGKILL` to any still there 2 s later, waits a second for the client, then restores the terminal itself
+  touched), `SIGKILL` to any still there 2 s later, removes the run's outbox and resume state in the container (a
+  hand-over cut short would leave them until the one-day sweep), waits a second for the client, then restores the
+  terminal itself
   (the screen, the cursor, `stty` as it was) and exits 143, 129 or 130; when the client ends by a signal (it was
   killed: 137), the same with `SIGTERM`. Seen: each takes about 0.2 s, and nothing is left in the container.
 - **Not covered:** editing an invoice's items, invoice settings, clients, contracts, accounts, transfers, refunds,
@@ -995,7 +1024,12 @@ as the integration's user, only while an owner allows changes, and asks first.**
   silence as above where the terminal answers the device attributes. Round 2 (invoices, forms, the PDF's hand-over,
   receipts, taxes and the declaration) is checked by its tests and by hand only through the plain commands on a copy
   of the scratch demo database; not yet in a pseudo-terminal, a real terminal emulator, on macOS or Windows, or with
-  the launcher's hand-over through real Docker.
+  the launcher's hand-over through real Docker. Round 2's first fixes (2026-12-05, after three testers' run) were
+  checked in a pseudo-terminal on a copy of the demo database: SIGINT, SIGTERM and SIGHUP during a new invoice's form
+  end the app within 0.1 s (130, 143, 129; nothing written, the tty restored), the Ctrl+C key there cancels the form
+  only; the form with 24-bit colour is cell for cell and attribute for attribute as before, without colour under
+  `NO_COLOR` and in ASCII with `--ascii`; keys do nothing at 50×12; an invoice at 120×40 in one column; and the
+  launcher's clean-up on a signal during a hand-over against a stub `docker`.
 - **Tests:** `TerminalSessionTest` (round 2: off, the actor, another user named, an actor who can't sign in, several
   organizations, the ФОП allowed, the use recorded, read afresh), `TerminalApiTest` (a write through the API with the
   terminal's user agent in its audit entry, a viewer refused by the API, a locked quarter's message in both languages,
@@ -1016,7 +1050,11 @@ as the integration's user, only while an owner allows changes, and asks first.**
   figures then the API's and `prytax:declaration --json`'s; `P` stopped at a refusal; `D` and the lock; the account
   chosen; a foreign-currency account, a range and changes not allowed refused), `QuarterDataTest` (the tax lines are the
   API ledger's items of the quarter and add up to its summary), and the commands' `InvoicesTest`, `InvoiceNewTest`,
-  `InvoicePdfTest`, `ReceiptAddTest`, `TaxPayTest`, `DeclarationFiledTest`, `StyleTest` (unit: wrapping running text),
+  `InvoicePdfTest`, `ReceiptAddTest`, `TaxPayTest`, `DeclarationFiledTest`, `WriteRefusalsTest` (a role refused
+  first, naming it; an early refusal in the acting user's language), `FormOutputTest` (the forms without colour and in
+  ASCII), `TerminalSignalsTest` (a signal during a form ends the app, the Ctrl+C key cancels the form only, the tty's
+  signal keys off between prompts; keys ignored while too small), `StyleTest` (unit: wrapping running text, a path
+  broken at its `/`),
   `AppTerminalTest` (unit: the input ended, a lost answer made up for by the next ask, a terminal that stops
   answering asked three times before it is gone, a first answer later than the start-up wait, one that never
   answered, the patient defaults), `TerminalAppTest` (`Prompt::fake()`: moving, a range, opening and back, quarters kept until

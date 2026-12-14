@@ -97,7 +97,8 @@ last run of either starter, too. Commands of its own: `docker compose --env-file
 Once `./start` runs your local app, its terminal words work with it from this terminal. They first need the
 terminal's integration: an owner turns it on in PryTax, Settings → Integrations → Terminal, chooses whom it acts as
 and its ФОП, and allows changes there for the words that write (each write shows what it will do and asks first;
-`--yes` skips that in scripts).
+`--yes` skips that in scripts). The user it acts as needs a role that may write (a «перегляд» viewer only reads), and
+dates of what happened (a receipt, a tax paid, an invoice sent, a declaration filed) can't be after today.
 
 - `./start terminal`: full-screen. Tab `1` is a ФОП's quarters and taxes: a row per year and quarter, and on Enter a
   quarter's declaration, its tax lines (each receipt's ЄП and ВЗ, each month's ЄСВ, as on Податки) and its receipts.
@@ -116,8 +117,10 @@ and its ФОП, and allows changes there for the words that write (each write sh
 
 Taxes are marked paid from the account set as primary in Settings → Taxes and notifications → Paying taxes (asked when
 several are listed and none is primary); a payment from a foreign-currency account, and anything else the terminal
-doesn't do, is recorded in the web app. A submitted declaration locks its quarter, and the terminal can't take that
-mark back.
+doesn't do, is recorded in the web app. `P` and `tax pay` leave sent payments as they are (each is confirmed with `p`
+on its line) and say so, and after paying say what is still to pay for the quarter. A submitted declaration locks its
+quarter, and the terminal can't take that mark back: `D` asks to confirm with `y` only, `declaration filed` with «no»
+as the default.
 
 A PDF (`d`, `invoice pdf`, `invoice new --freeze --pdf`) lands in the folder you ran `./start` from, under the
 invoice's own file name, never over a file there (`name (2).pdf`); `./start` says `Saved: ./<name>`. To save it the

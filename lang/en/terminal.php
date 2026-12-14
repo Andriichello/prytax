@@ -1,9 +1,10 @@
 <?php
 
 /*
- * Texts of the terminal (`prytax:terminal`, `prytax:declaration`) in English: the headers, the columns, the quarters'
- * statuses, the declaration, the full-screen app (`app`: the keys, the side panel, a quarter, the ФОП picker, the help)
- * and the errors, which say what to do. ФОП, ЄП, ВЗ and ЄСВ stay as they are.
+ * Texts of the terminal (`prytax:terminal`, `prytax:declaration`, `prytax:invoices`) in English: the headers, the
+ * columns, the quarters' statuses, the declaration, the invoices, the full-screen app (`app`: the tabs, the keys, the
+ * side panel, a quarter, the ФОП picker, the help) and the errors, which say what to do. ФОП, ЄП, ВЗ and ЄСВ stay as
+ * they are.
  */
 return [
     'date_format' => 'Y-m-d',
@@ -71,6 +72,81 @@ return [
         'not_tracked' => 'PryTax doesn\'t track this quarter\'s taxes.',
     ],
 
+    'invoices' => [
+        'status' => [
+            'draft' => 'draft',
+            'ready' => 'ready',
+            'sent' => 'sent',
+            'paid' => 'paid',
+            'cancelled' => 'cancelled',
+        ],
+        'overdue' => 'overdue since :date',
+        'overdue_short' => 'overdue',
+        'filters' => [
+            'all' => 'All',
+            'unpaid' => 'Unpaid',
+            'drafts' => 'Drafts',
+        ],
+        'empty' => [
+            'all' => 'No invoices yet.',
+            'unpaid' => 'No unpaid invoices.',
+            'drafts' => 'No drafts.',
+        ],
+        'none' => 'No invoices.',
+        'count' => 'invoices: :count',
+        'next' => 'next :number',
+        'no_number' => 'no number',
+        'month' => ':year-:month',
+        'span' => ':from – :to',
+        'columns' => [
+            'number' => 'Number',
+            'client' => 'Client',
+            'period' => 'Period',
+            'issued' => 'Date',
+            'total' => 'Total',
+            'currency' => 'Currency',
+            'status' => 'Status',
+            'due' => 'Due',
+            'received' => 'Received',
+            'outstanding' => 'Left',
+        ],
+        'fields' => [
+            'client' => 'Client',
+            'contract' => 'Contract',
+            'period' => 'Period',
+            'issued' => 'Date',
+            'due' => 'Due',
+            'sent' => 'Sent',
+            'paid' => 'Paid',
+            'cancelled' => 'Cancelled',
+            'account' => 'Account',
+            'file' => 'File',
+        ],
+        'items' => 'Items',
+        'no_items' => 'No items.',
+        'more_items' => 'and :count more',
+        'units' => [
+            'hour' => 'h',
+            'fixed' => '',
+            'item' => 'pcs',
+        ],
+        'subtotal' => 'Items',
+        'adjustment' => 'Adjustment',
+        'total' => 'Total',
+        'received' => 'Received',
+        'outstanding' => 'Left to pay',
+        'receipts' => 'Receipts',
+        'no_receipts' => 'No receipts.',
+        'refund' => 'refund',
+        'receipt_columns' => [
+            'date' => 'Date',
+            'amount' => 'Amount',
+            'rate' => 'NBU rate',
+            'uah' => 'UAH',
+        ],
+        'more_below' => 'More below',
+    ],
+
     'app' => [
         'loading' => 'Loading…',
         'too_small' => 'Enlarge the window: at least :min_cols×:min_rows, now :cols×:rows.',
@@ -81,6 +157,10 @@ return [
             'due' => 'due :date',
             'paid' => 'paid',
             'none' => '—',
+        ],
+        'tabs' => [
+            'overview' => 'Overview',
+            'invoices' => 'Invoices',
         ],
         'keys' => [
             'move' => 'move',
@@ -95,6 +175,7 @@ return [
             'scroll' => 'scroll',
             'choose' => 'choose',
             'close' => 'close',
+            'filter' => 'filter',
         ],
         'panel' => [
             'chart_quarters' => 'Income by quarter',
@@ -150,13 +231,23 @@ return [
             'profile' => 'choose another ФОП',
             'scroll' => 'scroll the receipts',
             'back' => 'back to the overview',
-            'reload' => 'read the data again (overview, quarter)',
+            'reload' => 'read the data again (overview, quarter, invoices)',
             'help' => 'this help (Esc, ? or Enter closes it)',
             'quit' => 'quit',
             'receipts_ends' => 'to the first / last receipts',
             'pick' => 'choose a ФОП',
             'pick_open' => 'open its overview',
             'pick_back' => 'back, once a ФОП is open',
+            'invoices' => 'Invoices',
+            'invoice' => 'Invoice',
+            'invoice_move' => 'choose an invoice',
+            'invoice_ends' => 'the first / last invoice',
+            'filter' => 'filter: all, unpaid, drafts',
+            'invoice_open' => 'open the invoice',
+            'invoice_scroll' => 'scroll the invoice',
+            'invoice_scroll_ends' => 'to the invoice\'s top / end',
+            'invoice_back' => 'back to the invoices',
+            'tabs' => 'tabs: overview, invoices',
         ],
     ],
 
@@ -178,5 +269,9 @@ return [
         'several_profiles' => 'Several ФОП match ":name": :profiles.',
         'period' => 'The period ":period" isn\'t a quarter: give it as 2026Q3.',
         'theme' => 'There\'s no theme ":theme": there are auto, light, dark.',
+        'open' => 'There\'s no place ":place": there are overview, quarter:2026Q3, invoices, invoices:unpaid, invoices:drafts, invoice:<number or id>.',
+        'no_invoice' => 'There\'s no invoice ":invoice".',
+        'invoice_status' => 'There\'s no status ":status": there are draft, ready, sent, paid, cancelled and unpaid (ready and sent).',
+        'year' => '":year" isn\'t a year: give it as 2026.',
     ],
 ];

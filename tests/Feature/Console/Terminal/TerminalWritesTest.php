@@ -5,6 +5,7 @@ namespace Tests\Feature\Console\Terminal;
 use Core\Models\AuditLog;
 use Core\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -376,9 +377,9 @@ class TerminalWritesTest extends TestCase
     }
 
     /**
-     * Test that a long list of clients is searched by what is typed, and that a client whose charge types the web app's
-     * form would put on the line is refused with "make it in the web app" as soon as it is chosen (the month not asked),
-     * on the footer, nothing written.
+     * Test that a long list of clients is searched by what is typed, and that a client with work types and no earlier
+     * invoice to repeat is refused with "make the first one in the web app" as soon as it is chosen (the month not
+     * asked), on the footer, nothing written.
      *
      * @return void
      */
@@ -396,7 +397,7 @@ class TerminalWritesTest extends TestCase
         $this->assertStringContainsString('почніть вводити назву', Prompt::strippedContent());
         // Refused as soon as it is chosen: the month isn't asked
         $this->assertStringNotContainsString('Місяць', Prompt::strippedContent());
-        $this->assertSame('! ' . trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.charge_types')])]), $footer);
+        $this->assertSame('! ' . trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.first_in_web')])]), $footer);
         $this->assertSame($before, $this->tables());
     }
 
@@ -433,6 +434,148 @@ class TerminalWritesTest extends TestCase
 
         $this->assertStringContainsString('Delaware', Prompt::strippedContent());
         $this->assertSame([100, 15], $app->size);
+    }
+
+    /**
+     * Test that `n` for a client with work types repeats the lines of its last invoice (a cancelled one, a draft, a
+     * deleted one and a virtual record of later periods passed over): the form says which invoice it repeats and its
+     * lines, asks only each line's hours at the contract's rate for the new period for its work type (Billable's
+     * changed from 45.00 to 50.00 on 01.11.2026), and the draft keeps the lines' order; its rows equal those the API
+     * stores for the web app's form's body of those lines, and the summary's total is the stored one.
+     *
+     * @return void
+     */
+    public function testRepeatsTheLinesOfTheLastInvoiceAtTheNewPeriodsRates(): void
+    {
+        [$client, $contract, $template, $ids] = $this->createClientWithWorkTypes($this->profile, $this->account);
+        $later = fn (string $start, string $end, bool $freeze = true) => $this->createInvoiceOf($this->profile, $this->account, $contract, ['period_start' => $start, 'period_end' => $end, 'items' => [['charge_type_id' => $ids['Billable'], 'quantity' => '1']]], $freeze);
+        $later('2026-11-01', '2026-11-30')->forceFill(['status' => InvoiceStatus::Cancelled, 'cancelled_at' => now()])->save();
+        $later('2026-12-01', '2026-12-31', false);
+        Invoice::query()->withoutGlobalScopes()->whereKey($later('2026-11-01', '2026-11-15')->id)->update(['deleted_at' => now()]);
+        // A virtual record has no document; given a line here, it is still never repeated
+        DB::table('invoices')->where('id', $later('2026-11-16', '2026-11-30', false)->id)->update(['source' => 'virtual', 'status' => 'paid', 'due_at' => null]);
+        $before = Invoice::query()->withoutGlobalScopes()->withTrashed()->max('id');
+
+        $web = $this->asTheWebApp(function () use ($client, $contract, $ids) {
+            $defaults = $this->getJson($this->profilePath($this->profile, 'invoices/defaults') . '?' . http_build_query(['client_id' => $client->id, 'contract_id' => $contract->id, 'period_end' => '2026-11-30']))->assertOk()->json('data');
+            $this->postJson($this->profilePath($this->profile, 'invoices'), $this->webBody($client, $contract, $defaults, [
+                ['project_id' => $ids['PROTO'], 'charge_type_id' => $ids['Billable'], 'description' => $defaults['description'], 'unit' => 'hour', 'quantity' => '80.00', 'unit_price' => '50.00'],
+                ['project_id' => $ids['CORE'], 'charge_type_id' => $ids['Overhead'], 'description' => $defaults['description'], 'unit' => 'hour', 'quantity' => '6.50', 'unit_price' => '35.00'],
+            ]))->assertCreated();
+        }, $before);
+
+        $this->runApp(['2', 'n', Key::ENTER, '8', '0', Key::ENTER, '6', ',', '5', Key::ENTER, Key::ENTER, 'q']);
+        $form = Prompt::strippedContent();
+        $invoice = Invoice::query()->withoutGlobalScopes()->where('id', '>', $before)->with('items')->sole();
+
+        $this->assertSame($web, $this->createdRows($before));
+        $this->assertSame([['PROTO', 'Billable', '80.00', '50.00', '4000.00'], ['CORE', 'Overhead', '6.50', '35.00', '227.50']], $invoice->items->map(fn ($item) => [$item->project_code, $item->charge_type, $item->quantity, $item->unit_price, $item->amount])->all());
+        $this->assertSame(['4227.50', '2026-11-01', '2026-11-30'], [$invoice->total, $invoice->period_start->toDateString(), $invoice->period_end->toDateString()]);
+        $this->assertAuditedByTheTerminal($invoice, 'created');
+
+        $this->assertStringContainsString("Як останній: $template->number · 10.2026", $form);
+        $this->assertStringContainsString("1. PROTO · Billable · год\n    IT services in accordance with the Service Agreement", $form);
+        $this->assertStringContainsString('2. CORE · Overhead · год', $form);
+        $this->assertStringContainsString('┌ 1. Години (ставка 50.00 USD) ', $form);
+        $this->assertStringContainsString('┌ 2. Години (ставка 35.00 USD) ', $form);
+        $this->assertMatchesRegularExpression("/Повторює +$template->number · 10\\.2026\n Позиція 1 +PROTO · Billable\n +IT services/u", $form);
+        $this->assertMatchesRegularExpression('/80 год × 50\.00 = 4.000\.00 USD\n Позиція 2 +CORE · Overhead/u', $form);
+        $this->assertMatchesRegularExpression('/Разом +4.227\.50 USD/u', $form);
+        $this->assertStringNotContainsString('┌ Як ', $form);
+    }
+
+    /**
+     * Test that a line's `0` or nothing leaves it out (the API is sent the others only), every line left out is asked
+     * again saying one must stay, and a 422 of a line goes under that line's field, the form asked again with what was
+     * typed.
+     *
+     * @return void
+     */
+    public function testLeavesALineOutAndPutsALinesRefusalUnderIt(): void
+    {
+        $this->createClientWithWorkTypes($this->profile, $this->account);
+        $this->runApp([
+            '2', 'n', Key::ENTER,
+            // Both left out: asked again, the message under the first
+            Key::ENTER, '0', Key::ENTER,
+            ...str_split('99999999.99'), Key::ENTER, Key::ENTER, Key::ENTER,
+            // The API refuses the first line's hours: asked again under it
+            Key::ENTER, ...array_fill(0, 11, Key::BACKSPACE), '1', '0', Key::ENTER, Key::ENTER, Key::ENTER,
+            'q',
+        ]);
+        $form = Prompt::strippedContent();
+        $invoice = Invoice::query()->withoutGlobalScopes()->where('period_start', '2026-11-01')->with('items')->sole();
+
+        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 або порожньо — без цієї позиції +│\n └─+┘\n  ⚠ Залиште хоч одну позицію/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 99999999\.99 +│\n └─+┘\n  ⚠ [^\n]*99999999/u', $form);
+        $this->assertStringContainsString('без неї', $form);
+        $this->assertSame([['PROTO', 'Billable', 'hour', '10.00', '50.00']], $invoice->items->map(fn ($item) => [$item->project_code, $item->charge_type, $item->unit->value, $item->quantity, $item->unit_price])->all());
+        $this->assertSame('500.00', $invoice->total);
+    }
+
+    /**
+     * Test that a client without work types whose last invoice has fixed lines is asked the way (as the last one
+     * first), each line's amount filled with the last one; a description naming the last invoice's month names the new
+     * one (`October 2026` → `November 2026`, `жовтень 2026` → `листопад 2026`), which the summary notes; and «change
+     * the descriptions» asks each kept line's, filled with the present one, then shows the summary again.
+     *
+     * @return void
+     */
+    public function testRepeatsFixedLinesAndChangesTheirDescriptions(): void
+    {
+        [, $contract] = $this->createClientWithContract($this->profile, ['name' => 'Nordwave GmbH', 'abbreviation' => 'NW']);
+        $this->createInvoiceOf($this->profile, $this->account, $contract, ['items' => [
+            ['unit' => 'fixed', 'quantity' => '1', 'unit_price' => '1200.00', 'description' => 'Development — October 2026'],
+            ['unit' => 'fixed', 'quantity' => '1', 'unit_price' => '300.00', 'description' => 'Підтримка, жовтень 2026'],
+        ]]);
+        $this->runApp([
+            '2', 'n', Key::ENTER, Key::ENTER,
+            Key::ENTER, ...array_fill(0, 6, Key::BACKSPACE), '3', '5', '0', Key::ENTER,
+            Key::DOWN, Key::ENTER, ...str_split(' (milestone 2)'), Key::ENTER, Key::ENTER,
+            Key::ENTER, 'q',
+        ]);
+        $form = Prompt::strippedContent();
+        $invoice = Invoice::query()->withoutGlobalScopes()->where('period_start', '2026-11-01')->with('items')->sole();
+
+        $this->assertMatchesRegularExpression('/┌ Як ─+┐\n │ › ● Як останній, NW-2026-10-31-1 +│\n │   ○ Одна позиція: години або сума +│/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 1\. Сума, USD ─+┐\n │ 1200\.00 +│/u', $form);
+        $this->assertMatchesRegularExpression('/Позиція 1 +Development — November 2026\n +1.200\.00 USD/u', $form);
+        $this->assertMatchesRegularExpression('/Позиція 2 +Підтримка, листопад 2026\n +350\.00 USD/u', $form);
+        $this->assertMatchesRegularExpression('/позиція 1 названа новим місяцем: «October 2026» тепер «November\s+2026»/u', $form);
+        $this->assertMatchesRegularExpression('/позиція 2 названа новим місяцем: «жовтень 2026» тепер\s+«листопад\s+2026»/u', $form);
+        $this->assertStringContainsString("1. сума\n    Development — November 2026", $form);
+        $this->assertMatchesRegularExpression('/┌ 2\. Опис ─+┐\n │ Підтримка, листопад 2026 +│/u', $form);
+        $this->assertMatchesRegularExpression('/Позиція 1 +Development — November 2026 \(milestone 2\)/u', $form);
+        $this->assertSame([
+            ['fixed', null, null, '1.00', '1200.00', 'Development — November 2026 (milestone 2)'],
+            ['fixed', null, null, '1.00', '350.00', 'Підтримка, листопад 2026'],
+        ], $invoice->items->map(fn ($item) => [$item->unit->value, $item->project_id, $item->charge_type_id, $item->quantity, $item->unit_price, $item->description])->all());
+        $this->assertSame('1550.00', $invoice->total);
+    }
+
+    /**
+     * Test that the lines' form left at any step (Esc at a line, Ctrl+C at a description, «Скасувати» at the
+     * summary's question) writes nothing and comes back to the list.
+     *
+     * @return void
+     */
+    public function testWritesNothingWhenTheLinesFormIsLeftAtAnyStep(): void
+    {
+        $this->createClientWithWorkTypes($this->profile, $this->account);
+        $before = $this->tables();
+
+        foreach ([
+            [Key::ENTER, Key::ESCAPE],
+            [Key::ENTER, '8', Key::ENTER, Key::CTRL_C],
+            [Key::ENTER, '8', Key::ENTER, Key::ENTER, Key::DOWN, Key::ENTER, Key::CTRL_C],
+            [Key::ENTER, '8', Key::ENTER, Key::ENTER, Key::DOWN, Key::DOWN, Key::ENTER],
+        ] as $step => $keys) {
+            $app = $this->runApp(['2', 'n', ...$keys, 'q']);
+
+            $this->assertSame($before, $this->tables());
+            $this->assertSame(TerminalApp::Invoices, $app->screen);
+            $this->assertStringContainsString($step === 3 ? '│ Скасувати ' : 'Скасовано.', Prompt::strippedContent());
+        }
     }
 
     /**
@@ -529,6 +672,92 @@ class TerminalWritesTest extends TestCase
         $first = array_key_last(array_filter($lines, fn (string $line) => str_starts_with($line, '! ') || str_starts_with($line, '● ')));
 
         return implode(' ', array_slice($lines, (int) $first));
+    }
+
+    /**
+     * Get the body the web app's form sends for a new invoice of November 2026 with the items (its `payload()`), from
+     * the defaults it asked for.
+     *
+     * @param Client $client
+     * @param Contract $contract
+     * @param array<string, mixed> $defaults
+     * @param list<array<string, mixed>> $items
+     *
+     * @return array<string, mixed>
+     */
+    private function webBody(Client $client, Contract $contract, array $defaults, array $items): array
+    {
+        $sections = $defaults['payment_sections'];
+
+        return [
+            'source' => 'generated',
+            'client_id' => $client->id,
+            'contract_id' => $contract->id,
+            'receiving_account_id' => $defaults['receiving_account_id'],
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-11-30',
+            'issued_at' => $defaults['issued_at'],
+            'due_at' => $defaults['due_at'],
+            'currency' => $defaults['currency'],
+            'adjustment_amount' => '0',
+            'adjustment_label' => null,
+            'notes' => null,
+            'locale' => null,
+            'payment_purpose_template' => null,
+            'act_note_enabled' => null,
+            'act_note' => null,
+            'show_contract' => null,
+            'style' => null,
+            'payment_note_enabled' => null,
+            'payment_note' => null,
+            'other_note_enabled' => null,
+            'other_note' => null,
+            'payment_sections' => array_map(fn (array $section) => ['requisite_set_id' => $section['requisite_set_id'], 'title' => trim((string) $section['title']) ?: null, 'show_title' => count($sections) > 1 || $section['show_title']], $sections),
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Run the web app's requests as the owner, and get the rows they made, then rolled back.
+     *
+     * @param callable(): void $requests
+     * @param int|null $after The last invoice's id before them.
+     *
+     * @return array<string, mixed>
+     */
+    private function asTheWebApp(callable $requests, ?int $after): array
+    {
+        DB::beginTransaction();
+
+        try {
+            $this->actingAs($this->owner);
+            $requests();
+
+            return $this->createdRows($after);
+        } finally {
+            DB::rollBack();
+            App::setLocale('uk');
+        }
+    }
+
+    /**
+     * Get the rows of the invoices created after the id (theirs, their items' and their payment sections'), without
+     * ids and the moments they were written at.
+     *
+     * @param int|null $after
+     *
+     * @return array<string, mixed>
+     */
+    private function createdRows(?int $after): array
+    {
+        $ids = DB::table('invoices')->where('id', '>', (int) $after)->pluck('id');
+        $row = fn (object $row) => Arr::except((array) $row, ['id', 'invoice_id', 'created_at', 'updated_at']);
+
+        return [
+            'invoices' => DB::table('invoices')->whereIn('id', $ids)->orderBy('id')->get()->map($row)->all(),
+            'invoice_items' => DB::table('invoice_items')->whereIn('invoice_id', $ids)->orderBy('position')->get()->map($row)->all(),
+            'invoice_payment_sections' => DB::table('invoice_payment_sections')->whereIn('invoice_id', $ids)->orderBy('id')->get()->map($row)->all(),
+        ];
     }
 
     /**

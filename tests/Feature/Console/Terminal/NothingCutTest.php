@@ -2,20 +2,29 @@
 
 namespace Tests\Feature\Console\Terminal;
 
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\DB;
 use Laravel\Prompts\Key;
+use Laravel\Prompts\Prompt;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\FooterQuestion;
+use PryTax\Console\Terminal\FormCancelled;
+use PryTax\Console\Terminal\FormPrompts;
 use PryTax\Console\Terminal\Glyphs;
 use PryTax\Console\Terminal\InvoiceData;
 use PryTax\Console\Terminal\InvoicesData;
+use PryTax\Console\Terminal\NewInvoice;
+use PryTax\Console\Terminal\NewInvoiceForm;
 use PryTax\Console\Terminal\QuarterScreen;
 use PryTax\Console\Terminal\QuarterTaxes;
 use PryTax\Console\Terminal\TerminalApp;
+use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalText;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\Concerns\ActsInProfiles;
 use Tests\Concerns\TerminalFixtures;
 use Tests\TestCase;
 
@@ -38,7 +47,53 @@ use Tests\TestCase;
  */
 class NothingCutTest extends TestCase
 {
+    use ActsInProfiles;
+    use RefreshDatabase;
     use TerminalFixtures;
+
+    /**
+     * Test that a new invoice's form of the lines of the last one (which invoice it repeats, its lines, each line's
+     * question, the summary with every line and its question) cuts nothing at 60×15, in both languages, with long
+     * descriptions and a word longer than a line: they wrap.
+     *
+     * @return void
+     */
+    public function testCutsNothingInTheLinesFormWithLongDescriptions(): void
+    {
+        $this->travelTo('2026-12-05 10:00:00');
+        $profile = $this->createProfile(attributes: ['full_name' => 'Коваленко Олена Петрівна']);
+        $account = $this->createAccount($profile);
+        [, , $template] = $this->createClientWithWorkTypes($profile, $account, ['name' => 'Brightline Labs Limited Liability Company of Delaware']);
+        DB::table('invoice_items')->where('invoice_id', $template->id)->where('position', 1)->update(['description' => 'Software development services in accordance with the Service Agreement No. 2023/04-13 dated April 13, 2023, including code review, architecture and deployment']);
+        DB::table('invoice_items')->where('invoice_id', $template->id)->where('position', 2)->update(['description' => 'Support https://example.com/projects/core-api/maintenance/monthly-retainer-2026']);
+        $this->turnTerminalOn($this->userOf($profile->organization), writes: true);
+
+        foreach (['uk', 'en'] as $locale) {
+            App::setLocale($locale);
+            Prompt::fake([Key::ENTER, '8', Key::ENTER, '1', Key::ENTER, Key::ESCAPE]);
+            Prompt::terminal()->shouldReceive('cols')->andReturn(60);
+            Prompt::terminal()->shouldReceive('lines')->andReturn(15);
+
+            try {
+                FormPrompts::run(fn () => (new NewInvoiceForm(new NewInvoice(TerminalSession::open(null), $profile)))->run());
+                $this->fail('The form went on after Esc.');
+            } catch (FormCancelled) {
+                // Left at the summary's question
+            }
+
+            $form = Prompt::strippedContent();
+
+            foreach (explode("\n", $form) as $line) {
+                $this->assertLessThanOrEqual(60, mb_strwidth($line), "$locale: $line");
+                $this->assertStringNotContainsString('…', $line, $locale);
+            }
+
+            $this->assertStringContainsString('deployment', $form, $locale);
+            $this->assertStringContainsString('monthly-retainer-2026', str_replace("\n", '', preg_replace('/\n +/u', '', $form)), $locale);
+            $this->assertStringContainsString('Delaware', $form, $locale);
+            $this->assertMatchesRegularExpression('/^ (Разом|Total) +435\.00 USD$/mu', $form, $locale);
+        }
+    }
 
     /**
      * Test that no screen cuts anything but a name, at the size, in the language and glyph set.

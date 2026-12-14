@@ -12,7 +12,14 @@ use PryTax\Console\Terminal\TerminalFileSource;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalSource;
 use PryTax\Console\Terminal\TerminalWriter;
+use PryTax\Models\Account;
+use PryTax\Models\Client;
+use PryTax\Models\Contract;
 use PryTax\Models\Integration;
+use PryTax\Models\Invoice;
+use PryTax\Models\Profile;
+use PryTax\Services\Invoices\InvoiceFreezer;
+use PryTax\Services\Invoices\InvoiceWriter;
 
 /**
  * Trait TerminalFixtures.
@@ -22,8 +29,9 @@ use PryTax\Models\Integration;
  * or owing nothing, a quarter's tax lines of every kind (unpaid, overdue, sent, paid, failed, of a receipt with and
  * without a client, of ЄСВ's month, of a whole quarter), its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
  * number, long names, items and file names), amounts in the `space_dot` format (grouped by U+202F); a source of them
- * for the full-screen app (and one that writes, recording its writes, and reads a PDF); and the terminal's
- * integration turned on for a user, with a session through it.
+ * for the full-screen app (and one that writes, recording its writes, and reads a PDF); the terminal's integration
+ * turned on for a user, with a session through it; and, in the database (with `ActsInProfiles`), a client whose monthly
+ * invoice has two hour lines of projects and work types, as the owner's main client's has.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Concerns
@@ -46,6 +54,73 @@ trait TerminalFixtures
         $factory = Integration::factory()->terminal()->enabled($user);
 
         return ($writes ? $factory->writes($user) : $factory)->create(['acting_user_id' => $actor?->id, 'profile_ids' => $profileIds]);
+    }
+
+    /**
+     * Create, in the database, a client with work types and projects, as the owner's main client: Billable (45.00 an
+     * hour from 13.04.2023, 50.00 from 01.11.2026) and Overhead (35.00), projects PROTO and CORE, the contract's own
+     * rate 45.00; and its invoice for October 2026, frozen, with two hour lines: PROTO · Billable 80 h at 45.00 and
+     * CORE · Overhead 6.5 h at 35.00 (3 827.50 USD).
+     *
+     * @param Profile $profile
+     * @param Account $account
+     * @param array $client Attributes of the client.
+     *
+     * @return array{0: Client, 1: Contract, 2: Invoice, 3: array{PROTO: int, CORE: int, Billable: int, Overhead: int}}
+     */
+    protected function createClientWithWorkTypes(Profile $profile, Account $account, array $client = []): array
+    {
+        [$created, $contract] = $this->createClientWithContract($profile, $client);
+
+        $ids = $this->inProfile($profile, function () use ($profile, $created, $contract) {
+            $billable = $created->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $profile->id]);
+            $overhead = $created->chargeTypes()->create(['name' => 'Overhead', 'profile_id' => $profile->id]);
+            $contract->rates()->create(['effective_from' => '2023-04-13', 'hourly_rate' => '45.00', 'charge_type_id' => $billable->id]);
+            $contract->rates()->create(['effective_from' => '2026-11-01', 'hourly_rate' => '50.00', 'charge_type_id' => $billable->id]);
+            $contract->rates()->create(['effective_from' => '2026-01-01', 'hourly_rate' => '35.00', 'charge_type_id' => $overhead->id]);
+
+            return [
+                'PROTO' => $created->projects()->create(['code' => 'PROTO', 'name' => 'Prototype platform', 'profile_id' => $profile->id])->id,
+                'CORE' => $created->projects()->create(['code' => 'CORE', 'name' => 'Core API', 'profile_id' => $profile->id])->id,
+                'Billable' => $billable->id,
+                'Overhead' => $overhead->id,
+            ];
+        });
+
+        $invoice = $this->createInvoiceOf($profile, $account, $contract, ['items' => [
+            ['project_id' => $ids['PROTO'], 'charge_type_id' => $ids['Billable'], 'quantity' => '80'],
+            ['project_id' => $ids['CORE'], 'charge_type_id' => $ids['Overhead'], 'quantity' => '6.5'],
+        ]]);
+
+        return [$created, $contract, $invoice, $ids];
+    }
+
+    /**
+     * Create, in the database, an invoice of the contract through the app's own writer: for October 2026 unless the
+     * data say otherwise, frozen unless asked not to.
+     *
+     * @param Profile $profile
+     * @param Account $account
+     * @param Contract $contract
+     * @param array $data Data of the draft, which replaces the defaults.
+     * @param bool $freeze
+     *
+     * @return Invoice
+     */
+    protected function createInvoiceOf(Profile $profile, Account $account, Contract $contract, array $data = [], bool $freeze = true): Invoice
+    {
+        return $this->inProfile($profile, function () use ($profile, $account, $contract, $data, $freeze) {
+            $draft = app(InvoiceWriter::class)->create($profile, [
+                'client_id' => $contract->client_id,
+                'contract_id' => $contract->id,
+                'receiving_account_id' => $account->id,
+                'period_start' => '2026-10-01',
+                'period_end' => '2026-10-31',
+                ...$data,
+            ]);
+
+            return $freeze ? app(InvoiceFreezer::class)->freeze($profile, $draft) : $draft;
+        });
     }
 
     /**

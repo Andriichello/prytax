@@ -337,7 +337,7 @@ class InvoiceScreensTest extends TestCase
 
         $this->assertMatchesRegularExpression('/Tab  Shift\+Tab\s+фільтр: усі, неоплачені, чернетки/u', $all);
         $this->assertMatchesRegularExpression('/Esc  ←  h\s+назад до інвойсів/u', $all);
-        $this->assertMatchesRegularExpression('/n\s+новий інвойс: клієнт, договір, місяць, години/u', $all);
+        $this->assertMatchesRegularExpression('/n\s+новий інвойс: позиції останнього інвойсу клієнта/u', $all);
         $this->assertMatchesRegularExpression('/s\s+позначити надісланим, з датою/u', $all);
         $this->assertMatchesRegularExpression('/1  2\s+вкладки: огляд, інвойси/u', $all);
         $this->assertStringContainsString('Ctrl+D', $all);

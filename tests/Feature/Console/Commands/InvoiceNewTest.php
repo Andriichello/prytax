@@ -231,7 +231,8 @@ class InvoiceNewTest extends TestCase
         $this->assertStringContainsString(trans('terminal.errors.need_hours', [], 'en'), $refusal(['--client' => 'Brightline', '--amount' => '100']));
         $this->assertStringContainsString('"13.2026" isn\'t a month: give it as 2026-11.', $refusal(['--client' => 'Brightline', '--hours' => '1', '--period' => '13.2026']));
         $this->assertStringContainsString('No client is called "Kestrel". Clients:', $refusal(['--client' => 'Kestrel', '--hours' => '1']));
-        $this->assertStringContainsString('Give --hours or --amount, not both.', $refusal(['--hours' => '1', '--amount' => '1']));
+        $this->assertStringContainsString('Give --hours or --amount, not both.', $refusal(['--client' => 'Brightline', '--hours' => '1', '--amount' => '1']));
+        $this->assertStringContainsString(trans('terminal.errors.one_value', [], 'en'), $refusal(['--client' => 'Brightline', '--hours' => '1', '--hours' => ['1', '2']]));
         $this->assertSame($before, $this->tables());
     }
 
@@ -257,8 +258,8 @@ class InvoiceNewTest extends TestCase
     }
 
     /**
-     * Test that a client with charge types of their own rates, which the web app's form puts on the line, is refused
-     * with "make it in the web app", as is one without an active contract.
+     * Test that a client with work types and no earlier invoice to repeat is refused with "make the first one in the
+     * web app", as is one without an active contract.
      *
      * @return void
      */
@@ -268,7 +269,7 @@ class InvoiceNewTest extends TestCase
         $this->inProfile($this->profile, fn () => $this->client->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $this->profile->id]));
 
         $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--hours' => '1', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
-        $this->assertStringContainsString('Make this invoice in the web app: the client has charge types with rates of their own.', Artisan::output());
+        $this->assertStringContainsString(trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.first_in_web', [], 'en')], 'en'), Artisan::output());
 
         $this->inProfile($this->profile, fn () => $this->client->chargeTypes()->update(['is_active' => false]));
         $this->inProfile($this->profile, fn () => $this->contract->update(['is_active' => false]));
@@ -368,7 +369,140 @@ class InvoiceNewTest extends TestCase
         $this->inProfile($this->profile, fn () => $this->client->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $this->profile->id]));
 
         $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'bright', '--hours' => '1', '--period' => '2099-01', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
-        $this->assertSame('Make this invoice in the web app: the client has charge types with rates of their own.', trim(Artisan::output()));
+        $this->assertSame(trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.first_in_web', [], 'en')], 'en'), trim(Artisan::output()));
+    }
+
+    /**
+     * Test that the invoice repeated is the contract's latest with lines by period end, then issue date, then id, among
+     * those neither drafts nor cancelled nor deleted, an uploaded one too; and none without one.
+     *
+     * @return void
+     */
+    public function testChoosesTheLastInvoiceToRepeat(): void
+    {
+        $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+        $this->assertNull($new->template(['id' => $this->contract->id]));
+
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-09-01', 'period_end' => '2026-09-30', 'items' => [['quantity' => '1']]]);
+        // The same period end and issue date as the next one, which is later by id
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-10-01', 'period_end' => '2026-10-31', 'items' => [['quantity' => '2']]]);
+        $latest = $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-10-15', 'period_end' => '2026-10-31', 'items' => [['quantity' => '3']]]);
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-11-01', 'period_end' => '2026-11-30', 'items' => [['quantity' => '4']]], false);
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-12-01', 'period_end' => '2026-12-31', 'items' => [['quantity' => '5']]])->forceFill(['status' => InvoiceStatus::Cancelled, 'cancelled_at' => now()])->save();
+        $this->assertSame([$latest->id, '3.00'], [$this->templateOf()['id'], $this->templateOf()['items'][0]['quantity']]);
+
+        // An uploaded invoice with lines under the contract, of a later period: repeated, its lines re-rated
+        $external = $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['source' => 'external', 'number' => 'EXT-7', 'total' => '100.00', 'period_start' => '2026-11-01', 'period_end' => '2026-11-30', 'items' => [['unit' => 'fixed', 'quantity' => '1', 'unit_price' => '100.00', 'description' => 'Uploaded']]], false);
+        DB::table('invoices')->where('id', $external->id)->update(['status' => 'sent']);
+        $this->assertSame($external->id, $this->templateOf()['id']);
+    }
+
+    /**
+     * Test that the lines of the last one are taken from repeated options without a terminal: each `--hours` for an hour
+     * line and each `--amount` for a fixed line in the lines' order (`--hours=0` leaving one out), each
+     * `--description` for a line of any kind in the lines' order (empty keeping its own); the summary printed numbers
+     * the lines and names each one's option; the rows stored are the lines kept, in order, at the new period's rates.
+     *
+     * @return void
+     */
+    public function testRepeatsTheLinesFromRepeatedOptions(): void
+    {
+        [, $contract, , $ids] = $this->createClientWithWorkTypes($this->profile, $this->account, ['name' => 'Kestrel Studio', 'abbreviation' => 'KS']);
+        $this->createInvoiceOf($this->profile, $this->account, $contract, ['items' => [
+            ['project_id' => $ids['PROTO'], 'charge_type_id' => $ids['Billable'], 'quantity' => '80'],
+            ['unit' => 'fixed', 'quantity' => '1', 'unit_price' => '500.00', 'description' => 'Hosting — October 2026'],
+            ['project_id' => $ids['CORE'], 'charge_type_id' => $ids['Overhead'], 'quantity' => '6.5'],
+        ]]);
+        $options = ['--client' => 'Kestrel', '--hours' => ['80', '0'], '--amount' => ['600'], '--description' => ['', 'Hosting and support'], '--locale' => 'en', '--no-interaction' => true];
+        $before = $this->tables();
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', $options));
+        $summary = Artisan::output();
+        $this->assertMatchesRegularExpression('/Line 1 +PROTO · Billable\n +IT services[^\n]*\n +80 h × 50\.00 = 4.000\.00 USD \(--hours #1\)\n  Line 2 +Hosting and support\n +600\.00 USD \(--amount #1\)\n  Line 3 +CORE · Overhead\n +IT services[^\n]*\n +left out \(--hours #2\)\n  Total +4.600\.00 USD/u', $summary);
+        $this->assertSame($before, $this->tables());
+
+        $this->assertSame(0, Artisan::call('prytax:invoice:new', [...$options, '--yes' => true]), Artisan::output());
+        $invoice = Invoice::query()->withoutGlobalScopes()->where('period_start', '2026-11-01')->with('items')->sole();
+        $this->assertSame([
+            [1, 'PROTO', 'Billable', 'hour', '80.00', '50.00', '4000.00'],
+            [2, null, null, 'fixed', '1.00', '600.00', '600.00'],
+        ], $invoice->items->map(fn ($item) => [$item->position, $item->project_code, $item->charge_type, $item->unit->value, $item->quantity, $item->unit_price, $item->amount])->all());
+        $this->assertSame('Hosting and support', $invoice->items[1]->description);
+        $this->assertSame('4600.00', $invoice->total);
+    }
+
+    /**
+     * Test that the options of the lines are refused where they don't fit: values for some lines only, more
+     * descriptions than lines, every line left out, `--as-last` without an invoice to repeat, `--description` for one
+     * line; a 422 of a line is said after the option that gave it; nothing written.
+     *
+     * @return void
+     */
+    public function testRefusesOptionsThatDontFitTheLines(): void
+    {
+        [, , $template] = $this->createClientWithWorkTypes($this->profile, $this->account, ['name' => 'Kestrel Studio', 'abbreviation' => 'KS']);
+        $before = $this->tables();
+        $refusal = function (array $options): string {
+            $this->assertSame(1, Artisan::call('prytax:invoice:new', [...$options, '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
+
+            return Artisan::output();
+        };
+
+        $this->assertStringContainsString("The last invoice, $template->number, has hour lines: 2, fixed lines: 0.", $refusal(['--client' => 'Kestrel', '--hours' => ['80']]));
+        $this->assertStringContainsString("The last invoice, $template->number, has hour lines: 2, fixed lines: 0.", $refusal(['--client' => 'Kestrel']));
+        $this->assertStringContainsString('has 2 lines: give --description at most that many times', $refusal(['--client' => 'Kestrel', '--hours' => ['1', '1'], '--description' => ['a', 'b', 'c']]));
+        $this->assertStringContainsString(trans('terminal.errors.no_lines', [], 'en'), $refusal(['--client' => 'Kestrel', '--hours' => ['0', '0']]));
+        $this->assertStringContainsString(trans('terminal.errors.no_template', [], 'en'), $refusal(['--client' => 'Brightline', '--as-last' => true, '--hours' => ['1']]));
+        $this->assertStringContainsString(trans('terminal.errors.description_one_line', [], 'en'), $refusal(['--client' => 'Brightline', '--hours' => ['1'], '--description' => ['x']]));
+        $this->assertMatchesRegularExpression('/^--hours #2: .*99999999/mu', $refusal(['--client' => 'Kestrel', '--hours' => ['1', '99999999.99']]));
+        $this->assertSame($before, $this->tables());
+    }
+
+    /**
+     * Test that what the terminal can't repeat faithfully is refused to the web app, saying why, nothing written: an
+     * adjustment, a contract now in another currency, a project no longer active or gone, a work type no longer active,
+     * a work type without a rate for the new period, a line in pieces, a fixed line of another quantity than one.
+     *
+     * @return void
+     */
+    public function testRefusesWhatItCantRepeatFaithfully(): void
+    {
+        $cases = [
+            'adjustment' => [fn ($contract, $template, $ids) => DB::table('invoices')->where('id', $template->id)->update(['adjustment_amount' => '-100.00', 'adjustment_label' => 'Discount', 'total' => '3727.50']), "has an adjustment (\u{2212}100.00 USD, «Discount»)"],
+            'currency' => [fn ($contract) => DB::table('contracts')->where('id', $contract->id)->update(['currency' => 'EUR']), 'is in USD, and the contract now in EUR'],
+            'project inactive' => [fn ($contract, $template, $ids) => DB::table('projects')->where('id', $ids['CORE'])->update(['is_active' => false]), 'the project CORE of line 2 is no longer active'],
+            'project gone' => [fn ($contract, $template, $ids) => DB::table('projects')->where('id', $ids['PROTO'])->delete(), 'the project PROTO of line 1 is gone'],
+            'work type inactive' => [fn ($contract, $template, $ids) => DB::table('charge_types')->where('id', $ids['Overhead'])->update(['is_active' => false]), 'the work type Overhead of line 2 is no longer active'],
+            'no rate' => [function ($contract, $template, $ids) {
+                DB::table('contract_rates')->where('contract_id', $contract->id)->whereNull('charge_type_id')->delete();
+                DB::table('contract_rates')->where('charge_type_id', $ids['Overhead'])->update(['effective_from' => '2027-01-01']);
+            }, 'the contract has no hourly rate for 2026-11 for line 2 (Overhead)'],
+            'pieces' => [fn ($contract, $template) => DB::table('invoice_items')->where('invoice_id', $template->id)->where('position', 1)->update(['unit' => 'item']), 'line 1 is counted in pieces'],
+            'fixed quantity' => [fn ($contract, $template) => DB::table('invoice_items')->where('invoice_id', $template->id)->where('position', 2)->update(['unit' => 'fixed', 'quantity' => '2']), 'line 2 is a fixed amount 2.00 times'],
+        ];
+
+        foreach ($cases as $case => [$change, $reason]) {
+            $name = 'Client ' . str_replace(' ', '', ucwords($case));
+            [, $contract, $template, $ids] = $this->createClientWithWorkTypes($this->profile, $this->account, ['name' => $name, 'abbreviation' => strtoupper(substr(md5($case), 0, 4))]);
+            $change($contract, $template, $ids);
+            $before = $this->tables();
+
+            $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => $name, '--hours' => ['1', '1'], '--yes' => true, '--locale' => 'en', '--no-interaction' => true]), $case);
+            $output = trim(Artisan::output());
+            $this->assertStringStartsWith('Make this invoice in the web app: ', $output, $case);
+            $this->assertStringContainsString($reason, $output, $case);
+            $this->assertSame($before, $this->tables(), $case);
+        }
+    }
+
+    /**
+     * Get the invoice a new one of the setup's contract repeats, read afresh.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function templateOf(): ?array
+    {
+        return (new NewInvoice(TerminalSession::open(null), $this->profile))->template(['id' => $this->contract->id]);
     }
 
     /**

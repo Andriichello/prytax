@@ -444,7 +444,7 @@ class InvoiceNewTest extends TestCase
 
         $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'Brightline', '--period' => '2026-11', '--hours' => '10', '--no-interaction' => true]));
         $output = Artisan::output();
-        $this->assertMatchesRegularExpression('/Зауважте\s+за 11\.2026 вже є інвойс чернетка \S+, ' . preg_quote($frozen->number, '/') . '\n/u', $output);
+        $this->assertMatchesRegularExpression('/Зауважте\s+за 11\.2026 вже є інвойс: чернетка \S+, ' . preg_quote($frozen->number, '/') . '\n/u', $output);
         $this->assertMatchesRegularExpression('/Позиція\s+IT services in accordance with the Service Agreement dated April 13, 2023\n\s+10 год × 45\.00 = 450\.00 USD\n/u', $output);
         $this->assertMatchesRegularExpression('/Наступний номер\s+\S+-2026-11-30-\d/u', $output);
         $this->assertStringNotContainsString('Номер ', $output);

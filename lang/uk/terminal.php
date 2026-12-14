@@ -366,7 +366,7 @@ return [
         'option_of' => '(:option №:n)',
         'renamed' => 'позиція :line названа новим місяцем: «:from» тепер «:to»',
         'not_a_month' => 'останній інвойс був за :period, не за місяць: перевірте описи',
-        'overlap' => 'за :month вже є інвойс :invoices',
+        'overlap' => 'за :month вже є інвойс: :invoices',
         'overlap_draft' => 'чернетка :number',
         'fixed' => 'сума',
         'no_type' => 'без виду робіт',

@@ -99,15 +99,25 @@ terminal's integration: an owner turns it on in PryTax, Settings → Integration
 and its ФОП, and allows changes there for the words that write (each write shows what it will do and asks first;
 `--yes` skips that in scripts).
 
-- `./start terminal`: full-screen, a ФОП's quarters and taxes (a row per year and quarter, a quarter's declaration and
-  receipts on Enter) on tab `1`, its invoices on tab `2` (a list by filter, an invoice on Enter; `n` a new one, `z`
-  freeze, `s` sent, `x` cancel, `d` its PDF). `?` lists the keys, `q` quits. `--open=invoices:unpaid`,
-  `--open=invoice:<number>` or `--open=quarter:2026Q3` start there; `--profile=<id or part of a name>`,
-  `--locale=uk|en`, `--theme=auto|light|dark`, `--ascii`; piped, it prints a plain table (or `--json`).
-- `./start invoices`, `./start invoice new --client=… --contract=… --hours=… [--freeze] [--pdf]`,
-  `./start invoice pdf <number or id>`, `./start declaration` (and, as they come, `./start receipt add`,
-  `./start tax pay 2026Q3`, `./start declaration filed 2026Q3`): one command each, the rest of the line its options
-  (`--help` lists them). A monthly cron line: `./start invoice new --client=… --contract=… --hours=… --freeze --pdf --yes`.
+- `./start terminal`: full-screen. Tab `1` is a ФОП's quarters and taxes: a row per year and quarter, and on Enter a
+  quarter's declaration, its tax lines (each receipt's ЄП and ВЗ, each month's ЄСВ, as on Податки) and its receipts.
+  On a quarter, Tab moves between the tax lines; `p` marks the line paid, `u` undoes a payment, `P` marks every unpaid
+  line of the quarter paid, `D` marks the declaration submitted; `+` records a receipt. Tab `2` is its invoices: a
+  list by filter, an invoice on Enter; `n` a new one, `z` freeze, `s` sent, `x` cancel, `p` a receipt, `d` its PDF.
+  `?` lists the keys, `q` quits. `--open=invoices:unpaid`, `--open=invoice:<number>` or `--open=quarter:2026Q3`
+  start there; `--profile=<id or part of a name>`, `--locale=uk|en`, `--theme=auto|light|dark`, `--ascii`; piped, it
+  prints a plain table (or `--json`).
+- One command each, the rest of the line its options (`--help` lists them): `./start invoices`,
+  `./start invoice new --client=… --contract=… --hours=… [--freeze] [--pdf]`, `./start invoice pdf <number or id>`,
+  `./start receipt add --invoice=<number>` (or `--client=… --contract=… --period=2026-11 --amount=…`),
+  `./start declaration 2026Q3`, `./start tax pay 2026Q3 [--tax=single_tax,military_levy] [--date=…] [--account=…]`
+  and `./start declaration filed 2026Q3 [--date=…]`. A monthly cron line:
+  `./start invoice new --client=… --contract=… --hours=… --freeze --pdf --yes`.
+
+Taxes are marked paid from the account set as primary in Settings → Taxes and notifications → Paying taxes (asked when
+several are listed and none is primary); a payment from a foreign-currency account, and anything else the terminal
+doesn't do, is recorded in the web app. A submitted declaration locks its quarter, and the terminal can't take that
+mark back.
 
 A PDF (`d`, `invoice pdf`, `invoice new --freeze --pdf`) lands in the folder you ran `./start` from, under the
 invoice's own file name, never over a file there (`name (2).pdf`); `./start` says `Saved: ./<name>`. To save it the

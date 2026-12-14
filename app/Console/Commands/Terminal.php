@@ -2,9 +2,11 @@
 
 namespace PryTax\Console\Commands;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use PryTax\Console\Terminal\AppTerminal;
+use PryTax\Console\Terminal\InvoicesData;
 use PryTax\Console\Terminal\OverviewData;
 use PryTax\Console\Terminal\PlainOverview;
 use PryTax\Console\Terminal\SessionSource;
@@ -22,9 +24,10 @@ use PryTax\Models\TaxPayment;
  *
  * The terminal's overview of a ФОП's quarters and taxes, read-only: every year from the first with data, each with
  * its quarters, their income, ЄП, ВЗ, ЄСВ and status. On a terminal (stdin and stdout TTYs, interaction allowed) the
- * full-screen app; otherwise (piped, `--no-interaction`) the overview printed once as a plain aligned table, or with
- * `--json` the same data (`OverviewData`) as JSON on one line. It reads as `--user` (or the only user), the ФОП of
- * `--profile` (or the only one), in `--locale` (or the user's language), and keeps nothing.
+ * full-screen app, opened where `--open` says (the overview, a quarter, the invoices in a filter, an invoice);
+ * otherwise (piped, `--no-interaction`) the overview printed once as a plain aligned table, or with `--json` the same
+ * data (`OverviewData`) as JSON on one line. It reads as `--user` (or the only user), the ФОП of `--profile` (or the
+ * only one), in `--locale` (or the user's language), and keeps nothing.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -35,6 +38,7 @@ use PryTax\Models\TaxPayment;
     {--locale= : The language, uk or en; the user\'s by default}
     {--theme=auto : The full-screen app\'s theme: auto, light or dark}
     {--ascii : The full-screen app without box drawing or block glyphs}
+    {--open= : Where the full-screen app opens: overview, quarter:2026Q3, invoices, invoices:unpaid, invoices:drafts or invoice:<number or id>}
     {--json : The overview as JSON, on one line}')]
 #[Description('Show a ФОП\'s quarters and taxes: a full-screen overview on a terminal, a table or JSON otherwise')]
 class Terminal extends TerminalCommand
@@ -54,7 +58,14 @@ class Terminal extends TerminalCommand
     protected array $abilities = [Profile::class => 'viewAny', TaxPayment::class => 'viewAny', Payment::class => 'viewAny'];
 
     /**
-     * Refuse a theme, which isn't one.
+     * Where the full-screen app opens, as `--open` says.
+     *
+     * @var array<string, mixed>
+     */
+    protected array $place = [];
+
+    /**
+     * Refuse a theme or a place, which isn't one.
      *
      * @return void
      * @throws TerminalException
@@ -66,6 +77,48 @@ class Terminal extends TerminalCommand
         if (!in_array($theme, self::THEMES, true)) {
             throw new TerminalException(trans('terminal.errors.theme', ['theme' => $theme]));
         }
+
+        $this->place = self::placeOf($this->option('open'), CarbonImmutable::now());
+    }
+
+    /**
+     * Get the place of `--open`, as `TerminalApp::goTo()` takes it: `overview`; `quarter:2026Q3` (the last completed
+     * quarter without one); `invoices`, `invoices:all`, `invoices:unpaid`, `invoices:drafts`; `invoice:<number or
+     * id>`; nothing for none.
+     *
+     * @param string|null $open
+     * @param CarbonImmutable $today
+     *
+     * @return array<string, mixed>
+     * @throws TerminalException
+     */
+    public static function placeOf(?string $open, CarbonImmutable $today): array
+    {
+        $open = trim((string) $open);
+        [$name, $value] = array_pad(explode(':', $open, 2), 2, null);
+        $value = $value === null ? null : trim($value);
+        $refuse = fn () => new TerminalException(trans('terminal.errors.open', ['place' => $open]));
+
+        return match (mb_strtolower(trim($name))) {
+            '' => [],
+            'overview' => $value === null ? ['screen' => TerminalApp::Overview] : throw $refuse(),
+            'quarter' => (function () use ($value, $today, $refuse) {
+                try {
+                    [$year, $quarter] = Declaration::periodOf($value, $today);
+                } catch (TerminalException) {
+                    throw $refuse();
+                }
+
+                return ['screen' => TerminalApp::Quarter, 'opened' => [[$year, $quarter]], 'quarter' => [$year, $quarter], 'anchor' => null];
+            })(),
+            'invoices' => match (true) {
+                $value === null || $value === '' => ['screen' => TerminalApp::Invoices],
+                isset(InvoicesData::FILTERS[mb_strtolower($value)]) => ['screen' => TerminalApp::Invoices, 'filter' => mb_strtolower($value)],
+                default => throw $refuse(),
+            },
+            'invoice' => $value === null || $value === '' ? throw $refuse() : ['screen' => TerminalApp::Invoice, 'seek' => $value],
+            default => throw $refuse(),
+        };
     }
 
     /**
@@ -97,7 +150,7 @@ class Terminal extends TerminalCommand
 
     /**
      * Run the full-screen app (`TerminalApp`), on the ФОП of `--profile` (strictly), or the only (or only active)
-     * one, or else on the ФОП picker; in `--theme`, with `--ascii`.
+     * one, or else on the ФОП picker; where `--open` says, in `--theme`, with `--ascii`.
      *
      * @param TerminalSession $session
      *
@@ -114,6 +167,7 @@ class Terminal extends TerminalCommand
             (string) $this->option('theme'),
             (bool) $this->option('ascii'),
             getenv(),
+            $this->place,
         );
 
         return $app->run();

@@ -933,7 +933,7 @@ class NewInvoice
      * of the last one which invoice they repeat and every line, numbered (its project and work type, its description,
      * quantity × price and amount, or that it is left out); the total, the number the freeze would give, the due date,
      * the receiving account; and notes: the client's invoices under the contract that already cover the month, a month
-     * that hasn't ended yet, a description whose month was renamed. One line shows the description that will stand on
+     * that hasn't ended yet, a description whose month was renamed, a due date already past. One line shows the description that will stand on
      * the invoice, its figures under it. A row with an empty label goes on the row before it.
      *
      * @param array<string, mixed> $plan
@@ -998,6 +998,11 @@ class NewInvoice
             [$label('due'), $text->text->date($plan['due_at'])],
             [$label('account'), $plan['account'] ?? trans('terminal.dash')],
         );
+
+        // A due date already past (an old month, its dates the contract's) is allowed, and said
+        if (($plan['due_at'] ?? null) !== null && CarbonImmutable::parse($plan['due_at'])->lt(CarbonImmutable::today())) {
+            $notes[] = trans('terminal.new_invoice.due_past', ['date' => $text->text->date($plan['due_at'])]);
+        }
 
         // A month that hasn't ended yet is allowed, and said
         if ($month->endOfMonth()->startOfDay()->gte(CarbonImmutable::today())) {

@@ -350,6 +350,7 @@ return [
         'after_contract' => 'The contract ends on :date: a month up to :month',
         'too_far' => 'A month up to :month, a year ahead',
         'not_ended' => 'the month hasn\'t ended yet (until :date)',
+        'due_past' => 'the due date (:date) has already passed',
         'way' => 'How',
         'way_as_last' => 'As the last one, :number',
         'way_one_line' => 'One line: hours or an amount',

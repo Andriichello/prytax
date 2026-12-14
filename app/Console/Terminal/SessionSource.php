@@ -10,12 +10,13 @@ use PryTax\Models\Profile;
  *
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
  * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview and each
- * list of invoices.
+ * list of invoices. It writes through the session too: through the app's own API, in-process, only while the
+ * integration allows changes (`TerminalSession::apiWrite()`), and a ФОП's new invoice (`NewInvoice`).
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
-class SessionSource implements TerminalSource
+class SessionSource implements TerminalSource, TerminalWriter
 {
     /**
      * The ФОП the user may see, once read.
@@ -106,6 +107,44 @@ class SessionSource implements TerminalSource
     public function invoice(int $profile, int $invoice): array
     {
         return $this->session->read($this->model($profile), fn (Profile $model) => app(InvoiceData::class)->make($model, $invoice));
+    }
+
+    /**
+     * Determine whether the integration allowed changes when it was last read.
+     *
+     * @return bool
+     */
+    public function allowsWrites(): bool
+    {
+        return $this->session->allowsWrites();
+    }
+
+    /**
+     * Write through the API, and get its answer (a refusal too).
+     *
+     * @param string $method
+     * @param string $path
+     * @param array<string, mixed>|null $body
+     *
+     * @return ApiAnswer
+     * @throws TerminalException
+     */
+    public function write(string $method, string $path, ?array $body = null): ApiAnswer
+    {
+        return $this->session->apiWrite($method, $path, $body);
+    }
+
+    /**
+     * Get the new invoice of a ФОП.
+     *
+     * @param int $profile
+     *
+     * @return NewInvoice
+     * @throws TerminalException
+     */
+    public function newInvoice(int $profile): NewInvoice
+    {
+        return new NewInvoice($this->session, $this->model($profile));
     }
 
     /**

@@ -5,7 +5,8 @@ namespace PryTax\Console\Terminal;
 /**
  * Class HelpScreen.
  *
- * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices (a new one too), each
+ * The body of the help (`?`): the keys of the overview, of a quarter (its tax lines' cursor, a line paid, every
+ * unpaid line paid, a payment undone, the declaration filed), of the list of invoices (a new one too), each
  * with `+` for a receipt without an invoice, of an invoice (its writes too, a receipt of it), of the footer's
  * question, of the ФОП picker (when there are several ФОП) and of every screen, each with what it does, as
  * `TerminalApp` handles them, and, while the integration allows no changes, that they are off and where an owner
@@ -69,6 +70,11 @@ final class HelpScreen
                 ["$arrows  k/j  PgUp/PgDn  Space", $help('scroll')],
                 ['Home/End  g/G', $help('receipts_ends')],
                 ["Esc  $glyphs->left  h  Backspace", $help('back')],
+                ['Tab  Shift+Tab', $help('tax_line')],
+                ['p', $help('pay')],
+                ['P', $help('pay_all')],
+                ['u', $help('undo')],
+                ['D', $help('file')],
                 ['+', $help('receipt_without')],
             ],
             'invoices' => [

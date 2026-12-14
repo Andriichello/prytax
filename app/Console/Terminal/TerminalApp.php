@@ -35,6 +35,15 @@ use Throwable;
  * write the list and the invoice are read again. Without changes allowed the write keys are left out of the footer,
  * and pressing one says where an owner allows them.
  *
+ * A quarter's tax lines (the tax ledger's) have a cursor of their own, moved by Tab and Shift+Tab (the arrows still
+ * scroll the receipts, or the whole body where it scrolls as one, as before): `p` marks the cursor's line paid (an
+ * unpaid one, or a sent payment; a date, today filled in, and the account taxes are paid from, chosen on a form only
+ * where several are listed and none is primary), `u` undoes its payment (asked), `P` marks every unpaid line of the
+ * quarter paid after a summary (how many, the sums per tax), stopping at the first refusal, and `D` marks the
+ * declaration submitted (a date; the question says the quarter then locks); `P` and `D` on one quarter only, a range
+ * says to open one. Each shows only where it can work (the line, the role's abilities, the quarter's status); after
+ * each everything is read again (`QuarterTaxes`).
+ *
  * `d` on a frozen invoice saves its PDF (R5), read through the source (`TerminalFileSource`), with or without changes
  * allowed, under the invoice's own file name (`TerminalFiles`): run by the launcher, into the run's outbox, and the app
  * **hands over**: it keeps where it is (`place()`) beside the outbox and ends with exit code 75, restoring the terminal
@@ -191,6 +200,34 @@ class TerminalApp
      * @var int
      */
     public int $scroll = 0;
+
+    /**
+     * The tax line the quarter's cursor is on: its index in `QuarterScreen::taxLinesOf()`.
+     *
+     * @var int
+     */
+    public int $taxLine = 0;
+
+    /**
+     * The first row of the quarter's tax lines' window.
+     *
+     * @var int
+     */
+    public int $taxOffset = 0;
+
+    /**
+     * Whether the tax lines' cursor moved since the quarter was drawn, so the body is scrolled to it.
+     *
+     * @var bool
+     */
+    protected bool $taxFollow = false;
+
+    /**
+     * Whether the cursor's tax line was in view when the quarter was drawn last.
+     *
+     * @var bool
+     */
+    protected bool $taxInView = false;
 
     /**
      * The ФОП's invoices, once loaded.
@@ -568,6 +605,7 @@ class TerminalApp
      *     chart: string,
      *     opened: list<array{0: int, 1: int}>,
      *     scroll: int,
+     *     tax_line: int,
      *     filter: string,
      *     invoice: int|null,
      *     invoice_offset: int,
@@ -598,6 +636,7 @@ class TerminalApp
             'chart' => $this->chart,
             'opened' => $this->opened,
             'scroll' => $this->scroll,
+            'tax_line' => $this->taxLine,
             'filter' => $this->filter,
             'invoice' => $this->invoice,
             'invoice_offset' => $this->invoiceOffset,
@@ -661,7 +700,7 @@ class TerminalApp
             $this->seek = trim($place['seek']);
         }
 
-        foreach (['offset' => 'offset', 'scroll' => 'scroll', 'invoice_offset' => 'invoiceOffset', 'invoice_scroll' => 'invoiceScroll', 'help_scroll' => 'helpScroll'] as $key => $property) {
+        foreach (['offset' => 'offset', 'scroll' => 'scroll', 'tax_line' => 'taxLine', 'invoice_offset' => 'invoiceOffset', 'invoice_scroll' => 'invoiceScroll', 'help_scroll' => 'helpScroll'] as $key => $property) {
             if (is_int($place[$key] ?? null)) {
                 $this->{$property} = max(0, $place[$key]);
             }
@@ -908,7 +947,9 @@ class TerminalApp
     }
 
     /**
-     * Handle a key on a quarter.
+     * Handle a key on a quarter: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll its receipts (or the
+     * whole body); Tab and Shift+Tab move the tax lines' cursor; `p`, `P`, `u`, `D` its taxes' and declaration's
+     * writes; `+` a receipt; Esc, ←, h or Backspace back; `r` reload, `?` help.
      *
      * @param string $key
      *
@@ -924,6 +965,12 @@ class TerminalApp
             Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->scroll = 0,
             Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->scroll = PHP_INT_MAX >> 1,
             in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h', Key::BACKSPACE], true) => $this->screen = self::Overview,
+            $key === Key::TAB => $this->moveTaxLine(1),
+            $key === Key::SHIFT_TAB => $this->moveTaxLine(-1),
+            $key === 'p' => $this->payLine(),
+            $key === 'P' => $this->payAll(),
+            $key === 'u' => $this->undoLine(),
+            $key === 'D' => $this->fileDeclaration(),
             $key === '+' => $this->newReceipt(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
@@ -1022,7 +1069,7 @@ class TerminalApp
 
         $selection = array_reverse(OverviewScreen::selection($this->cursor, $this->anchor));
         $this->opened = array_values(array_map(fn (int $index) => [$quarters[$index]['year'], $quarters[$index]['quarter']], $selection));
-        $this->scroll = 0;
+        $this->scroll = $this->taxLine = $this->taxOffset = 0;
         $this->screen = self::Quarter;
 
         if ($this->openedQuarters() === null) {
@@ -1357,7 +1404,7 @@ class TerminalApp
      *
      * @return list<array<string, mixed>>|null
      */
-    protected function openedQuarters(): ?array
+    public function openedQuarters(): ?array
     {
         $quarters = array_map(fn (array $key) => $this->quarters["$key[0]-$key[1]"] ?? null, $this->opened);
 
@@ -1446,10 +1493,14 @@ class TerminalApp
      */
     protected function quarterLines(int $width, int $height): array
     {
-        $screen = new QuarterScreen($this->openedQuarters(), $this->scroll, $this->style);
+        $screen = new QuarterScreen($this->openedQuarters(), $this->scroll, $this->style, $this->taxLine, $this->taxOffset, $this->taxFollow);
         $lines = $screen->lines($width, $height);
         $this->scroll = $screen->offset;
         $this->page = $screen->page;
+        $this->taxLine = $screen->taxLine;
+        $this->taxOffset = $screen->taxOffset;
+        $this->taxInView = $screen->taxInView;
+        $this->taxFollow = false;
 
         return $lines;
     }
@@ -1479,7 +1530,7 @@ class TerminalApp
                 ['?', $key('help'), 7],
                 ['q', $key('quit'), 8],
             ])),
-            self::Quarter => array_values(array_filter([[$arrows, $key('scroll'), 5], ['esc', $key('back'), 9], $this->receiptKey(), ...$common])),
+            self::Quarter => array_values(array_filter([[$arrows, $key('scroll'), 5], ['esc', $key('back'), 9], ...$this->taxKeys(), $this->receiptKey(), ...$common])),
             self::Invoices => array_values(array_filter([
                 [$arrows, $key('move'), 5],
                 ['tab', $key('filter'), 6],
@@ -1536,6 +1587,48 @@ class TerminalApp
         foreach (self::ACTION_KEYS as $action => $pressed) {
             if (in_array($action, $actions, true)) {
                 $keys[] = [$action === 'delete' ? 'del' : $pressed[0], trans("terminal.app.keys.$action"), 6];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Get the footer's keys of the quarter's tax lines: Tab where there are several; and, while changes are allowed,
+     * those which can work: `p` on a line which can be marked paid and `u` on a payment which can be undone (the
+     * line in view, the role allowing it), and on one quarter `P` while it has unpaid lines and `D` while its
+     * declaration can be marked submitted.
+     *
+     * @return list<array{0: string, 1: string, 2: int}>
+     */
+    protected function taxKeys(): array
+    {
+        $quarters = $this->openedQuarters() ?? [];
+        $lines = QuarterScreen::taxLinesOf($quarters);
+        $keys = count($lines) > 1 ? [['tab', trans('terminal.app.keys.tax_line'), 4]] : [];
+
+        if (!$this->writes()) {
+            return $keys;
+        }
+
+        $line = $lines[$this->taxLine] ?? null;
+        $can = $line === null ? [] : ($this->quarterOf($line)['can'] ?? []);
+
+        if ($line !== null && $this->taxInView && QuarterTaxes::payable($line) && ($can[$line['status'] === 'sent' ? 'confirm' : 'pay'] ?? false)) {
+            $keys[] = ['p', trans('terminal.app.keys.pay'), 6];
+        }
+
+        if ($line !== null && $this->taxInView && QuarterTaxes::undoable($line) && ($can['undo'] ?? false)) {
+            $keys[] = ['u', trans('terminal.app.keys.undo'), 6];
+        }
+
+        if (count($quarters) === 1) {
+            if (QuarterTaxes::unpaid($quarters[0]) !== [] && ($quarters[0]['can']['pay'] ?? false)) {
+                $keys[] = ['P', trans('terminal.app.keys.pay_all'), 3];
+            }
+
+            if (QuarterTaxes::fileable($quarters[0]) && ($quarters[0]['can']['file'] ?? false)) {
+                $keys[] = ['D', trans('terminal.app.keys.file'), 3];
             }
         }
 
@@ -1818,6 +1911,377 @@ class TerminalApp
         }
 
         $this->notice = $receipts->recorded($receipt, $paid === null ? null : $number);
+    }
+
+    /**
+     * Move the tax lines' cursor by the step, round from the last to the first and back, and scroll it into view.
+     *
+     * @param int $step
+     *
+     * @return void
+     */
+    protected function moveTaxLine(int $step): void
+    {
+        $count = count(QuarterScreen::taxLinesOf($this->openedQuarters() ?? []));
+
+        if ($count === 0) {
+            return;
+        }
+
+        $this->taxLine = (($this->taxLine + $step) % $count + $count) % $count;
+        $this->taxFollow = true;
+    }
+
+    /**
+     * Get the quarter (as loaded) a tax line belongs to.
+     *
+     * @param array<string, mixed> $line
+     *
+     * @return array<string, mixed>
+     */
+    protected function quarterOf(array $line): array
+    {
+        return $this->quarters["{$line['quarter']['year']}-{$line['quarter']['quarter']}"] ?? ($this->openedQuarters() ?? [[]])[0];
+    }
+
+    /**
+     * Get the cursor's tax line and its quarter, where the app may write them; else say on the footer why not (no
+     * lines, changes not allowed) and get null.
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}|null
+     */
+    protected function cursorTaxLine(): ?array
+    {
+        $line = QuarterScreen::taxLinesOf($this->openedQuarters() ?? [])[$this->taxLine] ?? null;
+
+        if ($line === null || $this->writer === null || $this->profile === null) {
+            $this->message = trans('terminal.taxes.no_lines');
+
+            return null;
+        }
+
+        if (!$this->writes()) {
+            $this->message = trans('terminal.errors.read_only');
+
+            return null;
+        }
+
+        // Asked of a line out of view, the body is scrolled to it; the question names it all the same
+        $this->taxFollow = true;
+
+        return [$line, $this->quarterOf($line)];
+    }
+
+    /**
+     * Get the one quarter open, where the app may write it; in a range, or without changes allowed, say so on the
+     * footer and get null.
+     *
+     * @param string $key The key pressed, which a range's message names.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function oneQuarter(string $key): ?array
+    {
+        $quarters = $this->openedQuarters() ?? [];
+
+        if ($this->writer === null || $this->profile === null || $quarters === []) {
+            return null;
+        }
+
+        if (!$this->writes()) {
+            $this->message = trans('terminal.errors.read_only');
+
+            return null;
+        }
+
+        if (count($quarters) > 1) {
+            $this->message = trans('terminal.taxes.one_quarter', ['key' => $key]);
+
+            return null;
+        }
+
+        return $quarters[0];
+    }
+
+    /**
+     * Ask, on the footer, the cursor's tax line paid (a date: today, or a sent payment's own date), from the account
+     * taxes are paid from (chosen on a form where several are listed, none primary): an unpaid line, or a sent payment;
+     * a paid or failed line, or one the role may not pay, says why instead.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function payLine(): void
+    {
+        [$line, $quarter] = $this->cursorTaxLine() ?? [null, null];
+
+        if ($line === null) {
+            return;
+        }
+
+        if (!QuarterTaxes::payable($line)) {
+            $this->message = trans(match ($line['status']) {
+                'paid' => 'terminal.taxes.already_paid',
+                'failed' => 'terminal.taxes.failed_line',
+                default => 'terminal.taxes.quarter_payment',
+            });
+
+            return;
+        }
+
+        $isSent = $line['status'] === 'sent';
+
+        if (!($quarter['can'][$isSent ? 'confirm' : 'pay'] ?? false)) {
+            $this->message = trans('terminal.taxes.cant_pay');
+
+            return;
+        }
+
+        try {
+            $taxes = $this->writer->taxes((int) $this->profile);
+            $account = $isSent ? null : $this->taxAccount($taxes);
+        } catch (FormCancelled) {
+            return;
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        $text = TerminalText::of($quarter['profile']);
+        $said = QuarterTaxes::describe($line, $text, $this->style);
+
+        $this->question = FooterQuestion::date(
+            QuarterTaxes::payQuestion($line, $account, $text, $this->style),
+            $isSent && $line['paid_at'] !== null ? (string) $line['paid_at'] : (string) $quarter['today'],
+            fn (?string $date) => $this->taxWrite(fn () => $taxes->pay($line, (string) $date, $account), trans('terminal.taxes.paid', ['line' => $said, 'date' => $text->date($date)])),
+        );
+    }
+
+    /**
+     * Ask, on the footer, every unpaid line of the one quarter open paid (a date, today), after a summary (how many,
+     * the sums per tax, the account); then record them one by one, stopping at the first refusal, and say how many
+     * were recorded and which was refused. The data is read again either way.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function payAll(): void
+    {
+        $quarter = $this->oneQuarter('P');
+
+        if ($quarter === null) {
+            return;
+        }
+
+        $text = TerminalText::of($quarter['profile']);
+        $lines = QuarterTaxes::unpaid($quarter);
+
+        if ($lines === []) {
+            $this->message = trans('terminal.taxes.nothing_unpaid', ['quarter' => $text->quarter((int) $quarter['quarter'], (int) $quarter['year'])]);
+
+            return;
+        }
+
+        if (!($quarter['can']['pay'] ?? false)) {
+            $this->message = trans('terminal.taxes.cant_pay');
+
+            return;
+        }
+
+        try {
+            $taxes = $this->writer->taxes((int) $this->profile);
+            $account = $this->taxAccount($taxes);
+        } catch (FormCancelled) {
+            return;
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        $this->question = FooterQuestion::date(QuarterTaxes::payAllQuestion($quarter, $lines, $account, $text), (string) $quarter['today'], function (?string $date) use ($taxes, $lines, $account, $text) {
+            // Many requests take a moment
+            $this->notice = trans('terminal.taxes.writing', ['count' => count($lines)]);
+            $this->draw();
+            $this->notice = null;
+            $done = $taxes->payAll($lines, (string) $date, $account);
+            $this->reload();
+
+            if ($done['refused'] === null) {
+                $this->notice = trans('terminal.taxes.paid_all', ['count' => count($lines), 'totals' => QuarterTaxes::totals($lines, $text), 'date' => $text->date($date)]);
+
+                return;
+            }
+
+            $this->message = trans('terminal.taxes.paid_some', [
+                'done' => count($done['recorded']),
+                'count' => count($lines),
+                'line' => QuarterTaxes::describe($done['refused']['line'], $text, $this->style),
+                'message' => $done['refused']['message'],
+            ]);
+        });
+    }
+
+    /**
+     * Ask, on the footer, the cursor's payment undone (deleted, as the web app's «Видалити платіж»); an unpaid line,
+     * a payment allocated to a whole quarter, or a role which may not delete one, says why instead.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function undoLine(): void
+    {
+        [$line, $quarter] = $this->cursorTaxLine() ?? [null, null];
+
+        if ($line === null) {
+            return;
+        }
+
+        if (!QuarterTaxes::undoable($line)) {
+            $this->message = trans($line['kind'] === 'payment' ? 'terminal.taxes.quarter_payment' : 'terminal.taxes.not_paid_yet');
+
+            return;
+        }
+
+        if (!($quarter['can']['undo'] ?? false)) {
+            $this->message = trans('terminal.taxes.cant_undo');
+
+            return;
+        }
+
+        try {
+            $taxes = $this->writer->taxes((int) $this->profile);
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        $text = TerminalText::of($quarter['profile']);
+        $said = QuarterTaxes::describe($line, $text, $this->style);
+
+        $this->question = FooterQuestion::confirm(
+            QuarterTaxes::undoQuestion($line, $text, $this->style),
+            fn () => $this->taxWrite(fn () => $taxes->undo($line), trans('terminal.taxes.undone', ['line' => $said])),
+        );
+    }
+
+    /**
+     * Ask, on the footer, the one quarter's declaration submitted (a date, today), saying that the quarter then locks;
+     * a quarter not over yet, a declaration submitted or accepted already (which the API doesn't take back), or a role
+     * which may not change it, says why instead.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function fileDeclaration(): void
+    {
+        $quarter = $this->oneQuarter('D');
+
+        if ($quarter === null) {
+            return;
+        }
+
+        $text = TerminalText::of($quarter['profile']);
+        $why = QuarterTaxes::whyNotFileable($quarter, $text);
+
+        if ($why !== null) {
+            $this->message = $why;
+
+            return;
+        }
+
+        if (!($quarter['can']['file'] ?? false)) {
+            $this->message = trans('terminal.taxes.cant_file');
+
+            return;
+        }
+
+        try {
+            $taxes = $this->writer->taxes((int) $this->profile);
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        $name = $text->quarter((int) $quarter['quarter'], (int) $quarter['year']);
+
+        $this->question = FooterQuestion::date(
+            QuarterTaxes::fileQuestion($quarter, $text),
+            (string) $quarter['today'],
+            fn (?string $date) => $this->taxWrite(fn () => $taxes->file($quarter, (string) $date), trans('terminal.taxes.filed', ['quarter' => $name, 'date' => $text->date($date)])),
+        );
+    }
+
+    /**
+     * Get the account the quarter's taxes are paid from: the primary one, the only one, or none; where several are
+     * listed and none is primary, the one chosen on a form (a cancelled form throws `FormCancelled`).
+     *
+     * @param QuarterTaxes $taxes
+     *
+     * @return array{id: int, name: string, currency: string, primary: bool}|null
+     * @throws TerminalException
+     * @throws FormCancelled
+     */
+    protected function taxAccount(QuarterTaxes $taxes): ?array
+    {
+        $accounts = $taxes->accounts();
+
+        if (!QuarterTaxes::choosesAccount($accounts)) {
+            return $taxes->account(null, $accounts);
+        }
+
+        $options = [];
+
+        foreach ($accounts as $account) {
+            $options[$account['id']] = "{$account['name']} · {$account['currency']}";
+        }
+
+        $chosen = $this->inForm(fn () => (new FormSelect(trans('terminal.taxes.choose_account'), $options))->prompt());
+
+        return $taxes->account((string) $chosen, $accounts);
+    }
+
+    /**
+     * Write a quarter's tax or declaration through the API: done, read everything again and say what was done;
+     * refused, say why on the footer, nothing changed. The session ended ends the app.
+     *
+     * @param Closure(): ApiAnswer $write
+     * @param string $done What was done, for the footer.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function taxWrite(Closure $write, string $done): void
+    {
+        try {
+            $answer = $write();
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        if (!$answer->ok()) {
+            $this->message = trans('terminal.app.refused', ['message' => NewInvoice::refusalOf($answer)]);
+
+            return;
+        }
+
+        $this->reload();
+        $this->notice = $done;
     }
 
     /**

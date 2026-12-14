@@ -204,7 +204,7 @@ class TerminalWritesTest extends TestCase
         $app = $this->runApp(['2', Key::ENTER, 'z', Key::BACKSPACE, 'x', Key::ENTER, 'q']);
         $output = Cells::strip($this->output->fetch());
 
-        $this->assertStringContainsString('s надіслано  x скасувати', $output);
+        $this->assertStringContainsString('s надіслано  p надходження  x скасувати', $output);
         $this->assertStringNotContainsString('заморозити', $output);
         $this->assertStringNotContainsString('у чернетки', $output);
         $this->assertStringNotContainsString('Видалити', $output);

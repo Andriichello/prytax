@@ -8,6 +8,7 @@ use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\Glyphs;
+use PryTax\Console\Terminal\InvoiceData;
 use PryTax\Console\Terminal\InvoicesData;
 use PryTax\Console\Terminal\TerminalApp;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -21,7 +22,8 @@ use Tests\TestCase;
  * cursor; a quarter and a range's quarter, at each scroll; the list of invoices in each filter, at each cursor, and
  * empty, with its panel where wide; an invoice of each kind, at each scroll, with its write keys, each of their
  * questions on the footer, a date refused there, a write's refusal and what a write did; the picker; the help, at each
- * scroll), at every size from the smallest up to a wide one, in each language, in Unicode and ASCII, without colour: no
+ * scroll), with every key a screen can show (`+` and `p` for a receipt, `d` for the PDF) and what a receipt says, at
+ * every size from the smallest up to a wide one, in each language, in Unicode and ASCII, without colour: no
  * text is cut with the ellipsis but a person's or a company's name, so no number, date, heading or sentence is ever
  * shown in part.
  *
@@ -159,8 +161,23 @@ class NothingCutTest extends TestCase
             $app->message = null;
             $app->notice = trans('terminal.app.done.send', ['number' => 'LS-2026-10-15-11', 'date' => '05.12.2026']);
             $frames["invoice $invoice, done"] = $app->frame();
+            $app->notice = $this->receiptRecorded();
+            $frames["invoice $invoice, a receipt recorded"] = $app->frame();
             $app->notice = null;
+            $app->message = trans('terminal.app.refused', ['message' => trans('terminal.receipt.locked', ['quarter' => trans('terminal.quarter_of_year', ['number' => 3, 'roman' => 'III', 'year' => 2026])])]);
+            $frames["invoice $invoice, a receipt refused"] = $app->frame();
+            $app->message = null;
         }
+
+        // A receipt without an invoice said on the overview, and its invoice not marked paid
+        $app->tab = 'overview';
+        $app->screen = TerminalApp::Overview;
+        $app->notice = $this->receiptRecorded();
+        $frames['overview, a receipt recorded'] = $app->frame();
+        $app->notice = null;
+        $app->message = $this->receiptRecorded(false) . ' ' . trans('terminal.receipt.not_marked', ['number' => 'LS-2026-10-15-11', 'message' => trans('terminal.errors.read_only')]);
+        $frames['overview, an invoice not marked paid'] = $app->frame();
+        $app->message = null;
 
         $app->tab = 'overview';
         $app->screen = TerminalApp::Picker;
@@ -174,6 +191,20 @@ class NothingCutTest extends TestCase
         }
 
         return $frames;
+    }
+
+    /**
+     * Get what a recorded receipt says on the footer, at its longest: a large amount, its UAH, the invoice paid.
+     *
+     * @param bool $paid
+     *
+     * @return string
+     */
+    private function receiptRecorded(bool $paid = true): string
+    {
+        $said = trans('terminal.receipt.recorded', ['amount' => '123 456.78 USD', 'date' => '05.12.2026', 'uah' => '5 123 456.78 UAH']);
+
+        return $paid ? $said . ' ' . trans('terminal.receipt.marked_paid', ['number' => 'LS-2026-10-15-11']) : $said;
     }
 
     /**
@@ -264,9 +295,9 @@ class NothingCutTest extends TestCase
         $app->invoices = $source->invoices(1);
         $app->invoiceDetails = [100 => $this->invoiceFixture(100, 0), 97 => $this->invoiceFixture(97, 6), 92 => $this->invoiceFixture(92, 1), 90 => $this->invoiceFixture(90, 2)];
 
-        // Every write offered, so its key and question are drawn whatever the status
+        // Every key offered (its writes, a receipt, the PDF), so its key and question are drawn whatever the status
         foreach ($app->invoiceDetails as $id => $invoice) {
-            $app->invoiceDetails[$id]['actions'] = ['freeze', 'unfreeze', 'send', 'cancel', 'delete'];
+            $app->invoiceDetails[$id]['actions'] = InvoiceData::ACTIONS;
         }
 
         $app->size = [$cols, $rows];

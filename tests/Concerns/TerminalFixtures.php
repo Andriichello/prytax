@@ -5,7 +5,9 @@ namespace Tests\Concerns;
 use Core\Models\User;
 use PryTax\Console\Terminal\ApiAnswer;
 use PryTax\Console\Terminal\NewInvoice;
+use PryTax\Console\Terminal\NewReceipt;
 use PryTax\Console\Terminal\TerminalException;
+use PryTax\Console\Terminal\TerminalFileSource;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalSource;
 use PryTax\Console\Terminal\TerminalWriter;
@@ -18,8 +20,8 @@ use PryTax\Models\Integration;
  * it: a ФОП with two whole years (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress
  * or owing nothing, its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
  * number, long names, items and file names), amounts in the `space_dot` format (grouped by U+202F); a source of them
- * for the full-screen app (and one that writes, recording its writes); and the terminal's integration turned on for a
- * user, with a session through it.
+ * for the full-screen app (and one that writes, recording its writes, and reads a PDF); and the terminal's
+ * integration turned on for a user, with a session through it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Concerns
@@ -367,17 +369,25 @@ trait TerminalFixtures
 
     /**
      * Get a source of the fixtures, which writes: changes allowed, each write recorded (`writes`, such as
-     * `POST profiles/1/invoices/97/freeze`) and answered with the answer given (a 200 by default).
+     * `POST profiles/1/invoices/97/freeze`) and answered with the answer given (a 200 by default); the overview with
+     * receipts allowed (`can_receive`), and an invoice's PDF read as a file (`pdfs`, such as `pdf:1:97`).
      *
      * @param int $profiles
      * @param ApiAnswer|null $answer
      *
-     * @return TerminalSource&TerminalWriter&object{reads: list<string>, writes: list<string>}
+     * @return TerminalSource&TerminalWriter&TerminalFileSource&object{reads: list<string>, writes: list<string>, pdfs: list<string>}
      */
-    protected function writingSourceFixture(int $profiles = 1, ?ApiAnswer $answer = null): TerminalSource&TerminalWriter
+    protected function writingSourceFixture(int $profiles = 1, ?ApiAnswer $answer = null): TerminalSource&TerminalWriter&TerminalFileSource
     {
-        return new class($this->sourceFixture($profiles), $answer ?? new ApiAnswer(200, ['data' => []])) implements TerminalSource, TerminalWriter
+        return new class($this->sourceFixture($profiles), $answer ?? new ApiAnswer(200, ['data' => []])) implements TerminalFileSource, TerminalSource, TerminalWriter
         {
+            /**
+             * The PDFs read, such as `pdf:1:97`.
+             *
+             * @var list<string>
+             */
+            public array $pdfs = [];
+
             /**
              * The writes, such as `POST profiles/1/invoices/97/freeze {"sent_at":"2026-12-05"}`.
              *
@@ -403,7 +413,7 @@ trait TerminalFixtures
             {
                 $this->reads[] = "overview:$profile";
 
-                return $this->source->overview($profile);
+                return [...$this->source->overview($profile), 'can_receive' => true];
             }
 
             public function quarter(int $profile, int $year, int $quarter): array
@@ -442,6 +452,18 @@ trait TerminalFixtures
             public function newInvoice(int $profile): NewInvoice
             {
                 throw new TerminalException('No new invoice in the fixtures.');
+            }
+
+            public function newReceipt(int $profile): NewReceipt
+            {
+                throw new TerminalException('No new receipt in the fixtures.');
+            }
+
+            public function invoicePdf(int $profile, int $invoice): ApiAnswer
+            {
+                $this->pdfs[] = "pdf:$profile:$invoice";
+
+                return new ApiAnswer(200, file: ['name' => "Invoice $invoice.pdf", 'type' => 'application/pdf', 'bytes' => '%PDF-1.4']);
             }
         };
     }

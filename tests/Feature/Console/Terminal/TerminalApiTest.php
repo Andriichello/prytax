@@ -4,6 +4,7 @@ namespace Tests\Feature\Console\Terminal;
 
 use Core\Helpers\CurrentOrganization;
 use Core\Models\AuditLog;
+use Core\Models\File;
 use Core\Models\Organization;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -141,8 +142,8 @@ class TerminalApiTest extends TestCase
 
     /**
      * Test that a frozen invoice's PDF comes back from the real endpoint with the bytes stored, under its file name,
-     * without changes allowed; and that a generated PDF whose file is missing comes back rendered again (a PDF), the
-     * invoice's own document left as it was (the row of the file rendered meanwhile rolled back with the read).
+     * without changes allowed; and that a generated PDF whose file is missing comes back rendered again (a PDF) and
+     * stays attached, as the web app's GET keeps it: the next read finds that file and stores nothing more.
      *
      * @return void
      */
@@ -167,7 +168,19 @@ class TerminalApiTest extends TestCase
 
         $this->assertSame(200, $again->status);
         $this->assertStringStartsWith('%PDF-', $again->file['bytes']);
-        $this->assertSame($invoice->primary_file_id, $invoice->fresh()->primary_file_id);
+        $rendered = $invoice->fresh()->load('primaryFile')->primaryFile;
+        $this->assertNotSame($invoice->primary_file_id, $rendered->id);
+        $this->assertTrue($rendered->isStored());
+        $this->assertSame($again->file['bytes'], $rendered->contents());
+
+        $files = File::query()->withoutGlobalScopes()->count();
+        $stored = Storage::disk((string) config('api-core.files.disk'))->allFiles();
+        $third = $session->invoicePdf($profile->id, $invoice->id);
+
+        $this->assertSame($again->file['bytes'], $third->file['bytes']);
+        $this->assertSame($rendered->id, $invoice->fresh()->primary_file_id);
+        $this->assertSame($files, File::query()->withoutGlobalScopes()->count());
+        $this->assertSame($stored, Storage::disk((string) config('api-core.files.disk'))->allFiles());
     }
 
     /**

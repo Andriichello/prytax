@@ -5,9 +5,9 @@ namespace PryTax\Console\Terminal;
 /**
  * Class HelpScreen.
  *
- * The body of the help (`?`): the keys of the overview, of a quarter, of the ФОП picker (when there are several ФОП)
- * and of every screen, each with what it does, as `TerminalApp` handles them; scrolled where it is taller than the
- * body.
+ * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices, of an invoice, of the
+ * ФОП picker (when there are several ФОП) and of every screen, each with what it does, as `TerminalApp` handles them;
+ * scrolled where it is taller than the body.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -66,12 +66,24 @@ final class HelpScreen
                 ['Home/End  g/G', $help('receipts_ends')],
                 ["Esc  $glyphs->left  h  Backspace", $help('back')],
             ],
+            'invoices' => [
+                ["$arrows  k/j  PgUp/PgDn", $help('invoice_move')],
+                ['Home/End  g/G', $help('invoice_ends')],
+                ['Tab  Shift+Tab', $help('filter')],
+                ["Enter  $glyphs->right  l", $help('invoice_open')],
+            ],
+            'invoice' => [
+                ["$arrows  k/j  PgUp/PgDn  Space", $help('invoice_scroll')],
+                ['Home/End  g/G', $help('invoice_scroll_ends')],
+                ["Esc  $glyphs->left  h", $help('invoice_back')],
+            ],
             'picker' => $this->hasProfiles ? [
                 ["$arrows  k/j  Home/End", $help('pick')],
                 ["Enter  $glyphs->right  l", $help('pick_open')],
                 ["Esc  $glyphs->left  h", $help('pick_back')],
             ] : [],
             'everywhere' => [
+                ['1  2', $help('tabs')],
                 ['r', $help('reload')],
                 ['?', $help('help')],
                 ['q  Ctrl+C  Ctrl+D', $help('quit')],

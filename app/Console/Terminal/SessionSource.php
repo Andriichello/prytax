@@ -9,7 +9,8 @@ use PryTax\Models\Profile;
  * Class SessionSource.
  *
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
- * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview.
+ * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview and each
+ * list of invoices.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -75,6 +76,36 @@ class SessionSource implements TerminalSource
     public function quarter(int $profile, int $year, int $quarter): array
     {
         return $this->session->read($this->model($profile), fn (Profile $model) => app(QuarterData::class)->make($model, $year, $quarter));
+    }
+
+    /**
+     * Get a ФОП's invoices, after reading the integration afresh (a `SessionEnded` once it's turned off meanwhile), as
+     * a reload of the list does.
+     *
+     * @param int $profile
+     *
+     * @return array<string, mixed>
+     * @throws TerminalException
+     */
+    public function invoices(int $profile): array
+    {
+        $this->session->refresh();
+
+        return $this->session->read($this->model($profile), fn (Profile $model) => app(InvoicesData::class)->make($model));
+    }
+
+    /**
+     * Get a ФОП's invoice.
+     *
+     * @param int $profile
+     * @param int $invoice
+     *
+     * @return array<string, mixed>
+     * @throws TerminalException
+     */
+    public function invoice(int $profile, int $invoice): array
+    {
+        return $this->session->read($this->model($profile), fn (Profile $model) => app(InvoiceData::class)->make($model, $invoice));
     }
 
     /**

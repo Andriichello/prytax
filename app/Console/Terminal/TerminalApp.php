@@ -10,13 +10,17 @@ use Throwable;
 /**
  * Class TerminalApp.
  *
- * The full-screen app of `prytax:terminal`: its state (the screen, the ФОП, the cursor and range, the chart, the
- * scroll), its keys, and its loop over the terminal's keys. It runs on the alternate screen with the cursor hidden
- * and the line wrap off, draws whole frames (`Frame`, exactly the terminal's rows) from the home position with each
- * line cleared to its end, re-measures and redraws on a resize (on `SIGWINCH` with `pcntl`, else on every key and
- * idle moment), loads the overview at start and each quarter when it is opened (keeping what was loaded until `r`)
- * with a «loading» line meanwhile, and **always restores the terminal** (the cursor, the screen, the line wrap, the
- * tty's mode) on quit, Ctrl+C, an exception, `SIGTERM`, `SIGHUP` and `SIGINT`.
+ * The full-screen app of `prytax:terminal`: its state (the tab, the screen, the ФОП, the cursor and range, the chart,
+ * the invoices' filter and selection, the scrolls), its keys, and its loop over the terminal's keys. Two tabs, `1`
+ * the overview (with a quarter's screen under it) and `2` the invoices (with an invoice's screen under it), each
+ * remembering its screen; where the app is can be written down (`place()`) and restored (`goTo()`), which `--open`
+ * and a restart on the same place use. It runs on the alternate screen with the cursor hidden and the line wrap off,
+ * draws whole frames (`Frame`, exactly the terminal's rows) from the home position with each line cleared to its end,
+ * re-measures and redraws on a resize (on `SIGWINCH` with `pcntl`, else on every key and idle moment), loads the
+ * overview at start, each quarter when it is opened, the invoices when their tab is first shown and an invoice when
+ * it is opened (keeping what was loaded until `r`) with a «loading» line meanwhile, and **always restores the
+ * terminal** (the cursor, the screen, the line wrap, the tty's mode) on quit, Ctrl+C, an exception, `SIGTERM`,
+ * `SIGHUP` and `SIGINT`.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -44,6 +48,37 @@ class TerminalApp
      * @var string
      */
     public const string Help = 'help';
+
+    /**
+     * @var string
+     */
+    public const string Invoices = 'invoices';
+
+    /**
+     * @var string
+     */
+    public const string Invoice = 'invoice';
+
+    /**
+     * The tabs, each with its first screen, in the order of their keys (`1`, `2`).
+     *
+     * @var array<string, string>
+     */
+    public const array TABS = ['overview' => self::Overview, 'invoices' => self::Invoices];
+
+    /**
+     * The tab shown (the one under the help and the picker too).
+     *
+     * @var string
+     */
+    public string $tab = 'overview';
+
+    /**
+     * The screen each tab shows, as it was left.
+     *
+     * @var array<string, string>
+     */
+    public array $tabScreens = self::TABS;
 
     /**
      * The screen shown.
@@ -137,6 +172,84 @@ class TerminalApp
     public int $scroll = 0;
 
     /**
+     * The ФОП's invoices, once loaded.
+     *
+     * @var array<string, mixed>|null
+     */
+    public ?array $invoices = null;
+
+    /**
+     * The invoices opened, by id.
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    public array $invoiceDetails = [];
+
+    /**
+     * The list's filter: `all`, `unpaid` or `drafts` (`InvoicesData::FILTERS`).
+     *
+     * @var string
+     */
+    public string $filter = 'all';
+
+    /**
+     * The selected invoice's id (the list's cursor, and the invoice opened), or null.
+     *
+     * @var int|null
+     */
+    public ?int $invoice = null;
+
+    /**
+     * The first row shown on the list.
+     *
+     * @var int
+     */
+    public int $invoiceOffset = 0;
+
+    /**
+     * The first line shown on an invoice.
+     *
+     * @var int
+     */
+    public int $invoiceScroll = 0;
+
+    /**
+     * The invoice to open once the list is loaded: its number or id (`--open=invoice:…`), or null.
+     *
+     * @var string|null
+     */
+    public ?string $seek = null;
+
+    /**
+     * The quarters to put the overview's cursor and the range's other end on once it is loaded (a restored place),
+     * as pairs of a year and a quarter, or null.
+     *
+     * @var array{0: array{0: int, 1: int}|null, 1: array{0: int, 1: int}|null}|null
+     */
+    protected ?array $aim = null;
+
+    /**
+     * The place to open the first ФОП chosen on the picker on, or null.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $start = null;
+
+    /**
+     * The lines an invoice's page scrolls.
+     *
+     * @var int
+     */
+    protected int $invoicePage = 10;
+
+    /**
+     * Whether the invoice shown is taller than the body, so it scrolls.
+     *
+     * @var bool
+     */
+    protected bool $invoiceScrolls = false;
+
+    /**
      * The help's first line shown.
      *
      * @var int
@@ -165,7 +278,7 @@ class TerminalApp
     protected bool $hasPanel = false;
 
     /**
-     * What is to load next: `overview` or `quarter`, or null.
+     * What is to load next: `overview`, `quarter`, `invoices` or `invoice`, or null.
      *
      * @var string|null
      */
@@ -230,6 +343,8 @@ class TerminalApp
      * @param string $theme `auto`, `light` or `dark`.
      * @param bool $ascii
      * @param array<string, string|false> $env The environment (`NO_COLOR`, `TERM`, `COLORTERM`, `PRYTAX_TERMINAL_*`).
+     * @param array<string, mixed> $place Where to open (`place()`'s keys, or a part of them, as `--open` gives), on
+     *                                    the ФОП, or on the first one chosen on the picker.
      */
     public function __construct(
         protected TerminalSource $source,
@@ -238,7 +353,8 @@ class TerminalApp
         ?int $profile = null,
         protected string $theme = 'auto',
         protected bool $ascii = false,
-        protected array $env = []
+        protected array $env = [],
+        protected array $place = []
     ) {
         $this->profile = $profile;
         $this->style = new Style(new Theme(Theme::depthFor($env, $output->isDecorated())), Glyphs::of(Glyphs::asciiFor($ascii, $env)));
@@ -269,8 +385,10 @@ class TerminalApp
             $this->measure();
 
             if ($this->profile === null) {
+                $this->start = $this->place === [] ? null : $this->place;
                 $this->screen = self::Picker;
             } else {
+                $this->goTo($this->place);
                 $this->pending = 'overview';
             }
 
@@ -342,12 +460,164 @@ class TerminalApp
             return;
         }
 
+        // The tabs' keys, on the screens of a ФОП
+        if (in_array($key, ['1', '2'], true) && !in_array($this->screen, [self::Help, self::Picker], true)) {
+            $this->toTab(array_keys(self::TABS)[(int) $key - 1]);
+
+            return;
+        }
+
         match ($this->screen) {
             self::Help => $this->onHelp($key),
             self::Picker => $this->onPicker($key),
             self::Quarter => $this->onQuarter($key),
+            self::Invoices => $this->onInvoices($key),
+            self::Invoice => $this->onInvoice($key),
             default => $this->onOverview($key),
         };
+    }
+
+    /**
+     * Get where the app is, as plain data, which can be written down and given back to `goTo()` (on a restart): the
+     * tab, the screen (and the one under the help), each tab's screen, the ФОП, the overview's cursor and range (as
+     * quarters, so they survive new data), the chart, the quarters opened, the invoices' filter, the selected invoice,
+     * and the scrolls.
+     *
+     * @return array{
+     *     tab: string,
+     *     screen: string,
+     *     under: string,
+     *     tab_screens: array<string, string>,
+     *     profile: int|null,
+     *     quarter: array{0: int, 1: int}|null,
+     *     anchor: array{0: int, 1: int}|null,
+     *     offset: int,
+     *     chart: string,
+     *     opened: list<array{0: int, 1: int}>,
+     *     scroll: int,
+     *     filter: string,
+     *     invoice: int|null,
+     *     invoice_offset: int,
+     *     invoice_scroll: int,
+     *     help_scroll: int,
+     * }
+     */
+    public function place(): array
+    {
+        $quarters = OverviewScreen::quarters($this->overview ?? ['years' => []]);
+        $quarterAt = fn (?int $index) => $index !== null && isset($quarters[$index]) ? [$quarters[$index]['year'], $quarters[$index]['quarter']] : null;
+        $shown = $this->screen === self::Help ? $this->under : $this->screen;
+        $tabScreens = $this->tabScreens;
+
+        if ($shown !== self::Picker) {
+            $tabScreens[$this->tab] = $shown;
+        }
+
+        return [
+            'tab' => $this->tab,
+            'screen' => $this->screen,
+            'under' => $this->under,
+            'tab_screens' => $tabScreens,
+            'profile' => $this->profile,
+            'quarter' => $quarterAt($this->cursor) ?? $this->aim[0] ?? null,
+            'anchor' => $quarterAt($this->anchor) ?? $this->aim[1] ?? null,
+            'offset' => $this->offset,
+            'chart' => $this->chart,
+            'opened' => $this->opened,
+            'scroll' => $this->scroll,
+            'filter' => $this->filter,
+            'invoice' => $this->invoice,
+            'invoice_offset' => $this->invoiceOffset,
+            'invoice_scroll' => $this->invoiceScroll,
+            'help_scroll' => $this->helpScroll,
+        ];
+    }
+
+    /**
+     * Go to a place, as `place()` wrote it down or `--open` gives a part of it (the rest as it is), before its data is
+     * loaded: the overview's cursor goes to its quarter once the overview is read, an invoice named by `seek` (its
+     * number or id) is looked for once the list is read. A value, which isn't one, is left out.
+     *
+     * @param array<string, mixed> $place
+     *
+     * @return void
+     */
+    public function goTo(array $place): void
+    {
+        $screens = [self::Overview, self::Quarter, self::Invoices, self::Invoice, self::Help];
+        $quarter = fn (mixed $value) => is_array($value) && count($value) === 2 && is_int($value[0] ?? null) && is_int($value[1] ?? null) && $value[1] >= 1 && $value[1] <= 4 ? [$value[0], $value[1]] : null;
+
+        if (isset($place['tab_screens']) && is_array($place['tab_screens'])) {
+            foreach (self::TABS as $tab => $first) {
+                $screen = $place['tab_screens'][$tab] ?? $first;
+                $this->tabScreens[$tab] = $this->tabOf((string) $screen) === $tab ? (string) $screen : $first;
+            }
+        }
+
+        if (in_array($place['screen'] ?? null, $screens, true)) {
+            $this->screen = $place['screen'];
+            $this->under = in_array($place['under'] ?? null, array_diff($screens, [self::Help]), true) ? $place['under'] : self::Overview;
+            $this->tab = $this->tabOf($this->screen === self::Help ? $this->under : $this->screen);
+            $this->tabScreens[$this->tab] = $this->screen === self::Help ? $this->under : $this->screen;
+        } elseif (isset(self::TABS[$place['tab'] ?? ''])) {
+            $this->tab = $place['tab'];
+            $this->screen = $this->tabScreens[$this->tab];
+        }
+
+        if (array_key_exists('quarter', $place) || array_key_exists('anchor', $place)) {
+            $this->aim = [$quarter($place['quarter'] ?? null), $quarter($place['anchor'] ?? null)];
+        }
+
+        if (isset($place['opened']) && is_array($place['opened'])) {
+            $this->opened = array_values(array_filter(array_map($quarter, $place['opened'])));
+        }
+
+        if (in_array($place['chart'] ?? null, ['quarters', 'years'], true)) {
+            $this->chart = $place['chart'];
+        }
+
+        if (isset(InvoicesData::FILTERS[$place['filter'] ?? ''])) {
+            $this->filter = $place['filter'];
+        }
+
+        if (is_int($place['invoice'] ?? null)) {
+            $this->invoice = $place['invoice'];
+        }
+
+        if (is_string($place['seek'] ?? null) && trim($place['seek']) !== '') {
+            $this->seek = trim($place['seek']);
+        }
+
+        foreach (['offset' => 'offset', 'scroll' => 'scroll', 'invoice_offset' => 'invoiceOffset', 'invoice_scroll' => 'invoiceScroll', 'help_scroll' => 'helpScroll'] as $key => $property) {
+            if (is_int($place[$key] ?? null)) {
+                $this->{$property} = max(0, $place[$key]);
+            }
+        }
+
+        // A quarter's screen without its quarters, an invoice's without its invoice: the tab's first screen
+        if ($this->tabScreens['overview'] === self::Quarter && $this->opened === []) {
+            $this->tabScreens['overview'] = self::Overview;
+            $this->screen = $this->screen === self::Quarter ? self::Overview : $this->screen;
+            $this->under = $this->under === self::Quarter ? self::Overview : $this->under;
+        }
+
+        if ($this->tabScreens['invoices'] === self::Invoice && $this->invoice === null && $this->seek === null) {
+            $this->tabScreens['invoices'] = self::Invoices;
+            $this->screen = $this->screen === self::Invoice ? self::Invoices : $this->screen;
+            $this->under = $this->under === self::Invoice ? self::Invoices : $this->under;
+        }
+    }
+
+    /**
+     * Get the tab a screen is on (the overview's for the picker and the help).
+     *
+     * @param string $screen
+     *
+     * @return string
+     */
+    public function tabOf(string $screen): string
+    {
+        return in_array($screen, [self::Invoices, self::Invoice], true) ? 'invoices' : 'overview';
     }
 
     /**
@@ -365,11 +635,12 @@ class TerminalApp
 
         $height = Frame::bodyHeight($rows);
         $width = $cols - 2;
-        $profile = $this->overview['profile'] ?? null;
+        $profile = $this->overview['profile'] ?? $this->invoices['profile'] ?? null;
         $title = $profile === null ? 'PryTax' : TerminalText::title($profile);
+        $loaded = $this->tab === 'invoices' && $this->invoices !== null ? $this->invoices['loaded_at'] : $this->overview['loaded_at'] ?? null;
         $aside = match (true) {
             $this->pending !== null => trans('terminal.app.loading'),
-            $profile !== null => trans('terminal.loaded_at', ['time' => TerminalText::of($profile)->moment($this->overview['loaded_at'])]),
+            $profile !== null && $loaded !== null => trans('terminal.loaded_at', ['time' => TerminalText::of($profile)->moment($loaded)]),
             default => '',
         };
         $screen = $this->screen === self::Help ? $this->under : $this->screen;
@@ -379,6 +650,8 @@ class TerminalApp
             $screen === self::Picker => (new PickerScreen($this->profiles, $this->pick, $this->style))->lines($width, $height),
             $screen === self::Quarter && $this->openedQuarters() !== null => $this->quarterLines($width, $height),
             $screen === self::Overview && $this->overview !== null => $this->overviewLines($width, $height),
+            $screen === self::Invoices && $this->invoices !== null => $this->invoicesLines($width, $height),
+            $screen === self::Invoice && isset($this->invoiceDetails[$this->invoice]) => $this->invoiceLines($width, $height),
             default => [],
         };
 
@@ -390,7 +663,27 @@ class TerminalApp
             ? [[$this->style->color('!', 'danger'), $this->message, 9]]
             : $this->keys();
 
-        return Frame::lines($cols, $rows, $title, $aside, array_map(fn (string $line) => ' ' . $line, $body), $keys, $this->style);
+        return Frame::lines($cols, $rows, $title, $aside, array_map(fn (string $line) => ' ' . $line, $body), $keys, $this->style, $this->tabs());
+    }
+
+    /**
+     * Get the tabs of the header, once a ФОП is open: each with its key and name, the one shown marked.
+     *
+     * @return list<array{0: string, 1: string, 2: bool}>
+     */
+    protected function tabs(): array
+    {
+        if ($this->profile === null) {
+            return [];
+        }
+
+        $tabs = [];
+
+        foreach (array_keys(self::TABS) as $index => $tab) {
+            $tabs[] = [(string) ($index + 1), trans("terminal.app.tabs.$tab"), $tab === $this->tab];
+        }
+
+        return $tabs;
     }
 
     /**
@@ -457,6 +750,59 @@ class TerminalApp
     }
 
     /**
+     * Handle a key on the list of invoices: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn, Home/End (g/G) move; Tab (Shift+Tab back)
+     * switches the filter; Enter, → or l open the invoice; `f` the picker, `r` reload, `?` help.
+     *
+     * @param string $key
+     *
+     * @return void
+     */
+    protected function onInvoices(string $key): void
+    {
+        $page = max(1, Frame::bodyHeight($this->size[1]) - 3);
+
+        match (true) {
+            in_array($key, [Key::UP, Key::UP_ARROW, 'k', Key::CTRL_P], true) => $this->moveInvoice(-1),
+            in_array($key, [Key::DOWN, Key::DOWN_ARROW, 'j', Key::CTRL_N], true) => $this->moveInvoice(1),
+            $key === Key::PAGE_UP => $this->moveInvoice(-$page),
+            $key === Key::PAGE_DOWN => $this->moveInvoice($page),
+            Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->moveInvoice(-PHP_INT_MAX >> 1),
+            Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->moveInvoice(PHP_INT_MAX >> 1),
+            $key === Key::TAB => $this->cycleFilter(1),
+            $key === Key::SHIFT_TAB => $this->cycleFilter(-1),
+            in_array($key, [Key::ENTER, "\r", Key::RIGHT, Key::RIGHT_ARROW, 'l'], true) => $this->openInvoice(),
+            $key === 'f' && count($this->profiles) > 1 => $this->toPicker(),
+            $key === 'r' => $this->reload(),
+            $key === '?' => $this->help(),
+            default => null,
+        };
+    }
+
+    /**
+     * Handle a key on an invoice: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll it; Esc, ← or h back
+     * to the list (Backspace is left for deleting a draft); `r` reload, `?` help.
+     *
+     * @param string $key
+     *
+     * @return void
+     */
+    protected function onInvoice(string $key): void
+    {
+        match (true) {
+            in_array($key, [Key::UP, Key::UP_ARROW, 'k', Key::CTRL_P], true) => $this->invoiceScroll = max(0, $this->invoiceScroll - 1),
+            in_array($key, [Key::DOWN, Key::DOWN_ARROW, 'j', Key::CTRL_N], true) => $this->invoiceScroll++,
+            $key === Key::PAGE_UP => $this->invoiceScroll = max(0, $this->invoiceScroll - $this->invoicePage),
+            in_array($key, [Key::PAGE_DOWN, Key::SPACE], true) => $this->invoiceScroll += $this->invoicePage,
+            Key::oneOf([Key::HOME], $key) !== null, $key === 'g' => $this->invoiceScroll = 0,
+            Key::oneOf([Key::END], $key) !== null, $key === 'G' => $this->invoiceScroll = PHP_INT_MAX >> 1,
+            in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h'], true) => $this->screen = self::Invoices,
+            $key === 'r' => $this->reload(),
+            $key === '?' => $this->help(),
+            default => null,
+        };
+    }
+
+    /**
      * Handle a key on a quarter.
      *
      * @param string $key
@@ -496,7 +842,7 @@ class TerminalApp
             Key::oneOf([Key::HOME], $key) !== null => $this->pick = 0,
             Key::oneOf([Key::END], $key) !== null => $this->pick = $last,
             in_array($key, [Key::ENTER, "\r", Key::RIGHT, Key::RIGHT_ARROW, 'l'], true) => $this->choose(),
-            in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h'], true) && $this->overview !== null => $this->screen = self::Overview,
+            in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h'], true) && $this->overview !== null => $this->screen = $this->tabScreens[$this->tab],
             $key === '?' => $this->help(),
             default => null,
         };
@@ -587,6 +933,7 @@ class TerminalApp
     {
         $index = array_search($this->profile, array_column($this->profiles, 'id'), true);
         $this->pick = $index === false ? 0 : $index;
+        $this->tabScreens[$this->tab] = $this->screen;
         $this->screen = self::Picker;
     }
 
@@ -603,22 +950,126 @@ class TerminalApp
             return;
         }
 
-        $this->screen = self::Overview;
-
         if ($chosen === $this->profile && $this->overview !== null) {
+            $this->screen = $this->tabScreens[$this->tab];
+
             return;
         }
 
+        // Another ФОП opens on its tab's first screen, or, the first chosen, where the app was asked to open
         $this->profile = $chosen;
-        $this->overview = null;
-        $this->quarters = [];
-        $this->cursor = $this->offset = 0;
-        $this->anchor = null;
+        $this->overview = $this->invoices = null;
+        $this->quarters = $this->invoiceDetails = [];
+        $this->cursor = $this->offset = $this->invoiceOffset = 0;
+        $this->anchor = $this->invoice = null;
+        $this->tabScreens = self::TABS;
+        $this->screen = $this->tabScreens[$this->tab];
+
+        if ($this->start !== null) {
+            $this->goTo($this->start);
+            $this->start = null;
+        }
+
         $this->pending = 'overview';
     }
 
     /**
-     * Read the data again: the overview, and the quarters open.
+     * Show a tab, on the screen it was left on, loading what it needs.
+     *
+     * @param string $tab
+     *
+     * @return void
+     */
+    protected function toTab(string $tab): void
+    {
+        if ($tab === $this->tab) {
+            return;
+        }
+
+        $this->tabScreens[$this->tab] = $this->screen;
+        $this->tab = $tab;
+        $this->screen = $this->tabScreens[$tab];
+        $this->pending ??= $this->needed();
+    }
+
+    /**
+     * Move the list's cursor by the step, over the invoices the filter shows.
+     *
+     * @param int $step
+     *
+     * @return void
+     */
+    protected function moveInvoice(int $step): void
+    {
+        $ids = array_column(InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter), 'id');
+
+        if ($ids === []) {
+            return;
+        }
+
+        $this->invoice = $ids[max(0, min(count($ids) - 1, $this->invoiceIndex() + $step))];
+    }
+
+    /**
+     * Switch the list's filter to the next one (or the one before), keeping the selected invoice where it is shown.
+     *
+     * @param int $step
+     *
+     * @return void
+     */
+    protected function cycleFilter(int $step): void
+    {
+        $filters = array_keys(InvoicesData::FILTERS);
+        $index = (int) array_search($this->filter, $filters, true);
+        $this->filter = $filters[($index + $step + count($filters)) % count($filters)];
+        $this->invoiceOffset = 0;
+        $this->keepSelection();
+    }
+
+    /**
+     * Open the selected invoice, loading it unless it is loaded.
+     *
+     * @return void
+     */
+    protected function openInvoice(): void
+    {
+        if ($this->invoice === null || InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter) === []) {
+            return;
+        }
+
+        $this->screen = self::Invoice;
+        $this->invoiceScroll = 0;
+        $this->pending ??= $this->needed();
+    }
+
+    /**
+     * Get the selected invoice's index among those the filter shows (0 when it isn't shown).
+     *
+     * @return int
+     */
+    protected function invoiceIndex(): int
+    {
+        $index = array_search($this->invoice, array_column(InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter), 'id'), true);
+
+        return $index === false ? 0 : $index;
+    }
+
+    /**
+     * Keep the selection on an invoice the filter shows: the first, where the selected one isn't (unless it is open).
+     *
+     * @return void
+     */
+    protected function keepSelection(): void
+    {
+        $ids = array_column(InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter), 'id');
+
+        if (!in_array($this->invoice, $ids, true) && !($this->screen === self::Invoice && $this->invoice !== null)) {
+            $this->invoice = $ids[0] ?? null;
+        }
+    }
+
+    /**
+     * Read the data again: the overview, and the quarters, the invoices and the invoice open.
      *
      * @return void
      */
@@ -628,7 +1079,8 @@ class TerminalApp
             return;
         }
 
-        $this->quarters = [];
+        $this->quarters = $this->invoiceDetails = [];
+        $this->invoices = null;
         $this->pending = 'overview';
     }
 
@@ -658,9 +1110,10 @@ class TerminalApp
     }
 
     /**
-     * Load what is pending, showing the «loading» line meanwhile: the overview (keeping the cursor's quarter), and
-     * the quarters open, when a quarter is shown. A refusal is said on the footer, but the session ended (the
-     * integration turned off meanwhile) ends the app: the terminal is restored and the command says why.
+     * Load what is pending, showing the «loading» line meanwhile: the overview (keeping the cursor's quarter), then
+     * what the screen shown needs (`needed()`): the quarters open, the invoices, the invoice open. A refusal is said on
+     * the footer (and a screen, which can't be read, goes back), but the session ended (the integration turned off
+     * meanwhile) ends the app: the terminal is restored and the command says why.
      *
      * @return void
      * @throws SessionEnded
@@ -672,31 +1125,53 @@ class TerminalApp
             $pending = $this->pending;
 
             try {
-                if ($pending === 'overview') {
-                    $this->loadOverview();
-                    $this->pending = $this->screen === self::Quarter && $this->openedQuarters() === null ? 'quarter' : null;
-                } else {
-                    foreach ($this->opened as [$year, $quarter]) {
-                        $this->quarters["$year-$quarter"] ??= $this->source->quarter((int) $this->profile, $year, $quarter);
-                    }
+                match ($pending) {
+                    'overview' => $this->loadOverview(),
+                    'invoices' => $this->loadInvoices(),
+                    'invoice' => $this->invoiceDetails[(int) $this->invoice] = $this->source->invoice((int) $this->profile, (int) $this->invoice),
+                    default => $this->loadQuarters(),
+                };
 
-                    $this->pending = null;
-                }
+                $this->pending = $this->needed();
             } catch (SessionEnded $ended) {
                 throw $ended;
             } catch (TerminalException $exception) {
                 $this->pending = null;
                 $this->message = trans('terminal.app.error', ['message' => $exception->getMessage()]);
 
-                if ($pending === 'quarter') {
-                    $this->screen = self::Overview;
-                }
+                match ($pending) {
+                    'quarter' => $this->screen = self::Overview,
+                    'invoice' => $this->screen = self::Invoices,
+                    'invoices' => [$this->tab, $this->screen, $this->tabScreens] = ['overview', self::Overview, self::TABS],
+                    default => null,
+                };
             }
         }
     }
 
     /**
-     * Load the overview of the ФОП, keeping the cursor on its quarter.
+     * Get what the screen shown needs, which isn't loaded yet: the overview, the quarters open, the invoices, the
+     * invoice open; or null.
+     *
+     * @return string|null
+     */
+    protected function needed(): ?string
+    {
+        $screen = $this->screen === self::Help ? $this->under : $this->screen;
+
+        return match (true) {
+            $this->profile === null || $screen === self::Picker => null,
+            $this->overview === null => 'overview',
+            $screen === self::Quarter && $this->openedQuarters() === null => 'quarter',
+            in_array($screen, [self::Invoices, self::Invoice], true) && $this->invoices === null => 'invoices',
+            $screen === self::Invoice && $this->invoice !== null && !isset($this->invoiceDetails[$this->invoice]) => 'invoice',
+            default => null,
+        };
+    }
+
+    /**
+     * Load the overview of the ФОП, keeping the cursor on its quarter (or putting it, and the range's other end, on
+     * the quarters of a restored place).
      *
      * @return void
      * @throws TerminalException
@@ -704,16 +1179,72 @@ class TerminalApp
     protected function loadOverview(): void
     {
         $before = OverviewScreen::quarters($this->overview ?? ['years' => []])[$this->cursor] ?? null;
+        [$aim, $aimAnchor] = $this->aim ?? [$before === null ? null : [$before['year'], $before['quarter']], null];
         $this->overview = $this->source->overview((int) $this->profile);
+        $this->aim = null;
         $quarters = OverviewScreen::quarters($this->overview);
         $this->anchor = null;
         $this->cursor = 0;
 
         foreach ($quarters as $index => $quarter) {
-            if ($before !== null && $quarter['year'] === $before['year'] && $quarter['quarter'] === $before['quarter']) {
+            if ($aim !== null && $quarter['year'] === $aim[0] && $quarter['quarter'] === $aim[1]) {
                 $this->cursor = $index;
             }
+
+            if ($aimAnchor !== null && $quarter['year'] === $aimAnchor[0] && $quarter['quarter'] === $aimAnchor[1]) {
+                $this->anchor = $index;
+            }
         }
+
+        if ($this->anchor === $this->cursor) {
+            $this->anchor = null;
+        }
+    }
+
+    /**
+     * Load the quarters opened, which aren't loaded.
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    protected function loadQuarters(): void
+    {
+        foreach ($this->opened as [$year, $quarter]) {
+            $this->quarters["$year-$quarter"] ??= $this->source->quarter((int) $this->profile, $year, $quarter);
+        }
+    }
+
+    /**
+     * Load the ФОП's invoices, keeping the selection (or finding the invoice asked for by its number or id, which it
+     * then opens, showing every status where its filter wouldn't show it).
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    protected function loadInvoices(): void
+    {
+        $this->invoices = $this->source->invoices((int) $this->profile);
+
+        if ($this->seek !== null) {
+            $seek = $this->seek;
+            $this->seek = null;
+            $found = array_find(InvoicesData::shown($this->invoices, 'all'), fn (array $invoice) => (ctype_digit($seek) && $invoice['id'] === (int) $seek)
+                || mb_strtolower((string) $invoice['number']) === mb_strtolower($seek));
+
+            if ($found === null) {
+                $this->message = trans('terminal.errors.no_invoice', ['invoice' => $seek]);
+                $this->screen = $this->tabScreens['invoices'] = self::Invoices;
+            } else {
+                $this->invoice = $found['id'];
+                $this->filter = in_array($found['status'], InvoicesData::FILTERS[$this->filter], true) ? $this->filter : 'all';
+            }
+        }
+
+        if ($this->screen === self::Invoice && !in_array($this->invoice, array_column(InvoicesData::shown($this->invoices, 'all'), 'id'), true)) {
+            $this->screen = self::Invoices;
+        }
+
+        $this->keepSelection();
     }
 
     /**
@@ -742,6 +1273,42 @@ class TerminalApp
         $lines = $screen->lines($width, $height);
         $this->offset = $screen->offset;
         $this->hasPanel = $screen->hasPanel;
+
+        return $lines;
+    }
+
+    /**
+     * Get the list of invoices' body, keeping its scroll.
+     *
+     * @param int $width
+     * @param int $height
+     *
+     * @return list<string>
+     */
+    protected function invoicesLines(int $width, int $height): array
+    {
+        $screen = new InvoicesScreen($this->invoices, $this->filter, $this->invoiceIndex(), $this->invoiceOffset, $this->style);
+        $lines = $screen->lines($width, $height);
+        $this->invoiceOffset = $screen->offset;
+
+        return $lines;
+    }
+
+    /**
+     * Get an invoice's body, keeping its scroll in range.
+     *
+     * @param int $width
+     * @param int $height
+     *
+     * @return list<string>
+     */
+    protected function invoiceLines(int $width, int $height): array
+    {
+        $screen = new InvoiceScreen($this->invoiceDetails[(int) $this->invoice], $this->invoiceScroll, $this->style);
+        $lines = $screen->lines($width, $height);
+        $this->invoiceScroll = $screen->offset;
+        $this->invoicePage = $screen->page;
+        $this->invoiceScrolls = $screen->scrolls;
 
         return $lines;
     }
@@ -808,6 +1375,18 @@ class TerminalApp
                 ['q', $key('quit'), 8],
             ])),
             self::Quarter => [[$arrows, $key('scroll'), 5], ['esc', $key('back'), 9], ...$common],
+            self::Invoices => array_values(array_filter([
+                [$arrows, $key('move'), 5],
+                ['tab', $key('filter'), 6],
+                InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter) !== [] ? ['enter', $key('open'), 9] : null,
+                count($this->profiles) > 1 ? ['f', $key('profile'), 4] : null,
+                ...$common,
+            ])),
+            self::Invoice => array_values(array_filter([
+                $this->invoiceScrolls ? [$arrows, $key('scroll'), 5] : null,
+                ['esc', $key('back'), 9],
+                ...$common,
+            ])),
             default => array_values(array_filter([
                 [$arrows, $key('move'), 5],
                 ['J/K', $key('range'), 3],

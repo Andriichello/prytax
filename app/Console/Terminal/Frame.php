@@ -6,8 +6,9 @@ namespace PryTax\Console\Terminal;
  * Class Frame.
  *
  * A whole screen of the full-screen app as lines: exactly `rows` lines of at most `cols` cells each, a header (the
- * title and, on the right where it fits beside it, when the data was loaded), a rule, the screen's body, and a footer of keys, which drops
- * the least needed keys where they don't fit. Under the smallest size it is one centred line asking for a larger
+ * title and, on the right where it fits beside it, when the data was loaded), a rule (with the tabs on it, once a ФОП
+ * is open: each key and name, the one shown marked on the selection's background), the screen's body, and a footer of
+ * keys, which drops the least needed keys where they don't fit. Under the smallest size it is one centred line asking for a larger
  * window instead.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -71,10 +72,11 @@ final class Frame
      * @param list<string> $body
      * @param list<array{0: string, 1: string, 2?: int}> $keys The footer's keys and what they do, each with its priority (the lowest goes first where they don't fit).
      * @param Style $style
+     * @param list<array{0: string, 1: string, 2: bool}> $tabs The tabs on the rule: each key, name and whether it is shown.
      *
      * @return list<string>
      */
-    public static function lines(int $cols, int $rows, string $title, string $aside, array $body, array $keys, Style $style): array
+    public static function lines(int $cols, int $rows, string $title, string $aside, array $body, array $keys, Style $style, array $tabs = []): array
     {
         if (self::isTooSmall($cols, $rows)) {
             return self::tooSmall($cols, $rows, $style);
@@ -90,11 +92,33 @@ final class Frame
 
         return self::fit([
             ' ' . Cells::spread($style->accent('PryTax') . mb_substr($title, mb_strlen('PryTax')), $style->dim($aside), $cols - 2, $style->glyphs->ellipsis),
-            $style->rule($cols),
+            $tabs === [] ? $style->rule($cols) : self::tabs($tabs, $cols, $style),
             ...$body,
             ...array_fill(0, $height - count($body), ''),
             ' ' . self::footer($keys, $cols - 2, $style),
         ], $cols, $rows, $style);
+    }
+
+    /**
+     * Get the rule with the tabs on it: `─ 1 Огляд ─ 2 Інвойси ───`, the tab shown in bold on the selection's
+     * background (reverse video without colour), the others dim.
+     *
+     * @param list<array{0: string, 1: string, 2: bool}> $tabs
+     * @param int $cols
+     * @param Style $style
+     *
+     * @return string
+     */
+    public static function tabs(array $tabs, int $cols, Style $style): string
+    {
+        $line = $style->dim($style->glyphs->rule);
+
+        foreach ($tabs as [$key, $name, $isShown]) {
+            $label = " $key $name ";
+            $line .= ($isShown ? $style->selected($style->bold($label)) : $style->dim($label)) . $style->dim($style->glyphs->rule);
+        }
+
+        return $line . $style->rule(max(0, $cols - Cells::width($line)));
     }
 
     /**

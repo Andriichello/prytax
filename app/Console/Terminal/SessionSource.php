@@ -13,8 +13,8 @@ use PryTax\Models\Profile;
  * The full-screen app's data, read through the session: as its user, in the ФОП's organization, in a transaction,
  * which is always rolled back (`TerminalSession::read()`); the integration read afresh with each overview and each
  * list of invoices. It writes through the session too: through the app's own API, in-process, only while the
- * integration allows changes (`TerminalSession::apiWrite()`), a ФОП's new invoice (`NewInvoice`) and new receipt
- * (`NewReceipt`); and it reads an invoice's PDF through the API (`TerminalSession::invoicePdf()`), with or without
+ * integration allows changes (`TerminalSession::apiWrite()`), a ФОП's new invoice (`NewInvoice`), new receipt
+ * (`NewReceipt`) and its quarters' taxes paid and declarations filed (`QuarterTaxes`); and it reads an invoice's PDF through the API (`TerminalSession::invoicePdf()`), with or without
  * changes allowed.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -73,7 +73,8 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
     }
 
     /**
-     * Get a ФОП's quarter.
+     * Get a ФОП's quarter, with what the user's role may write of its taxes and declaration (`can`), which `p`, `P`,
+     * `u` and `D` ask.
      *
      * @param int $profile
      * @param int $year
@@ -84,7 +85,10 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
      */
     public function quarter(int $profile, int $year, int $quarter): array
     {
-        return $this->session->read($this->model($profile), fn (Profile $model) => app(QuarterData::class)->make($model, $year, $quarter));
+        return $this->session->read($this->model($profile), fn (Profile $model) => [
+            ...app(QuarterData::class)->make($model, $year, $quarter),
+            'can' => QuarterTaxes::abilities(),
+        ]);
     }
 
     /**
@@ -183,6 +187,19 @@ class SessionSource implements TerminalFileSource, TerminalSource, TerminalWrite
     public function newReceipt(int $profile): NewReceipt
     {
         return new NewReceipt($this->session, $this->model($profile));
+    }
+
+    /**
+     * Get the writes of a ФОП's quarters.
+     *
+     * @param int $profile
+     *
+     * @return QuarterTaxes
+     * @throws TerminalException
+     */
+    public function taxes(int $profile): QuarterTaxes
+    {
+        return new QuarterTaxes($this->session, $this->model($profile));
     }
 
     /**

@@ -6,7 +6,8 @@ namespace PryTax\Console\Terminal;
  * Interface TerminalWriter.
  *
  * What the full-screen app writes through (R3): whether changes are allowed (as of the integration's last read), a
- * write through the app's own API, in-process, as the session's user, and a ФОП's new invoice and new receipt.
+ * write through the app's own API, in-process, as the session's user, a ФОП's new invoice and new receipt, and its
+ * quarters' taxes paid and declarations filed.
  * `SessionSource` writes through the session; a source without it leaves the app read-only.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -53,4 +54,14 @@ interface TerminalWriter
      * @throws TerminalException
      */
     public function newReceipt(int $profile): NewReceipt;
+
+    /**
+     * Get the writes of a ФОП's quarters: tax lines paid or undone, declarations filed.
+     *
+     * @param int $profile The ФОП's id.
+     *
+     * @return QuarterTaxes
+     * @throws TerminalException
+     */
+    public function taxes(int $profile): QuarterTaxes;
 }

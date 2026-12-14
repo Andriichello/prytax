@@ -13,7 +13,8 @@ use function Laravel\Prompts\select;
 /**
  * Class TerminalCommand.
  *
- * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language, the session through
+ * What the terminal's commands share (`--user`, `--profile`, `--locale`, `--json`): the language (before the session is
+ * open, for its errors: `--locale` when valid, else the acting user's, else the app's), the session through
  * the terminal's integration as its acting user (chosen with a select on a terminal, when several organizations have
  * it on), the run recorded on the integration, the read authorized, the output as one line of JSON, a file saved for
  * the person (`saveFile()`), and the errors, which say what to do, on stderr with a failure.
@@ -48,7 +49,9 @@ abstract class TerminalCommand extends Command
     public function handle(): int
     {
         try {
-            App::setLocale(TerminalSession::localeOf($this->option('locale')) ?? (string) config('app.locale'));
+            // An error before the session is open is said in --locale, else in the acting user's language, else the app's
+            App::setLocale(TerminalSession::earlyLocale($this->option('locale'), $this->option('user')));
+            TerminalSession::localeOf($this->option('locale'));
             $session = TerminalSession::open($this->option('user'), $this->isOnTerminal() ? $this->chooseUser(...) : null);
             $session->recordUse((string) $this->getName());
             App::setLocale($session->locale($this->option('locale')));
@@ -120,8 +123,8 @@ abstract class TerminalCommand extends Command
     /**
      * Save a file for the person (R5, `TerminalFiles`) under its name, never over another, and get its full path: where
      * `$output` says, else into the run's outbox when the launcher takes the files over (which then says where it
-     * saved it), else into the folder the command runs in (or `storage/app/terminal/saved/`). Where it was written is
-     * said on stderr (stdout may be JSON), unless the launcher says it.
+     * saved it), else into the folder the command runs in (or `storage/app/terminal/saved/`, saying that the folder can't
+     * be written). Where it was written is said on stderr (stdout may be JSON), unless the launcher says it.
      *
      * @param string $name
      * @param string $bytes
@@ -136,7 +139,10 @@ abstract class TerminalCommand extends Command
         $path = $files->save($name, $bytes, $output);
 
         if (trim((string) $output) !== '' || !$files->handsOver()) {
-            $this->output->getErrorStyle()->writeln(trans('terminal.pdf.saved', ['path' => $path]), OutputInterface::OUTPUT_RAW);
+            $said = $files->fellBack === null
+                ? trans('terminal.pdf.saved', ['path' => $path])
+                : trans('terminal.pdf.saved_fallback', ['folder' => $files->fellBack, 'path' => $path]);
+            $this->output->getErrorStyle()->writeln($said, OutputInterface::OUTPUT_RAW);
         }
 
         return $path;

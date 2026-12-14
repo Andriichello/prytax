@@ -178,6 +178,80 @@ class TerminalSession
     }
 
     /**
+     * Get the language an error raised before the session is open is said in (R1, fix 1a): the one asked for, when the
+     * app has it; else the language of the integration's acting user, where one can be found (the one `--user` names
+     * among the actors, else the actors' only language); else the app's.
+     *
+     * @param string|null $asked `--locale`, which may not be valid.
+     * @param string|null $email `--user`, which may name anyone.
+     *
+     * @return string
+     */
+    public static function earlyLocale(?string $asked, ?string $email = null): string
+    {
+        try {
+            $locale = self::localeOf($asked);
+        } catch (TerminalException) {
+            $locale = null;
+        }
+
+        if ($locale !== null) {
+            return $locale;
+        }
+
+        $actors = Integration::enabledOf(Integration::TERMINAL)->map(fn (Integration $integration) => self::actorOf($integration))->filter()->values();
+        $email = mb_strtolower(trim((string) $email));
+        $named = $email === '' ? null : $actors->first(fn (User $user) => mb_strtolower((string) $user->email) === $email);
+        $locales = ($named === null ? $actors : collect([$named]))->map(fn (User $user) => $user->preferredLocale())->filter()->unique()->values();
+
+        return $locales->count() === 1 ? (string) $locales->first() : (string) config('app.locale');
+    }
+
+    /**
+     * Get the name of the user's role in the organization (`owner`, `accountant`, `viewer`), or null.
+     *
+     * @return string|null
+     */
+    public function role(): ?string
+    {
+        $role = CurrentOrganization::run((int) $this->user->organization_id, fn () => $this->user->getRoleNames()->first());
+
+        return is_string($role) && $role !== '' ? $role : null;
+    }
+
+    /**
+     * Determine whether the user's role allows the ability on the model (a class, or an instance), as the API's
+     * policies decide, in the user's organization.
+     *
+     * @param string $ability
+     * @param class-string|object $model
+     *
+     * @return bool
+     */
+    public function may(string $ability, string|object $model): bool
+    {
+        return (bool) CurrentOrganization::run((int) $this->user->organization_id, fn () => $this->user->can($ability, $model));
+    }
+
+    /**
+     * Refuse a write before anything is read or shown, unless the user's role allows it, with the terminal's own
+     * message naming the role as the reason (`TerminalText::roleRefuses()`).
+     *
+     * @param string $ability
+     * @param class-string|object $model
+     * @param string $what What the role doesn't allow, as `TerminalText::roleRefuses()` takes it.
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    public function mayWrite(string $ability, string|object $model, string $what): void
+    {
+        if (!$this->may($ability, $model)) {
+            throw new TerminalException(TerminalText::roleRefuses($what, $this->role()));
+        }
+    }
+
+    /**
      * Refuse, unless the user's role allows the ability on the model, as the API's policies do.
      *
      * @param string $ability
@@ -346,7 +420,7 @@ class TerminalSession
      * @param array<string, mixed> $query
      * @param array<string, string> $headers Such as `Idempotency-Key` or `If-Unmodified-Since`.
      *
-     * @return ApiAnswer
+     * @return ApiAnswer A policy's bare 403 with the terminal's own message, naming the role (`roleAnswer()`).
      * @throws SessionEnded When the integration is turned off meanwhile, or acts as another user now.
      * @throws TerminalException When changes aren't allowed, or the path is a ФОП's, which the integration doesn't
      *                           allow.
@@ -366,8 +440,29 @@ class TerminalSession
         }
 
         $path = $this->apiPath($path);
+        $answer = CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body, $headers));
 
-        return CurrentOrganization::run((int) $this->user->organization_id, fn () => app(TerminalApi::class)->call($this->user, $method, $path, $query, $body, $headers));
+        return $this->roleAnswer($answer);
+    }
+
+    /**
+     * Get the API's answer, where it is a policy's bare 403 («This action is unauthorized.», which the API doesn't
+     * translate), with the terminal's own message instead, naming the user's role: the terminal shows only the writes a
+     * status allows, so what is left to refuse is the role. Any other answer as it is.
+     *
+     * @param ApiAnswer $answer
+     *
+     * @return ApiAnswer
+     */
+    protected function roleAnswer(ApiAnswer $answer): ApiAnswer
+    {
+        $message = $answer->message();
+
+        if ($answer->status !== 403 || ($message !== null && $message !== 'This action is unauthorized.')) {
+            return $answer;
+        }
+
+        return new ApiAnswer(403, ['message' => TerminalText::roleRefuses('write', $this->role())], $answer->file);
     }
 
     /**

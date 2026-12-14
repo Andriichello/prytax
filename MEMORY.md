@@ -66,12 +66,19 @@ specs took it in on 2026-10-25 (design.md §8.5, §16.2, §16.5), and §14 steps
 The owner: a full-screen terminal overview like quarterback, for the Docker local app (`./start`); then, after seeing
 round 1, invoices and quick records. `docs/specs/builds.md` §8 has it as built; the design and plan of round 2 are
 `storage/handoff/terminal-round-2.md` and `terminal-round-2-build.md` (not in git).
-- **State of the branch:** round 1 (read-only) and round 2's session 1 (the gate, the way to write) are committed.
-  Round 2's sessions 2, 3a, 3b, 4a and 4b (invoices, forms, the PDF and the launcher's hand-over, receipts, taxes paid
-  and the declaration filed, the documents) are **uncommitted in the worktree**, waiting for the owner's go-ahead to be
-  committed in one batch: the commits each session listed are in its report (session 2's in
-  `storage/handoff/terminal-round-2-commits.md`). The owner's commits are signed through a prompting SSH agent
-  (Bitwarden), so no commit is made without asking, and signing is never worked around. "Don't merge yet."
+- **State of the branch (2026-12-14):** everything is committed: round 1, round 2 (its uncommitted sessions committed
+  in one batch, split into logical commits as `storage/handoff/terminal-round-2-commits.md` listed them, the result
+  checked equal to the last tested tree), then the wrap-up: the six cosmetic points of the last test cycle (a due
+  date already past warned of, drafts sharing a next number shown «без номера» in lists, `Z` naming the receipts, a
+  refused `0` drawn once, a wrapped line's `·` kept at the start of the next line, "turned off" in the language of
+  who turned it off), «від імені користувача {name}» in both allow-changes sheets, and the SPA's English month no
+  longer lower-cased in "Last run" (`nearMoment`). The owner chose "commit only": **not merged into `dev`, not
+  pushed**; ask before either.
+- **Decided:** `D` stays as built (needs `y`, says the quarter locks; the API can't take it back). Still the owner's
+  to decide: the new invoice repeating the last one's lines and rewriting a month in words, a receipt covering an
+  invoice marking it paid, Claude's writes now named `Claude (PryTax MCP)` in the audit, `P` paying ЄСВ months
+  ahead without netting an opening overpayment; and that turning an integration on again restores «Дозволити
+  зміни» without a sheet (Claude's too: `IntegrationLifecycle::disable()` keeps `writes_enabled_at`).
 - **The gate:** the terminal is an integration (`Integration::TERMINAL`) an owner turns on in Налаштування →
   Інтеграції → Термінал: whom it acts as, which ФОП, and «Дозволити зміни» apart. Without it on, every command refuses.
   Reads run in a transaction always rolled back; **writes go through the app's own API in-process**
@@ -92,13 +99,16 @@ round 1, invoices and quick records. `docs/specs/builds.md` §8 has it as built;
   receipt in another currency, a correction note, opening balances and quarter-allocated tax payments are left to the
   web app. The account taxes are paid from is the primary one of «Сплата податків» (a select only where several are
   listed and none is primary).
-- **Not verified:** a real terminal emulator (round 1 was seen only through a pty harness on pyte; round 2 not even
-  that), macOS, Windows, and the launcher's hand-over through real Docker (`bash -n start` and reading only; never run
-  `./start` or Docker from the worktree). Data to try things: copy `database/scratch.sqlite` outside the repository
+- **Verified since:** round 2 through a pty harness on pyte and the launcher through real Docker (three test cycles,
+  the last all green); the «Термінал» card in a browser on 2026-12-14 (uk and en, light and dark; on, off, changes,
+  user and ФОП saved across reloads; no console errors; its controls clicked through the DOM, as the tool's pointer
+  clicks didn't land).
+- **Not verified:** a real terminal emulator, macOS (bash 3.2), Windows. Never run `./start` without a terminal word
+  in the worktree: its `.env.docker.local` would rebuild and retag the owner's `prytax:latest`. Data to try things: copy `database/scratch.sqlite` outside the repository
   (md5 78e69d4f609ae5686a36568f33925f10 must not change), insert a `terminal` integration into the copy, and run the
   commands with `DB_CONNECTION=sqlite DB_DATABASE=<copy> PAO_DISABLE=1`.
-- **Last runs:** `composer test:sqlite` with `php8.5` (the system PHP is 8.4): see the last session's report (950
-  before 4b, 1 skipped: the SQLite ↔ MySQL test).
+- **Last runs (2026-12-14):** `composer test:sqlite` with `php8.5` (the system PHP is 8.4; MySQL was stopped):
+  1011, all passed but 1 skipped (the SQLite ↔ MySQL test); SPA 884 and typecheck.
 
 ## The dark theme (2026-11-07; branch `feat/dark-theme`, merged into `dev`, not pushed)
 

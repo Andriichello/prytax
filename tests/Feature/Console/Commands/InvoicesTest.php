@@ -107,7 +107,9 @@ class InvoicesTest extends TestCase
         $this->assertStringStartsWith('PryTax · Коваленко О. П. · ФОП 3 група · дані на 05.12.2026 10:00', $ukrainian);
         $this->assertMatchesRegularExpression('/^Номер\s+Клієнт\s+Період\s+Дата\s+Сума\s+Валюта\s+Статус\s+Сплатити до\s+Отримано\s+Залишок$/mu', $ukrainian);
         $this->assertMatchesRegularExpression('/^2026$/mu', $ukrainian);
-        $this->assertMatchesRegularExpression('/^  наст\. \S+\s+Brightline Labs LLC\s+11\.2026\s+30\.11\.2026\s+450\.00\s+USD\s+чернетка/mu', $ukrainian);
+        // A draft's preview number stands as it is in the table, its status beside it
+        $this->assertMatchesRegularExpression('/^  \S+-2026-11-30-\d+\s+Brightline Labs LLC\s+11\.2026\s+30\.11\.2026\s+450\.00\s+USD\s+чернетка/mu', $ukrainian);
+        $this->assertStringNotContainsString('наступний номер', $ukrainian);
         $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+09\.2026\s+30\.09\.2026\s+3 892\.50\s+USD\s+прострочено з 14\.10\.2026\s+14\.10\.2026\s+0\.00\s+3 892\.50$/mu', $ukrainian);
         $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+2026-09\s+2026-09-30\s+3 892\.50\s+USD\s+overdue since 2026-10-14/mu', $english);
         $this->assertStringNotContainsString("\e", $ukrainian . $english);
@@ -133,6 +135,11 @@ class InvoicesTest extends TestCase
 
         Artisan::call('prytax:invoices', ['--year' => '2025', '--locale' => 'en', '--no-interaction' => true]);
         $this->assertStringContainsString('No invoices.', Artisan::output());
+
+        // A year without invoices, however long ago, lists none: only what isn't a year is refused
+        $this->assertSame(0, Artisan::call('prytax:invoices', ['--year' => '1999', '--locale' => 'en', '--no-interaction' => true]));
+        $this->assertStringContainsString('No invoices.', Artisan::output());
+        $this->assertSame([], $statuses(['--year' => '2101']));
 
         $this->assertSame(1, Artisan::call('prytax:invoices', ['--status' => 'overdue', '--locale' => 'en']));
         $this->assertStringContainsString('There\'s no status "overdue"', Artisan::output());

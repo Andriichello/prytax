@@ -142,7 +142,7 @@ class InvoiceNewTest extends TestCase
         $this->assertSame(['2026-11-01', '2026-11-30', '2026-11-30', '2026-12-14'], [$invoice->period_start->toDateString(), $invoice->period_end->toDateString(), $invoice->issued_at->toDateString(), $invoice->due_at->toDateString()]);
         $this->assertSame([['hour', '86.50', '45.00', '3892.50']], $invoice->items->map(fn ($item) => [$item->unit->value, $item->quantity, $item->unit_price, $item->amount])->all());
         $this->assertSame('3892.50', $invoice->total);
-        $this->assertMatchesRegularExpression("/^Created the draft next \\S+-2026-11-30-1 \\(#$invoice->id\\)\\.$/m", $output);
+        $this->assertMatchesRegularExpression("/^Created: a draft, next number \\S+-2026-11-30-1 \\(#$invoice->id\\)\\.$/m", $output);
         $this->assertAuditedByTheTerminal($invoice, 'created');
     }
 
@@ -270,6 +270,7 @@ class InvoiceNewTest extends TestCase
         $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--hours' => '1', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
         $this->assertStringContainsString('Make this invoice in the web app: the client has charge types with rates of their own.', Artisan::output());
 
+        $this->inProfile($this->profile, fn () => $this->client->chargeTypes()->update(['is_active' => false]));
         $this->inProfile($this->profile, fn () => $this->contract->update(['is_active' => false]));
 
         $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--hours' => '1', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
@@ -312,6 +313,62 @@ class InvoiceNewTest extends TestCase
 
         $this->assertSame(201, $answer->status);
         $this->assertSame('225.00', Invoice::query()->withoutGlobalScopes()->sole()->total);
+    }
+
+    /**
+     * Test that a month before the contract's start, or more than twelve months ahead of today, is refused (`--period`,
+     * and in place on the form, which then takes another), nothing written; and that a month not ended yet is allowed,
+     * its summary saying so.
+     *
+     * @return void
+     */
+    public function testRefusesAMonthOutsideTheContractAndSaysOneNotEndedYet(): void
+    {
+        $before = $this->tables();
+        $refused = function (string $period, string $message) {
+            $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--period' => $period, '--hours' => '1', '--yes' => true, '--no-interaction' => true]));
+            $this->assertStringContainsString($message, Artisan::output());
+        };
+
+        $refused('2023-03', '«03.2023» — раніше, ніж діє договір (з 13.04.2023).');
+        $refused('2099-02', '«02.2099» — більше ніж на рік наперед: не пізніше за 12.2027.');
+        $refused('2028-01', 'не пізніше за 12.2027');
+        $this->assertSame($before, $this->tables());
+
+        // The month not ended yet: allowed, and said
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--period' => '2026-12', '--hours' => '1', '--no-interaction' => true]));
+        $this->assertMatchesRegularExpression('/Зауважте\s+місяць ще не скінчився \(до 31\.12\.2026\)/u', Artisan::output());
+        Artisan::call('prytax:invoice:new', ['--period' => '2026-11', '--hours' => '1', '--no-interaction' => true]);
+        $this->assertStringNotContainsString('Зауважте', Artisan::output());
+
+        // On the form: refused in place, then another month taken
+        App::setLocale('uk');
+        $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+        Prompt::fake([...array_fill(0, 7, Key::BACKSPACE), ...str_split('02.2099'), Key::ENTER, ...array_fill(0, 7, Key::BACKSPACE), ...str_split('11.2026'), Key::ENTER, '5', Key::ENTER, Key::LEFT, Key::ENTER]);
+
+        try {
+            FormPrompts::run(fn () => (new NewInvoiceForm($new))->run());
+        } catch (FormCancelled) {
+            // A no on the summary's question
+        }
+
+        $this->assertStringContainsString('Місяць — не пізніше за 12.2027, на рік наперед', Prompt::strippedContent());
+        $this->assertMatchesRegularExpression('/Період\s+11\.2026/u', Prompt::strippedContent());
+        $this->assertSame($before, $this->tables());
+    }
+
+    /**
+     * Test that a client the terminal can't invoice, named with `--client`, is refused before anything else (here a
+     * month too far ahead would be refused next).
+     *
+     * @return void
+     */
+    public function testRefusesAClientItCantInvoiceAsSoonAsItIsNamed(): void
+    {
+        $this->inProfile($this->profile, fn () => $this->client->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $this->profile->id]));
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'bright', '--hours' => '1', '--period' => '2099-01', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
+        $this->assertSame('Make this invoice in the web app: the client has charge types with rates of their own.', trim(Artisan::output()));
     }
 
     /**

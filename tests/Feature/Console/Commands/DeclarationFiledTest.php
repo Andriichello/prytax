@@ -4,8 +4,13 @@ namespace Tests\Feature\Console\Commands;
 
 use Core\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Laravel\Prompts\Key;
+use Laravel\Prompts\Prompt;
+use PryTax\Console\Commands\DeclarationFiled;
+use PryTax\Console\Terminal\FormPrompts;
 use PryTax\Enums\DeclarationStatus;
 use PryTax\Models\Profile;
 use PryTax\Models\TaxPeriod;
@@ -73,6 +78,7 @@ class DeclarationFiledTest extends TestCase
         $this->assertSame(1, Artisan::call('prytax:declaration:filed', ['period' => '2026Q3', '--no-interaction' => true]));
         $output = Artisan::output();
         $this->assertStringContainsString('Декларація за III кв. 2026: не подана → подана 05.12.2026. Квартал закриється', $output);
+        $this->assertStringContainsString('Позначку потім не зняти.', $output);
         $this->assertStringContainsString(trans('terminal.errors.needs_yes', [], 'uk'), $output);
         $this->assertSame(0, TaxPeriod::query()->withoutGlobalScopes()->whereNotNull('locked_at')->count());
 
@@ -109,6 +115,7 @@ class DeclarationFiledTest extends TestCase
         };
 
         $refused(['period' => '2026Q4'], 'Декларацію за IV кв. 2026 подають після завершення кварталу.');
+        $refused(['period' => '2026Q3', '--date' => '2026-12-06'], '«2026-12-06» — пізніше за сьогодні, 05.12.2026');
 
         $period = $this->inProfile($this->profile, fn () => app(DeadlineScheduler::class)->ensure($this->profile, 2026, 3));
         $period->forceFill(['declaration_status' => DeclarationStatus::Submitted, 'locked_at' => now()])->save();
@@ -125,5 +132,21 @@ class DeclarationFiledTest extends TestCase
         DB::table('integrations')->update(['writes_enabled_at' => null]);
         $refused(['period' => '2026Q3'], trans('terminal.errors.read_only', [], 'uk'));
         $this->assertSame(DeclarationStatus::None, $period->refresh()->declaration_status);
+    }
+
+    /**
+     * Test that on a terminal the submission, which can't be taken back, is asked with «no» as the default (Enter
+     * leaves it), while clearing a «filled in» mark keeps «yes».
+     *
+     * @return void
+     */
+    public function testAsksTheSubmissionWithNoAsTheDefault(): void
+    {
+        App::setLocale('uk');
+        Prompt::fake([Key::ENTER]);
+        $this->assertFalse(FormPrompts::run(fn () => DeclarationFiled::confirmPrompt(false)->prompt()));
+
+        Prompt::fake([Key::ENTER]);
+        $this->assertTrue(FormPrompts::run(fn () => DeclarationFiled::confirmPrompt(true)->prompt()));
     }
 }

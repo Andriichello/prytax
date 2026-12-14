@@ -121,6 +121,24 @@ class ReceiptAddTest extends TestCase
     }
 
     /**
+     * Test that a receipt for more than is left of the invoice, which the API allows, says by how much in its summary
+     * rather than reading as a plain payment in full.
+     *
+     * @return void
+     */
+    public function testSaysHowMuchMoreThanWasLeftAReceiptIs(): void
+    {
+        $code = Artisan::call('prytax:receipt:add', ['--invoice' => $this->invoice->number, '--amount' => '4000.00', '--no-interaction' => true]);
+        $output = str_replace("\u{202F}", ' ', Artisan::output());
+
+        $this->assertSame(1, $code);
+        $this->assertMatchesRegularExpression('/Залишок\s+сплачено повністю, на 107\.50 USD більше за залишок: буде позначено сплаченим 05\.12\.2026/u', $output);
+
+        Artisan::call('prytax:receipt:add', ['--invoice' => $this->invoice->number, '--amount' => '3892.50', '--no-interaction' => true]);
+        $this->assertMatchesRegularExpression('/Залишок\s+сплачено повністю: буде позначено сплаченим 05\.12\.2026/u', Artisan::output());
+    }
+
+    /**
      * Test that with `--yes` the receipt of the invoice lands as the web app's form records it (what is left, today,
      * the invoice's account), and the invoice it pays is marked paid on its date.
      *
@@ -206,7 +224,9 @@ class ReceiptAddTest extends TestCase
         };
 
         $refused(['--invoice' => $this->invoice->number, '--date' => '2026-12-02'], '--date: ');
-        $refused(['--invoice' => $this->invoice->number, '--date' => '2026-12-09'], '--date: ');
+        // A date after today, even the day ahead the API would take, is refused by the terminal itself
+        $refused(['--invoice' => $this->invoice->number, '--date' => '2026-12-09'], '«2026-12-09» — пізніше за сьогодні, 05.12.2026');
+        $refused(['--invoice' => $this->invoice->number, '--date' => '2026-12-06'], '«2026-12-06» — пізніше за сьогодні, 05.12.2026');
         $refused(['--invoice' => $this->invoice->number, '--client' => 'Bright'], trans('terminal.errors.invoice_or_contract', [], 'uk'));
         $refused(['--client' => 'Bright'], trans('terminal.errors.need_receipt_amount', [], 'uk'));
         $refused(['--invoice' => $this->invoice->number, '--account' => 'payoneer'], 'Немає активного рахунку в USD з назвою «payoneer»');
@@ -214,7 +234,7 @@ class ReceiptAddTest extends TestCase
         // Paid in full by a receipt: nothing left to receive
         $this->recordReceipt($this->profile, $this->invoice, $this->account, ['received_at' => '2026-12-05']);
         $paidBefore = $this->rows();
-        $refused(['--invoice' => $this->invoice->number], 'не приймає надходжень');
+        $refused(['--invoice' => $this->invoice->number], 'Надходжень не приймає ' . $this->invoice->number);
         $this->assertSame($paidBefore, $this->rows());
         DB::table('payments')->delete();
 
@@ -245,6 +265,28 @@ class ReceiptAddTest extends TestCase
         $this->assertSame('100.00', Payment::query()->withoutGlobalScopes()->sole()->amount);
         $this->assertStringContainsString('Дата зарахування', $form);
         $this->assertStringNotContainsString('┌ Сума', $form);
+    }
+
+    /**
+     * Test that on the form a date after today (here tomorrow, which the API would take) is refused in place, saying
+     * so, and the receipt is recorded on the date typed then.
+     *
+     * @return void
+     */
+    public function testTheFormRefusesADateAfterTodayInPlace(): void
+    {
+        App::setLocale('uk');
+        $session = new TerminalSession($this->owner, Integration::of($this->profile->organization_id, Integration::TERMINAL));
+        $receipts = new NewReceipt($session, $this->profile);
+        $given = ['invoice' => $receipts->invoice((string) $this->invoice->number), 'amount' => '100'];
+        $clear = array_fill(0, 10, Key::BACKSPACE);
+        Prompt::fake([...$clear, ...str_split('06.12.2026'), Key::ENTER, ...$clear, ...str_split('01.12.2026'), Key::ENTER, Key::ENTER]);
+
+        [, $answer] = FormPrompts::run(fn () => (new NewReceiptForm($receipts, $given))->run());
+
+        $this->assertSame(201, $answer->status);
+        $this->assertStringContainsString('Дата — не пізніше за сьогодні, 05.12.2026', Prompt::strippedContent());
+        $this->assertSame('2026-12-01', Payment::query()->withoutGlobalScopes()->sole()->received_at->toDateString());
     }
 
     /**

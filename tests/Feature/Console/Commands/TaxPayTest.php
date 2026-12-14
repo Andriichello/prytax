@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use PryTax\Enums\TaxPaymentStatus;
 use PryTax\Models\Account;
 use PryTax\Models\Payment;
@@ -110,7 +111,8 @@ class TaxPayTest extends TestCase
 
     /**
      * Test that with `--yes` every unpaid line lands paid as the web app's form records each (the receipt's ЄП, a
-     * month's ЄСВ with what it owes), from the primary account, today; a sent payment is left as it is.
+     * month's ЄСВ with what it owes), from the primary account, today; a sent payment is left as it is, and said, before
+     * (how many, their sums, confirmed each with `p`) and after (still to pay for the quarter, as its declaration says).
      *
      * @return void
      */
@@ -120,9 +122,14 @@ class TaxPayTest extends TestCase
 
         $code = Artisan::call('prytax:tax:pay', ['period' => '2026Q3', '--yes' => true, '--no-interaction' => true]);
 
-        $output = Artisan::output();
+        $output = str_replace("\u{202F}", ' ', Artisan::output());
         $this->assertSame(0, $code, $output);
+        $this->assertStringContainsString('Надіслані платежі не входять (1: ВЗ 410.00): кожен підтверджують клавішею p на його рядку', $output);
         $this->assertStringContainsString('Сплачено рядків: 4', $output);
+        // What is still to pay is the declaration's, read after the write (the sent ВЗ isn't paid yet)
+        $toPay = json_decode($this->declarationJson(), true, flags: JSON_THROW_ON_ERROR)['to_pay'];
+        $this->assertStringContainsString('До сплати за III кв. 2026 лишається ' . number_format((float) $toPay, 2, '.', ' ') . ' (', $output);
+        $this->assertMatchesRegularExpression('/лишається [\d ]+\.\d\d \(.*ВЗ [\d ]+\.\d\d.*\)\.$/mu', $output);
         $paid = TaxPayment::query()->withoutGlobalScopes()->where('status', 'paid')->orderBy('id')->get();
         $this->assertSame(['social_contribution', 'social_contribution', 'single_tax', 'social_contribution'], $paid->map(fn (TaxPayment $payment) => $payment->tax_type->value)->all());
         $this->assertSame([7, 8, 8, 9], $paid->pluck('period_month')->map(fn ($month) => $month === null ? null : (int) $month)->all());
@@ -145,7 +152,7 @@ class TaxPayTest extends TestCase
 
     /**
      * Test that `--tax`, `--date` and `--account` narrow the lines and change the date and account, and that `--json`
-     * prints the payments recorded on one line.
+     * prints on one line the payments recorded, what was left out and what is still to pay.
      *
      * @return void
      */
@@ -154,16 +161,24 @@ class TaxPayTest extends TestCase
         $other = $this->createAccount($this->profile, ['name' => 'Monobank ФОП', 'kind' => 'fop_bank', 'currency' => 'UAH']);
         $this->inProfile($this->profile, fn () => $this->profile->updateSettings(['taxes.payment_account_ids' => [$this->account->id, $other->id]]));
 
+        $this->record(['tax_type' => 'social_contribution', 'allocation' => 'month', 'period_year' => 2026, 'period_month' => 7, 'amount' => '100.00', 'status' => 'sent', 'paid_at' => '2026-11-18']);
+
         $code = Artisan::call('prytax:tax:pay', ['period' => '2026q3', '--tax' => 'ЄП,vz', '--date' => '01.12.2026', '--account' => 'mono', '--yes' => true, '--json' => true]);
         $output = trim(Artisan::output());
 
         $this->assertSame(0, $code, $output);
         $this->assertStringNotContainsString("\n", $output);
-        $data = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+        $json = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(['recorded', 'left_out', 'to_pay', 'refused'], array_keys($json));
+        // The sent ЄСВ isn't of the taxes asked: nothing of them is left out
+        $this->assertSame(['sent' => ['count' => 0, 'totals' => []]], $json['left_out']);
+        $this->assertSame(json_decode((string) $this->declarationJson(), true)['to_pay'], $json['to_pay']['total']);
+        $this->assertNull($json['refused']);
+        $data = $json['recorded'];
         $this->assertSame(['single_tax', 'military_levy'], array_column($data, 'tax_type'));
         $this->assertSame([$other->id, $other->id], array_column($data, 'paid_from_account_id'));
         $this->assertSame(['2026-12-01', '2026-12-01'], array_map(fn (string $date) => substr($date, 0, 10), array_column($data, 'paid_at')));
-        $this->assertSame(2, TaxPayment::query()->withoutGlobalScopes()->count());
+        $this->assertSame(3, TaxPayment::query()->withoutGlobalScopes()->count());
     }
 
     /**
@@ -174,17 +189,25 @@ class TaxPayTest extends TestCase
      */
     public function testStopsAtTheFirstRefusalAndThenHasNothingToPay(): void
     {
-        // A paid tax can't be dated in the future: the API refuses the first line
-        $code = Artisan::call('prytax:tax:pay', ['period' => '2026Q3', '--date' => '2026-12-09', '--yes' => true, '--no-interaction' => true]);
+        // The API refuses the second line (a refusal of its own, as a model's validation would)
+        $calls = 0;
+        TaxPayment::creating(function () use (&$calls) {
+            if (++$calls === 2) {
+                throw ValidationException::withMessages(['amount' => ['Відмова API.']]);
+            }
+        });
+        $code = Artisan::call('prytax:tax:pay', ['period' => '2026Q3', '--yes' => true, '--no-interaction' => true]);
         $output = str_replace("\u{202F}", ' ', Artisan::output());
 
         $this->assertSame(1, $code);
-        $this->assertStringContainsString('Сплачено 0 з 5; не сплачено ЄСВ', $output);
-        $this->assertSame(0, TaxPayment::query()->withoutGlobalScopes()->count());
+        $this->assertMatchesRegularExpression('/Сплачено 1 з 5; не сплачено ЄСВ .*: Відмова API\. До сплати за III кв\. 2026 лишається /u', $output);
+        $this->assertSame(1, TaxPayment::query()->withoutGlobalScopes()->count());
 
         $this->assertSame(0, Artisan::call('prytax:tax:pay', ['period' => '2026Q3', '--yes' => true, '--no-interaction' => true]));
         $this->assertSame(0, Artisan::call('prytax:tax:pay', ['period' => '2026Q3', '--yes' => true, '--no-interaction' => true]));
-        $this->assertStringContainsString('Несплачених рядків за III кв. 2026 немає.', Artisan::output());
+        $output = Artisan::output();
+        $this->assertStringContainsString('Несплачених рядків за III кв. 2026 немає.', $output);
+        $this->assertMatchesRegularExpression('/^(За III кв\. 2026 сплачувати більше нічого\.|До сплати за III кв\. 2026 лишається .+)$/mu', $output);
         $this->assertSame(5, TaxPayment::query()->withoutGlobalScopes()->count());
     }
 
@@ -205,6 +228,8 @@ class TaxPayTest extends TestCase
 
         $refused(['--tax' => 'pdv'], '«pdv» — не податок');
         $refused(['--date' => '32.13.2026'], '«32.13.2026» — не дата');
+        // A date after today is refused before anything is sent (the API would refuse it at the first line)
+        $refused(['--date' => '2026-12-06'], '«2026-12-06» — пізніше за сьогодні, 05.12.2026');
         $refused(['--account' => 'nothing'], 'Жоден рахунок сплати податків не зветься «nothing»');
 
         $usd = $this->createAccount($this->profile, ['name' => 'Monobank ФОП USD', 'kind' => 'fop_bank', 'currency' => 'USD']);
@@ -215,6 +240,18 @@ class TaxPayTest extends TestCase
         DB::table('integrations')->update(['writes_enabled_at' => null]);
         $refused([], trans('terminal.errors.read_only', [], 'uk'));
         $this->assertSame(0, TaxPayment::query()->withoutGlobalScopes()->count());
+    }
+
+    /**
+     * Get `prytax:declaration --json` of III кв. 2026.
+     *
+     * @return string
+     */
+    private function declarationJson(): string
+    {
+        Artisan::call('prytax:declaration', ['period' => '2026Q3', '--json' => true]);
+
+        return trim(Artisan::output());
     }
 
     /**

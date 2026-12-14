@@ -15,6 +15,7 @@ use PryTax\Console\Terminal\SessionEnded;
 use PryTax\Console\Terminal\TerminalApi;
 use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalSession;
+use PryTax\Console\Terminal\TerminalText;
 use PryTax\Enums\DeclarationStatus;
 use PryTax\Helpers\CurrentProfile;
 use PryTax\Models\Client;
@@ -85,7 +86,9 @@ class TerminalApiTest extends TestCase
         $answer = TerminalSession::open(null)->apiWrite('POST', "profiles/$profile->id/clients", ['name' => 'Nordwave GmbH']);
 
         $this->assertSame(403, $answer->status);
-        $this->assertNotNull($answer->message());
+        // The policy's bare English line is the terminal's own message, naming the role
+        $this->assertSame(TerminalText::roleRefuses('write', 'viewer'), $answer->message());
+        $this->assertStringNotContainsString('unauthorized', (string) $answer->message());
         $this->assertSame(0, Client::query()->withoutGlobalScopes()->count());
     }
 

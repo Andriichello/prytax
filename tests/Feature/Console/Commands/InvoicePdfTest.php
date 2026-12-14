@@ -125,6 +125,31 @@ class InvoicePdfTest extends TestCase
     }
 
     /**
+     * Test that, where the folder it runs in can't be written, the PDF is saved in the terminal's own folder, and the
+     * message says that this is why.
+     *
+     * @return void
+     */
+    public function testSaysWhyItSavedElsewhere(): void
+    {
+        if (function_exists('posix_getuid') && posix_getuid() === 0) {
+            $this->markTestSkipped('Root writes into any folder.');
+        }
+
+        $invoice = $this->frozenInvoice();
+        chmod("$this->folder/here", 0555);
+
+        try {
+            $code = Artisan::call('prytax:invoice:pdf', ['invoice' => $invoice->number, '--no-interaction' => true]);
+        } finally {
+            chmod("$this->folder/here", 0777);
+        }
+
+        $this->assertSame(0, $code);
+        $this->assertSame("Тека, з якої запущено ($this->folder/here), недоступна для запису, тож збережено: $this->folder/storage/app/terminal/saved/{$invoice->primaryFile->name}" . PHP_EOL, Artisan::output());
+    }
+
+    /**
      * Test that `--output=-` writes the PDF's bytes to stdout and nothing else, and saves no file.
      *
      * @return void

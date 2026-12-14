@@ -153,7 +153,8 @@ final class Style
      * Wrap running text, made of parts each in its own style, into lines of at most the width at word boundaries,
      * the following lines indented. It never breaks before a number (an amount grouped by spaces and `до 09.11.2026`
      * stay whole), after a dash (`– III кв.`) or at a no-break space (U+00A0, written as a space); it breaks first at a
-     * ` · ` (where what follows, up to the next one, doesn't fit beside it), leaving it out. A word wider than a line
+     * ` · ` (where what follows, up to the next one, doesn't fit beside it), which then starts the next line, as a dash
+     * does, so no separator is lost. A word wider than a line
      * (a file's path) is broken across lines, after a `/` where it has one, else where the line ends: never cut.
      *
      * @param list<array{0: string, 1?: string|null}> $parts Each text and its style: `bold`, `dim`, a colour's role or null.
@@ -247,12 +248,10 @@ final class Style
                     continue;
                 }
 
-                // What follows the separator, up to the next one, goes on the next line where it doesn't fit beside
+                // The separator and what follows it, up to the next one, go on the next line where they don't fit beside
                 if ($used + 1 + $unit['cells'] + 1 + array_sum($segment) + count($segment) - 1 > $room) {
                     $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);
                     [$current, $used] = [[], 0];
-
-                    continue;
                 }
             } elseif ($current !== [] && $used + 1 + $unit['cells'] > $room) {
                 $lines[] = $this->joined($current, $lines === [] ? 0 : $indent);

@@ -14,9 +14,12 @@ export function clientName(client: ClaudeIntegration['last_client']): string {
     }
 }
 
-/** «вчора 22:41»: when something happened, near today. */
+/** «вчора 22:41»: when something happened, near today; a word for the day lowered, a date as its language writes it. */
 export function nearMoment(timestamp: string | null | undefined): string {
-    return `${relativeDay(timestamp).toLocaleLowerCase()} ${kyivTime(timestamp)}`;
+    const day = relativeDay(timestamp);
+    const words = [t('settings.backups.today'), t('settings.backups.yesterday'), t('settings.backups.tomorrow')];
+
+    return `${words.includes(day) ? day.toLocaleLowerCase() : day} ${kyivTime(timestamp)}`;
 }
 
 /** Who turned the integration on or off, and when, or null before anyone did. */

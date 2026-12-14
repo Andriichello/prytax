@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClaudeIntegration, TerminalIntegration } from '@/api/types';
-import { clientName, connectedLine, lastRunLine, probeText, showsTerminal, switchedLine, terminalCommand, writesLine } from '@/utils/integrations';
+import { setLocale } from '@/i18n';
+import { clientName, connectedLine, lastRunLine, nearMoment, probeText, showsTerminal, switchedLine, terminalCommand, writesLine } from '@/utils/integrations';
 
 const integration = (fields: Partial<ClaudeIntegration>): ClaudeIntegration => ({
     kind: 'claude', enabled: false, enabled_at: null, enabled_by: null, disabled_at: null, disabled_by: null,
@@ -15,6 +16,24 @@ describe('clientName', () => {
         expect(clientName({ name: 'claude-code', version: '2.1.316' })).toBe('Claude Code');
         expect(clientName({ name: 'claude-ai', version: '0.9.0' })).toBe('Claude Desktop');
         expect(clientName({ name: 'prytax-starter' })).toBe('prytax-starter');
+    });
+});
+
+describe('nearMoment', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        setLocale('uk');
+    });
+
+    it('lowers a word for the day, and leaves a date as its language writes it', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
+
+        expect(nearMoment('2026-12-13T20:41:00Z')).toBe('вчора 22:41');
+
+        setLocale('en');
+        expect(nearMoment('2026-12-13T20:41:00Z')).toBe('yesterday 22:41');
+        expect(nearMoment('2026-12-05T19:14:00Z')).toMatch(/^5 December 21:14$/);
     });
 });
 

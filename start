@@ -244,11 +244,16 @@ if [ -n "$command" ]; then
             kill -s KILL $pids 2>/dev/null' sh "$run" "$1" </dev/null >/dev/null 2>&1 || true
     }
 
-    # Stop the run, wait for the client a second (it ends with the process it ran), restore the terminal, and exit; a
-    # move of files cut short leaves them in the container's outbox (the app removes it after a day)
+    # Stop the run, wait for the client a second (it ends with the process it ran), remove the run's outbox and resume
+    # state in the container (a hand-over cut short would leave them there until the app's one-day sweep), restore the
+    # terminal, and exit
     finish() {
         trap '' TERM HUP INT
         stop_in_container "$2"
+
+        if [ -n "$saves" ]; then
+            docker compose --env-file "$file" exec -T app rm -rf "$outbox" "$outbox.resume.json" </dev/null >/dev/null 2>&1 || true
+        fi
 
         if [ -n "$client" ]; then
             for _ in 1 2 3 4 5 6 7 8 9 10; do

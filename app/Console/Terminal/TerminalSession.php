@@ -181,7 +181,8 @@ class TerminalSession
      * Get the language an error raised before the session is open is said in (R1, fix 1a): the one asked for, when the
      * app has it; else the language of the integration's acting user, where one can be found (the one `--user` names
      * among the actors, else the actors' only language), while none is on (the terminal's turned off) the user who
-     * would act or turned it off; else the app's (`app.locale`), as the session's own language falls back to.
+     * would act (the one chosen, else the one who turned it on) or turned it off; else the app's (`app.locale`), as the
+     * session's own language falls back to.
      *
      * @param string|null $asked `--locale`, which may not be valid.
      * @param string|null $email `--user`, which may name anyone.
@@ -207,9 +208,9 @@ class TerminalSession
                 ->withoutGlobalScope(Integration::ORGANIZATION_SCOPE)
                 ->where('kind', Integration::TERMINAL)
                 ->whereNull('enabled_at')
-                ->with(['actingUser', 'disabledBy'])
+                ->with(['actingUser', 'enabledBy', 'disabledBy'])
                 ->get()
-                ->map(fn (Integration $integration) => $integration->actingUser ?? $integration->disabledBy)
+                ->map(fn (Integration $integration) => self::actorOf($integration) ?? $integration->disabledBy)
                 ->filter()
                 ->values();
         }

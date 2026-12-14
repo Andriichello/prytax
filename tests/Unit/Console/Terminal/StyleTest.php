@@ -51,4 +51,20 @@ class StyleTest extends TestCase
         $this->assertStringStartsWith("\e[1mIII кв.", $lines[0]);
         $this->assertStringEndsWith(" \e[2m· 01.07.2026\e[22m", $lines[1]);
     }
+
+    /**
+     * Test that a word wider than a line (a file's path) is broken across lines after its `/`, where it has one, else
+     * where the line ends; beside the words before it, and never cut.
+     *
+     * @return void
+     */
+    public function testBreaksAWordWiderThanALineAtItsSlashes(): void
+    {
+        $path = '/home/olena/Documents/Invoices/2026/Kovalenko_Olena_Invoice_2026_11_BL-2026-11-30-14.pdf';
+        $lines = Style::plain()->flow([["Збережено: $path"]], 30, 0);
+
+        $this->assertSame(['Збережено: /home/olena/', 'Documents/Invoices/2026/', 'Kovalenko_Olena_Invoice_2026_1', '1_BL-2026-11-30-14.pdf'], $lines);
+        $this->assertSame("Збережено: $path", $lines[0] . implode('', array_slice($lines, 1)));
+        $this->assertLessThanOrEqual(30, max(array_map(Cells::width(...), $lines)));
+    }
 }

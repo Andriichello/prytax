@@ -259,6 +259,34 @@ class TerminalTaxesTest extends TestCase
     }
 
     /**
+     * Test that `P` says what it leaves out (a sent payment: how many, its sum, confirmed with `p` on its line) before,
+     * and what is still to pay for the quarter, as its declaration says, after.
+     *
+     * @return void
+     */
+    public function testPaysEveryUnpaidLineSayingWhatItLeavesOutAndWhatIsLeft(): void
+    {
+        $this->record(['tax_type' => 'military_levy', 'allocation' => 'payment', 'payment_id' => $this->receipt->id, 'status' => 'sent', 'paid_at' => '2026-11-18']);
+        $question = '';
+        $app = $this->app();
+        $this->feed($app, $this->toQuarter(), function (TerminalApp $app) use (&$question) {
+            $app->handle('P');
+            $question = $this->footer($app);
+
+            return [Key::ENTER];
+        });
+        $done = str_replace("\u{202F}", ' ', preg_replace('/\s+/u', ' ', Cells::strip($this->output->fetch())));
+
+        $this->assertSame(4, TaxPayment::query()->withoutGlobalScopes()->where('status', 'paid')->count());
+        $this->assertStringContainsString('(4): ЄП 2 050.00, ЄСВ', $question);
+        $this->assertStringContainsString('Надіслані платежі не входять (1: ВЗ 410.00): кожен підтверджують клавішею p на його рядку. Дата сплати:', $question);
+        Artisan::call('prytax:declaration', ['period' => '2026Q3', '--json' => true]);
+        $toPay = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR)['to_pay'];
+        $this->assertStringContainsString('Сплачено рядків: 4', $done);
+        $this->assertStringContainsString('До сплати за III кв. 2026 лишається ' . number_format((float) $toPay, 2, '.', ' '), $done);
+    }
+
+    /**
      * Test that `P` stops at the first refusal (a line paid elsewhere meanwhile), says how many were recorded and
      * which was refused with the API's message, and reads the quarter again.
      *
@@ -282,9 +310,10 @@ class TerminalTaxesTest extends TestCase
     }
 
     /**
-     * Test that `D` asks the declaration submitted, saying the quarter locks, and stores what the API's PATCH stores:
-     * submitted on the date, locked; the quarter read again says «подана 05.12.2026», `D` is left out, and pressing it
-     * says a submitted declaration isn't taken back.
+     * Test that `D` asks the declaration submitted, saying the quarter locks and that the mark can't be taken back,
+     * takes only `y` (Enter says so and writes nothing), and stores what the API's PATCH stores: submitted on the
+     * date, locked; the quarter read again says «подана 05.12.2026», `D` is left out, and pressing it says a submitted
+     * declaration isn't taken back.
      *
      * @return void
      */
@@ -293,12 +322,18 @@ class TerminalTaxesTest extends TestCase
         $period = $this->inProfile($this->profile, fn () => app(DeadlineScheduler::class)->ensure($this->profile, 2026, 3));
         $web = $this->asTheWebApp(fn () => $this->patchJson($this->profilePath($this->profile, "tax-periods/{$period->id}"), ['declaration_status' => 'submitted', 'declaration_submitted_at' => '2026-12-05'])->assertOk(), 'tax_periods', $period->id);
         $question = '';
+        $afterEnter = '';
         $app = $this->app();
-        $this->feed($app, $this->toQuarter(), function (TerminalApp $app) use (&$question) {
+        $this->feed($app, $this->toQuarter(), function (TerminalApp $app) use (&$question, &$afterEnter, $period) {
             $app->handle('D');
             $question = $this->footer($app);
+            // Enter doesn't do it: it can't be taken back, so only `y` does
+            $app->handle(Key::ENTER);
+            $afterEnter = $this->footer($app);
+            $this->assertSame('none', TaxPeriod::query()->withoutGlobalScopes()->findOrFail($period->id)->declaration_status->value);
+            $this->assertNotNull($app->question);
 
-            return [Key::ENTER, 'D'];
+            return ['y', 'D'];
         });
 
         $this->assertSame($web, $this->rows('tax_periods', $period->id));
@@ -306,11 +341,43 @@ class TerminalTaxesTest extends TestCase
         $this->assertSame(['submitted', '2026-12-05'], [$period->declaration_status->value, $period->declaration_submitted_at->toDateString()]);
         $this->assertNotNull($period->locked_at);
         $this->assertStringContainsString('Декларацію за III кв. 2026 подано? Квартал закриється', $question);
+        $this->assertStringContainsString('позначку потім не зняти', $question);
+        $this->assertStringContainsString('y так  esc ні', $question);
+        $this->assertStringContainsString('Позначку не зняти: підтвердіть клавішею y', $afterEnter);
 
         $frame = str_replace("\u{202F}", ' ', implode("\n", array_map(fn (string $line) => Cells::strip($line), $app->frame())));
         $this->assertStringContainsString('Декларація за III кв. 2026 · подана 05.12.2026', $frame);
         $this->assertStringNotContainsString('D подано', $frame);
         $this->assertStringContainsString('API змінює подану декларацію лише на прийняту або відхилену', preg_replace('/\s+/u', ' ', Cells::strip($this->output->fetch())));
+    }
+
+    /**
+     * Test that a role that may not write the quarter (a viewer as the acting user) is told so, naming the role, by
+     * `P`, `p` and `D`, rather than nothing happening; nothing is written.
+     *
+     * @return void
+     */
+    public function testSaysTheRoleWhereItRefusesAQuartersKey(): void
+    {
+        $viewer = $this->userOf($this->profile->organization, 'viewer');
+        $integration = $this->turnTerminalOn($this->owner, writes: true, actor: $viewer);
+        Prompt::fake([]);
+        $app = new TerminalApp(new SessionSource(new TerminalSession($viewer, $integration)), Prompt::terminal(), $this->output, $this->profile->id, 'auto', false, ['TERM' => 'xterm-256color']);
+        $said = [];
+        $this->feed($app, $this->toQuarter(), function (TerminalApp $app) use (&$said) {
+            foreach (['P', Key::TAB, 'p', 'D'] as $key) {
+                $app->handle($key);
+                $said[$key] = $app->message;
+            }
+
+            return [];
+        });
+
+        $refusal = fn (string $what) => trans('terminal.role.refuses', ['role' => 'перегляд', 'what' => trans("terminal.role.what.$what")]);
+        $this->assertSame($refusal('tax_pay'), $said['P']);
+        $this->assertSame($refusal('tax_pay'), $said['p']);
+        $this->assertSame($refusal('declaration'), $said['D']);
+        $this->assertSame(0, TaxPayment::query()->withoutGlobalScopes()->count());
     }
 
     /**

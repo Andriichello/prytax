@@ -13,8 +13,9 @@ use Tests\TestCase;
  * Class FooterQuestionTest.
  *
  * The full-screen app's question on its footer line: a date typed in the ФОП's date format of the language (and
- * nothing else taken for one), edited with Backspace and Ctrl+U, refused in place with how to type it; yes by Enter or
- * `y`, no by Esc, `n` or Ctrl+C; its line drops the keys' words, then the keys, before the question is cut.
+ * nothing else taken for one), edited with Backspace and Ctrl+U, refused in place with how to type it, or as after
+ * today; yes by Enter or `y` (only `y` where the write can't be taken back), no by Esc, `n` or Ctrl+C; its line drops
+ * the keys' words, then the keys, before the question is cut, and wraps onto more lines where the app gives them.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -70,6 +71,53 @@ class FooterQuestionTest extends TestCase
         }
 
         $this->assertSame(['yes', null], FooterQuestion::confirm('Скасувати інвойс KS-2026-10-15-7?', fn () => null)->handle(Key::ENTER));
+    }
+
+    /**
+     * Test that a date after today is refused in place, saying so, the typing kept; today is taken.
+     *
+     * @return void
+     */
+    public function testRefusesADateAfterToday(): void
+    {
+        App::setLocale('uk');
+        $this->travelTo('2026-12-05 10:00:00');
+        $question = FooterQuestion::date('Записати сплату: ЄП 2 050.00. Дата сплати:', '2026-12-05', fn () => null);
+
+        $question->handle(Key::CTRL_U);
+        array_map($question->handle(...), str_split('06.12.2026'));
+        $this->assertNull($question->handle(Key::ENTER));
+        $this->assertSame('Дата — не пізніше за сьогодні, 05.12.2026:', $question->error);
+        $this->assertSame('06.12.2026', $question->input);
+        $this->assertStringContainsString('! Дата — не пізніше за сьогодні, 05.12.2026: 06.12.2026', Cells::strip($question->line(78, Style::plain())));
+
+        $question->handle(Key::BACKSPACE);
+        $question->handle(Key::BACKSPACE);
+        $question->handle(Key::BACKSPACE);
+        $question->handle(Key::BACKSPACE);
+        array_map($question->handle(...), str_split('2025'));
+        $this->assertSame(['yes', '2025-12-06'], $question->handle(Key::ENTER));
+        $this->assertSame(['yes', '2026-12-05'], FooterQuestion::date('Надіслано:', '2026-12-05', fn () => null)->handle(Key::ENTER));
+    }
+
+    /**
+     * Test that a question of a write that can't be taken back is done only by `y`: Enter says so and asks on, and its
+     * line names `y` for the yes.
+     *
+     * @return void
+     */
+    public function testTakesOnlyYWhereItCantBeTakenBack(): void
+    {
+        App::setLocale('uk');
+        $this->travelTo('2026-12-05 10:00:00');
+        $question = FooterQuestion::date('Декларацію за III кв. 2026 подано? Дата подання:', '2026-12-05', fn () => null, true);
+
+        $this->assertStringContainsString('y так  esc ні', Cells::strip($question->line(100, Style::plain())));
+        $this->assertNull($question->handle(Key::ENTER));
+        $this->assertSame(trans('terminal.app.ask.press_y'), $question->error);
+        $this->assertNull($question->handle("\r"));
+        $this->assertSame(['yes', '2026-12-05'], $question->handle('y'));
+        $this->assertSame(['no', null], $question->handle(Key::ESCAPE));
     }
 
     /**

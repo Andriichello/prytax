@@ -134,6 +134,43 @@ class TerminalPdfTest extends TestCase
     }
 
     /**
+     * Test that the saved file's path, the only place the person learns where it went, is never cut on the footer: at
+     * 60 columns it wraps onto the footer's lines, broken at its `/`; and that where the folder the app runs in can't
+     * be written, the footer says that this is why it is saved elsewhere.
+     *
+     * @return void
+     */
+    public function testSaysTheWholePathAndWhyItSavedElsewhere(): void
+    {
+        $invoice = $this->createFrozenInvoice($this->profile, $this->account)->load('primaryFile');
+        $deep = "$this->folder/here/" . implode('/', array_fill(0, 6, 'a-rather-long-folder-name'));
+        mkdir($deep, 0777, true);
+        $app = $this->app(new TerminalFiles([], $deep, "$this->folder/storage"));
+        $app->size = [60, 15];
+        $app->notice = trans('terminal.pdf.saved', ['path' => "$deep/{$invoice->primaryFile->name}"]);
+        $frame = array_map(fn (string $line) => Cells::strip($line), $app->frame());
+        $footer = implode('', array_map(fn (string $line) => trim(ltrim(trim($line), '●')), array_slice($frame, -8)));
+
+        $this->assertCount(15, $frame);
+        $this->assertStringContainsString("Збережено:$deep/{$invoice->primaryFile->name}", str_replace(' ', '', $footer));
+        $this->assertStringNotContainsString('…', implode("\n", $frame));
+
+        if (function_exists('posix_getuid') && posix_getuid() === 0) {
+            $this->markTestIncomplete('Root writes into any folder: the fallback is not checked.');
+        }
+
+        chmod("$this->folder/here", 0555);
+
+        try {
+            $footer = $this->footerAfter(['2', Key::ENTER, 'd'], $this->files([]), writes: false);
+        } finally {
+            chmod("$this->folder/here", 0777);
+        }
+
+        $this->assertStringContainsString("Тека, з якої запущено ($this->folder/here), недоступна для запису, тож збережено: $this->folder/storage/saved/", $footer);
+    }
+
+    /**
      * Test that, with the launcher's handover, `d` writes the PDF and the app's place into the run's outbox, restores
      * the terminal and ends with exit code 75; and that `--resume` then opens the same invoice of the same ФОП, says
      * on the footer what the launcher saved, and deletes the state.

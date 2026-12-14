@@ -123,7 +123,7 @@ class TerminalWritesTest extends TestCase
         $this->assertMatchesRegularExpression('/Сплатити до\s+14\.12\.2026/u', $form);
         $this->assertMatchesRegularExpression('/Рахунок\s+Wise USD/u', $form);
         $this->assertSame([TerminalApp::Invoices, $invoice->id], [$app->screen, $app->invoice]);
-        $this->assertStringContainsString('Створено чернетку наст. ', Cells::strip($this->output->fetch()));
+        $this->assertStringContainsString('Створено: чернетка, наступний номер ', Cells::strip($this->output->fetch()));
     }
 
     /**
@@ -141,7 +141,7 @@ class TerminalWritesTest extends TestCase
 
         $this->assertSame(InvoiceStatus::Ready, $draft->status);
         $this->assertNotNull($draft->number);
-        $this->assertStringContainsString('? Заморозити чернетку наст. ' . $draft->number . '?  enter так  esc ні', $output);
+        $this->assertStringContainsString('? Заморозити чернетку, наступний номер ' . $draft->number . '?  enter так  esc ні', $output);
         $this->assertStringContainsString('Заморожено: ' . $draft->number . '.', $output);
         $this->assertAuditedByTheTerminal($draft, 'updated');
         $this->assertSame('ready', $app->invoiceDetails[$draft->id]['status']);
@@ -186,32 +186,46 @@ class TerminalWritesTest extends TestCase
         // Deleted as the API's DELETE deletes a draft: softly
         $this->assertSoftDeleted('invoices', ['id' => $draft->id]);
         $this->assertSame(TerminalApp::Invoices, $app->screen);
-        $this->assertStringContainsString('Видалено чернетку наст. ', Cells::strip($this->output->fetch()));
+        $this->assertStringContainsString('Видалено: чернетка, наступний номер ', Cells::strip($this->output->fetch()));
     }
 
     /**
-     * Test that the keys an invoice's status doesn't allow neither show nor answer, and that a refusal of the API (a
-     * cancel of an invoice with receipts) is one line on the footer, the tables as they were.
+     * Test that the keys an invoice's status doesn't allow neither show nor answer: cancel neither, while money of its
+     * receipts is kept, which the API always refuses (`InvoiceLifecycle::cancel`); and that a refusal of the API (a
+     * cancel of an invoice whose receipt came after it was read) is one line on the footer, the tables as they were.
      *
      * @return void
      */
     public function testAnswersOnlyTheStatussKeysAndSaysARefusal(): void
     {
         $invoice = $this->createFrozenInvoice($this->profile, $this->account);
-        $this->cacheRates(['USD' => ['2026-10-05' => '41.3478']]);
+        $this->cacheRates(['USD' => ['2026-10-05' => '41.3478', '2026-12-05' => '42.1234']]);
         $this->recordReceipt($this->profile, $invoice, $this->account, ['amount' => '100.00']);
         $before = $this->tables();
-        $app = $this->runApp(['2', Key::ENTER, 'z', Key::BACKSPACE, 'x', Key::ENTER, 'q']);
+        $app = $this->runApp(['2', Key::ENTER, 'z', Key::BACKSPACE, 'x', 'q']);
         $output = Cells::strip($this->output->fetch());
 
-        $this->assertStringContainsString('s надіслано  p надходження  x скасувати', $output);
+        $this->assertStringContainsString('s надіслано  p надходження', $output);
+        $this->assertStringNotContainsString('скасувати', $output);
         $this->assertStringNotContainsString('заморозити', $output);
         $this->assertStringNotContainsString('у чернетки', $output);
         $this->assertStringNotContainsString('Видалити', $output);
-        $this->assertMatchesRegularExpression('/! Не зроблено: .*100\.00 USD/u', $output);
+        $this->assertStringNotContainsString('Скасувати', $output);
+        $this->assertNull($app->question);
         $this->assertSame($before, $this->tables());
         $this->assertSame(InvoiceStatus::Ready, $invoice->refresh()->status);
         $this->assertSame(TerminalApp::Invoice, $app->screen);
+
+        // Read without receipts, then one recorded meanwhile: the API's refusal is one line on the footer
+        $other = $this->createFrozenInvoice($this->profile, $this->account, ['period_start' => '2026-11-01', 'period_end' => '2026-11-30']);
+        $footer = $this->footerAfter(['2', Key::ENTER, function () use ($other) {
+            $this->recordReceipt($this->profile, $other, $this->account, ['amount' => '100.00', 'received_at' => '2026-12-05']);
+
+            return 'x';
+        }, Key::ENTER]);
+
+        $this->assertMatchesRegularExpression('/^! Не зроблено: .*100\.00 USD/u', $footer);
+        $this->assertSame(InvoiceStatus::Ready, $other->refresh()->status);
     }
 
     /**
@@ -301,6 +315,50 @@ class TerminalWritesTest extends TestCase
     }
 
     /**
+     * Test that a key the invoice's status allows but the role doesn't (a viewer as the acting user) says so, naming
+     * the role, as `n`, `p` and `+` do, rather than doing nothing; nothing is written.
+     *
+     * @return void
+     */
+    public function testSaysTheRoleWhereItRefusesAnInvoicesKey(): void
+    {
+        $this->createDraft();
+        $ready = $this->createFrozenInvoice($this->profile, $this->account, ['period_start' => '2026-10-01', 'period_end' => '2026-10-31']);
+        $viewer = $this->userOf($this->profile->organization, 'viewer');
+        $integration = $this->turnTerminalOn($this->owner, writes: true, actor: $viewer);
+        $before = $this->tables();
+        $refusal = fn (string $what) => '! ' . trans('terminal.role.refuses', ['role' => 'перегляд', 'what' => trans("terminal.role.what.$what")]);
+        $footer = function (array $keys) use ($viewer, $integration): string {
+            Prompt::fake([]);
+            $app = new TerminalApp(new SessionSource(new TerminalSession($viewer, $integration)), Prompt::terminal(), $this->output, $this->profile->id, 'auto', false, ['TERM' => 'xterm-256color']);
+            $footer = '';
+
+            foreach ($keys as $key) {
+                Prompt::terminal()->shouldReceive('read')->once()->andReturn($key);
+            }
+
+            Prompt::terminal()->shouldReceive('read')->once()->andReturnUsing(function () use ($app, &$footer) {
+                $footer = $this->footerOf($app);
+
+                return 'q';
+            });
+            $app->run();
+
+            return $footer;
+        };
+
+        // The draft is first in the list: z and Backspace; then the ready one: s, x, p
+        $this->assertSame($refusal('change_invoice'), $footer(['2', Key::ENTER, 'z']));
+        $this->assertSame($refusal('change_invoice'), $footer(['2', Key::ENTER, Key::BACKSPACE]));
+        $this->assertSame($refusal('change_invoice'), $footer(['2', Key::DOWN, Key::ENTER, 's']));
+        $this->assertSame($refusal('change_invoice'), $footer(['2', Key::DOWN, Key::ENTER, 'x']));
+        $this->assertSame($refusal('receipt'), $footer(['2', Key::DOWN, Key::ENTER, 'p']));
+        $this->assertSame($refusal('create_invoice'), $footer(['2', 'n']));
+        $this->assertSame($before, $this->tables());
+        $this->assertSame(InvoiceStatus::Ready, $ready->refresh()->status);
+    }
+
+    /**
      * Test that a 422 of the API puts its message under the field it belongs to and asks the form again with what was
      * typed; the draft is made with what is typed then.
      *
@@ -319,7 +377,8 @@ class TerminalWritesTest extends TestCase
 
     /**
      * Test that a long list of clients is searched by what is typed, and that a client whose charge types the web app's
-     * form would put on the line is refused with "make it in the web app", on the footer, nothing written.
+     * form would put on the line is refused with "make it in the web app" as soon as it is chosen (the month not asked),
+     * on the footer, nothing written.
      *
      * @return void
      */
@@ -332,9 +391,11 @@ class TerminalWritesTest extends TestCase
         [$nordwave] = $this->createClientWithContract($this->profile, ['name' => 'Nordwave GmbH', 'abbreviation' => 'NW']);
         $this->inProfile($this->profile, fn () => $nordwave->chargeTypes()->create(['name' => 'Billable', 'profile_id' => $this->profile->id]));
         $before = $this->tables();
-        $footer = $this->footerAfter(['2', 'n', 'n', 'o', 'r', 'd', Key::DOWN, Key::ENTER, Key::ENTER]);
+        $footer = $this->footerAfter(['2', 'n', 'n', 'o', 'r', 'd', Key::DOWN, Key::ENTER]);
 
         $this->assertStringContainsString('почніть вводити назву', Prompt::strippedContent());
+        // Refused as soon as it is chosen: the month isn't asked
+        $this->assertStringNotContainsString('Місяць', Prompt::strippedContent());
         $this->assertSame('! ' . trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.charge_types')])]), $footer);
         $this->assertSame($before, $this->tables());
     }

@@ -544,7 +544,7 @@ class ScreensTest extends TestCase
         $this->assertMatchesRegularExpression('/Enter  y\s+так, зробити/u', $lines);
         $this->assertMatchesRegularExpression('/Tab  Shift\+Tab\s+вибрати рядок податку/u', $lines);
         $this->assertMatchesRegularExpression('/P\s+усі несплачені рядки кварталу сплачено, після підсумку/u', $lines);
-        $this->assertMatchesRegularExpression('/D\s+декларацію подано, з датою; квартал закривається/u', $lines);
+        $this->assertMatchesRegularExpression('/D\s+декларацію подано, з датою, лише клавішею y: квартал закривається, позначку не зняти/u', $lines);
         // Since the invoices' writes the help is taller than 120×40: it scrolls, and says so on its footer
         $this->assertStringContainsString('гортати', $top[39]);
         $app->handle(Key::HOME[0]);

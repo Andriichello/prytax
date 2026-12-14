@@ -106,7 +106,8 @@ class InvoicesDataTest extends TestCase
         $this->assertSame($open->fresh()->primaryFile->name, $byId[$open->id]['file_name']);
         $this->assertTrue($byId[$open->id]['has_file']);
         $this->assertFalse($byId[$draft->id]['has_file']);
-        $this->assertStringEndsWith('.pdf', (string) $byId[$draft->id]['file_name']);
+        // A draft has no file
+        $this->assertNull($byId[$draft->id]['file_name']);
 
         // Paid in part, past its due date: overdue since it, with what is left; a paid one owes nothing
         $this->assertSame('1000.00', $byId[$open->id]['received']);
@@ -171,7 +172,9 @@ class InvoicesDataTest extends TestCase
             'uah_amount' => $api['payments'][0]['uah_amount'],
         ]], $invoice['receipts']);
         $this->assertFalse($invoice['can_unfreeze']);
-        $this->assertSame(['send', 'receipt', 'pdf', 'cancel'], $invoice['actions']);
+        // Money of its receipts is kept: the API refuses to cancel it, so cancel isn't offered
+        $this->assertSame(['send', 'receipt', 'pdf'], $invoice['actions']);
+        $this->actingAs($owner)->postJson($this->profilePath($this->profile, "invoices/$open->id/cancel"))->assertStatus(409);
     }
 
     /**
@@ -193,6 +196,11 @@ class InvoicesDataTest extends TestCase
         $this->assertSame(['unfreeze', 'send', 'receipt', 'pdf', 'cancel'], $actions($owner, $ready));
         $this->assertSame(['pdf'], $actions($owner, $paid));
         $this->assertSame(['pdf'], $actions($viewer, $ready));
+
+        // What the status allows whatever the role, so that a key the role refuses says so
+        $statusActions = fn (User $user, Invoice $invoice) => (new TerminalSession($user, $integration))->read($this->profile, fn (Profile $profile) => app(InvoiceData::class)->make($profile, $invoice->id))['status_actions'];
+        $this->assertSame(['unfreeze', 'send', 'receipt', 'cancel'], array_values(array_intersect(InvoiceData::ACTIONS, $statusActions($viewer, $ready))));
+        $this->assertSame(['freeze', 'delete'], array_values(array_intersect(InvoiceData::ACTIONS, $statusActions($viewer, $draft))));
 
         $other = $this->createProfile($this->profile->organization);
         $this->expectException(TerminalException::class);

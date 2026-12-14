@@ -100,8 +100,11 @@ class TerminalFilesTest extends TestCase
             $this->markTestIncomplete('Root writes into any folder: the fallback is not checked.');
         }
 
+        $this->assertNull($files->fellBack);
         chmod("$this->folder/here", 0555);
         $this->assertSame("$this->folder/storage/saved/Invoice 7.pdf", $files->save('Invoice 7.pdf', '%PDF-3'));
+        // Saved elsewhere because the folder can't be written: which folder, so that the message says why
+        $this->assertSame("$this->folder/here", $files->fellBack);
     }
 
     /**

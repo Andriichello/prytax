@@ -147,13 +147,21 @@ class NothingCutTest extends TestCase
             ];
 
             foreach ($said as $what => $question) {
-                $app->question = FooterQuestion::date($question, '2026-12-05', fn () => null);
+                // The declaration submitted can't be taken back: only `y` does it, and Enter says so
+                $app->question = FooterQuestion::date($question, '2026-12-05', fn () => null, $what === 'file');
                 $frames["$name, $what"] = $app->frame();
+
+                if ($what === 'file') {
+                    $app->question->handle(Key::ENTER);
+                    $frames["$name, $what, enter"] = $app->frame();
+                }
+
                 $app->question = null;
             }
 
             foreach ([
-                'paid all' => trans('terminal.taxes.paid_all', ['count' => count($unpaid), 'totals' => QuarterTaxes::totals($unpaid, $text), 'date' => '05.12.2026']),
+                'paid all' => trans('terminal.taxes.paid_all', ['count' => count($unpaid), 'totals' => QuarterTaxes::totals($unpaid, $text), 'date' => '05.12.2026']) . ' ' . QuarterTaxes::stillToPay($last, $text),
+                'role' => TerminalText::roleRefuses('declaration', 'accountant'),
                 'paid some' => trans('terminal.taxes.paid_some', ['done' => 3, 'count' => count($unpaid), 'line' => QuarterTaxes::describe($unpaid[1], $text, $app->style), 'message' => trans('This tax of the receipt is paid already: change that payment instead.')]),
                 'not fileable' => trans('terminal.taxes.cant_clear', ['quarter' => $text->quarter(3, 2026), 'status' => trans('terminal.declaration.status.submitted')]),
                 'foreign' => trans('terminal.taxes.foreign_account', ['account' => 'Monobank ФОП USD', 'currency' => 'USD']),
@@ -202,7 +210,15 @@ class NothingCutTest extends TestCase
             $app->handle('s');
             array_map($app->handle(...), [Key::CTRL_U, ...str_split('32.13.2026'), Key::ENTER]);
             $frames["invoice $invoice, a date refused"] = $app->frame();
+            array_map($app->handle(...), [Key::CTRL_U, ...str_split('06.12.2099'), Key::ENTER]);
+            $frames["invoice $invoice, a date after today refused"] = $app->frame();
             $app->question = null;
+            $app->message = TerminalText::roleRefuses('change_invoice', 'accountant');
+            $frames["invoice $invoice, the role refuses"] = $app->frame();
+            $app->message = null;
+            $app->notice = trans('terminal.pdf.saved_fallback', ['folder' => '/home/olena/Documents/Invoices/Brightline Labs LLC/2026', 'path' => '/srv/prytax/storage/app/terminal/saved/Kovalenko_Olena_Invoice_2026_10_LS-2026-10-15-11.pdf']);
+            $frames["invoice $invoice, saved elsewhere"] = $app->frame();
+            $app->notice = null;
             $app->message = trans('terminal.app.refused', ['message' => trans('The invoice has :amount :currency of receipts: move them to the invoice, which replaces it, before cancelling it.', ['amount' => '12500.00', 'currency' => 'USD'])]);
             $frames["invoice $invoice, a refusal of the API"] = $app->frame();
             $app->message = trans('terminal.app.refused', ['message' => trans('terminal.new_invoice.web_only', ['reason' => trans('terminal.new_invoice.reasons.charge_types')])]);

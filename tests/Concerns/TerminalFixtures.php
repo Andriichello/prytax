@@ -301,7 +301,8 @@ trait TerminalFixtures
                     ['description' => 'Licence of the software', 'quantity' => '1.00', 'unit' => 'fixed', 'unit_price' => '100.00', 'amount' => '100.00'],
                     ['description' => 'Cloud servers', 'quantity' => '3.00', 'unit' => 'item', 'unit_price' => '12.50', 'amount' => '37.50'],
                 ],
-                'file_name' => $source === 'external' && $number === null ? null : 'Kovalenko_Olena_Invoice_' . str_replace('-', '_', substr($issued, 0, 7)) . '_' . ($number ?? 'draft') . '.pdf',
+                // A draft has no file (InvoicesData)
+                'file_name' => $status === 'draft' || ($source === 'external' && $number === null) ? null : 'Kovalenko_Olena_Invoice_' . str_replace('-', '_', substr($issued, 0, 7)) . '_' . $number . '.pdf',
                 'has_file' => $status !== 'draft',
             ];
         }

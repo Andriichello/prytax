@@ -7,6 +7,7 @@ use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
+use PryTax\Console\Terminal\InvoiceScreen;
 use PryTax\Console\Terminal\InvoiceText;
 use PryTax\Console\Terminal\TerminalApp;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -260,8 +261,25 @@ class InvoiceScreensTest extends TestCase
         $this->assertStringNotContainsString('Далі нижче', $all);
         $this->assertStringNotContainsString('гортати', $lines[39]);
 
+        // The items' amounts and the totals stand in one column, the body as wide as it reads well (not the window)
+        $end = fn (string $pattern) => (function () use ($lines, $pattern) {
+            foreach ($lines as $line) {
+                if (preg_match($pattern, $line, $match, PREG_OFFSET_CAPTURE)) {
+                    return mb_strwidth(substr($line, 0, $match[1][1] + strlen($match[1][0])));
+                }
+            }
+
+            $this->fail("No line matches $pattern.");
+        })();
+        $this->assertSame($end('/Разом\s+(17.600\.00)/u'), $end('/× 45\.00\s+(3.892\.50)/u'));
+        $this->assertSame($end('/Разом\s+(17.600\.00)/u'), $end('/Залишок\s+(10.000\.00)/u'));
+        $this->assertLessThanOrEqual(1 + InvoiceScreen::WIDTH, $end('/Разом\s+17.600\.00( EUR)/u'));
+
         $app->invoice = 100;
-        $this->assertSame('наст. BL-2026-11-30-14 · ● чернетка', trim($this->text($app->frame())[2]));
+        $draft = $this->text($app->frame());
+        // A title writes a draft's preview number out; a draft has no file
+        $this->assertSame('чернетка, наступний номер BL-2026-11-30-14 · ● чернетка', trim($draft[2]));
+        $this->assertStringNotContainsString('Файл', implode("\n", $draft));
     }
 
     /**

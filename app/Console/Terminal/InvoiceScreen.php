@@ -13,13 +13,22 @@ use PryTax\Helpers\Decimal;
  * (the items' sum and the adjustment where there is one, the total, what was received, what is left while it is
  * open); and the receipts against it (and their refunds). Where it is taller than the window, the whole body scrolls
  * as one, its last line saying it goes on below. Nothing is cut but the client's name: the running text wraps, the
- * receipts give up the NBU rate where they don't fit, and a long file name is broken.
+ * receipts give up the NBU rate where they don't fit, and a long file name is broken. The items' amounts and the
+ * totals stand in one column, their numbers ending at the body's right edge (an item's amount, which has no currency,
+ * is followed by the room of one); the body is at most `WIDTH` wide, so a wide window doesn't stretch it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
  */
 final class InvoiceScreen
 {
+    /**
+     * The widest the body is drawn, in cells: on a wider window it keeps this width instead of stretching.
+     *
+     * @var int
+     */
+    public const int WIDTH = 72;
+
     /**
      * The first line shown, after the body is drawn (kept in range).
      *
@@ -72,6 +81,7 @@ final class InvoiceScreen
      */
     public function lines(int $width, int $height): array
     {
+        $width = min($width, self::WIDTH);
         $body = [
             ...$this->heading($width),
             '',
@@ -213,6 +223,8 @@ final class InvoiceScreen
         }
 
         $amountWidth = max(array_map(fn (array $item) => Cells::width($this->text->text->money($item['amount'])), $this->invoice['items']));
+        // The room of the totals' currency after the amount, so that the numbers stand in the totals' column
+        $currency = str_repeat(' ', Cells::width(' ' . $this->invoice['currency']));
 
         foreach ($this->invoice['items'] as $index => $item) {
             $number = ($index + 1) . '. ';
@@ -223,7 +235,7 @@ final class InvoiceScreen
                 $lines[] = ($line === 0 ? $number : str_repeat(' ', $indent)) . $text;
             }
 
-            $amount = Cells::pad($this->text->text->money($item['amount']), $amountWidth, true);
+            $amount = Cells::pad($this->text->text->money($item['amount']), $amountWidth, true) . $currency;
             array_push($lines, ...$this->pair(str_repeat(' ', $indent) . $this->style->dim($this->text->quantity($item)), $amount, $width));
         }
 
@@ -232,7 +244,7 @@ final class InvoiceScreen
 
     /**
      * Get the totals: the items' sum and the adjustment where there is one, the total, what was received, what is
-     * left while it is open; their amounts aligned right in a block no wider than 48 columns.
+     * left while it is open; their amounts aligned right at the body's edge, in the items' amounts' column.
      *
      * @param int $width
      *
@@ -242,7 +254,7 @@ final class InvoiceScreen
     {
         $invoice = $this->invoice;
         $currency = $invoice['currency'];
-        $block = min($width, 48);
+        $block = $width;
         $rows = [];
 
         if (!Decimal::of($invoice['adjustment_amount'])->isZero()) {

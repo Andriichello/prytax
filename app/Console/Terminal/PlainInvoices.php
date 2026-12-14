@@ -35,7 +35,8 @@ final class PlainInvoices
 
             foreach ($year['invoices'] as $invoice) {
                 $rows[] = [
-                    '  ' . $text->fullNumber($invoice),
+                    // A draft's preview number stands as it is: the status says it is a draft
+                    '  ' . $text->number($invoice),
                     $invoice['client']['name'],
                     $text->period($invoice),
                     $text->text->date($invoice['issued_at']),

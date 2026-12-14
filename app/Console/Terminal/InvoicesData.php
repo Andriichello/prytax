@@ -216,7 +216,8 @@ class InvoicesData
             // Overdue since its due date, written as the overview writes a missed deadline («прострочено з 19.11.2026»)
             'overdue_since' => $isOverdue ? $dueAt->toDateString() : null,
             'items' => $invoice->items->map(fn (InvoiceItem $item) => self::itemOf((new InvoiceItemResource($item))->toArray($request)))->values()->all(),
-            'file_name' => $this->fileNameOf($invoice),
+            // A draft has no file (an unfrozen one's old document isn't its own any more)
+            'file_name' => $invoice->status === InvoiceStatus::Draft ? null : $this->fileNameOf($invoice),
             'has_file' => $invoice->primary_file_id !== null,
         ];
     }
@@ -244,8 +245,9 @@ class InvoicesData
     }
 
     /**
-     * Get the file name of the invoice's PDF: its document's, once it has one; else the one its freeze would give a
-     * generated invoice (`InvoiceFileNamer`, the contract's template); null for an uploaded one without its file.
+     * Get the file name of the invoice's PDF: its document's, once it has one; else the one its freeze gave a generated
+     * invoice (`InvoiceFileNamer`, the contract's template); null for an uploaded one without its file. A draft's is
+     * null in the data (`invoiceOf()`): it has no file.
      *
      * @param Invoice $invoice
      *

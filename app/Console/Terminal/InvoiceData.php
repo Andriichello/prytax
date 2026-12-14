@@ -21,8 +21,9 @@ use PryTax\Repositories\InvoiceRepository;
  * period, dates, totals, what is received and left, since when it is overdue, its items, its file name), with its
  * dates of sending, payment and cancellation, the account it is paid to, the receipts against it (and their refunds)
  * oldest first, and the actions its status allows the user, as the API's policy answers them (`freeze`, `unfreeze`
- * while it has no receipts, `send`, `cancel`, `delete` a draft, `pdf` once frozen, `receipt` while something is left
- * to pay), which the screen's keys will follow. It is read as `GET profiles/{profile}/invoices/{id}` reads it, through
+ * while it has no receipts, `send`, `cancel` while no money of its receipts is kept, as `InvoiceLifecycle::cancel`
+ * requires, `delete` a draft, `pdf` once frozen, `receipt` while something is left to pay), which the screen's keys
+ * follow; and the writes its status would allow any role (`status_actions`), so that a key the role refuses says so. It is read as `GET profiles/{profile}/invoices/{id}` reads it, through
  * `InvoiceRepository::builder()` and the resources. Run it inside `TerminalSession::read()`.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -55,7 +56,8 @@ class InvoiceData
      * @return array<string, mixed> As `InvoicesData::invoiceOf`, and `profile`, `today`, `loaded_at`, `sent_at`,
      *                              `paid_at`, `cancelled_at`, `account` (array{id: int, name: string}|null), `receipts`
      *                              (list<array{kind: string, date: string, amount: string, currency: string, nbu_rate: string, uah_amount: string}>),
-     *                              `can_unfreeze` and `actions` (list<string>).
+     *                              `can_unfreeze`, `actions` (list<string>) and `status_actions` (list<string>: the
+     *                              writes the status allows, whatever the role).
      * @throws TerminalException When the ФОП has no such invoice, which the user may see.
      */
     public function make(Profile $profile, int $id, ?CarbonImmutable $today = null): array
@@ -87,6 +89,7 @@ class InvoiceData
             'receipts' => $this->receiptsOf($invoice, $request),
             'can_unfreeze' => $canUnfreeze,
             'actions' => $this->actionsOf($invoice, $data, $canUnfreeze),
+            'status_actions' => $this->statusActionsOf($invoice, $data, $canUnfreeze),
         ];
     }
 
@@ -156,10 +159,36 @@ class InvoiceData
             'receipt' => $data['outstanding'] !== null && Decimal::of($data['outstanding'])->isPositive() && $user->can('create', Payment::class),
             // A frozen invoice's document: its file, or the generated PDF, which the API renders again when missing
             'pdf' => $invoice->status !== InvoiceStatus::Draft && ($invoice->primary_file_id !== null || ($invoice->isGenerated() && $invoice->snapshot !== null)) && $user->can('view', $invoice),
-            'cancel' => $user->can('cancel', $invoice),
+            // The API refuses to cancel an invoice while money of its receipts is kept (`InvoiceLifecycle::cancel`)
+            'cancel' => !$invoice->receivedAmount()->isPositive() && $user->can('cancel', $invoice),
             'delete' => $user->can('delete', $invoice),
         ];
 
         return array_values(array_filter(self::ACTIONS, fn (string $action) => $allowed[$action]));
+    }
+
+    /**
+     * Get the writes the invoice's status allows, whatever the user's role: the policy's rules of the status alone
+     * (`InvoicePolicy`), and the cancel's rule of the receipts kept.
+     *
+     * @param Invoice $invoice
+     * @param array<string, mixed> $data
+     * @param bool $canUnfreeze
+     *
+     * @return list<string>
+     */
+    protected function statusActionsOf(Invoice $invoice, array $data, bool $canUnfreeze): array
+    {
+        $status = $invoice->status;
+        $allowed = [
+            'freeze' => $status === InvoiceStatus::Draft,
+            'unfreeze' => $canUnfreeze && $status === InvoiceStatus::Ready,
+            'send' => $status === InvoiceStatus::Ready,
+            'receipt' => $data['outstanding'] !== null && Decimal::of($data['outstanding'])->isPositive(),
+            'cancel' => in_array($status, [InvoiceStatus::Ready, InvoiceStatus::Sent], true) && !$invoice->receivedAmount()->isPositive(),
+            'delete' => $status === InvoiceStatus::Draft,
+        ];
+
+        return array_values(array_filter(array_keys($allowed), fn (string $action) => $allowed[$action]));
     }
 }

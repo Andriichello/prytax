@@ -166,4 +166,23 @@ final class TerminalText
             $suffix,
         ]));
     }
+
+    /**
+     * Say that the terminal user's role doesn't allow a write, naming the role where it is known: «Роль користувача
+     * термінала (перегляд) не дозволяє створювати інвойси.»
+     *
+     * @param string $what `create_invoice`, `change_invoice`, `receipt`, `tax_pay`, `tax_undo`, `declaration` or `write`.
+     * @param string|null $role The role's name (`owner`, `accountant`, `viewer`), or null.
+     *
+     * @return string
+     */
+    public static function roleRefuses(string $what, ?string $role): string
+    {
+        $named = $role === null ? null : trans("terminal.role.names.$role");
+        $what = trans("terminal.role.what.$what");
+
+        return $named === null || $named === "terminal.role.names.$role"
+            ? trans('terminal.role.refuses_bare', ['what' => $what])
+            : trans('terminal.role.refuses', ['role' => $named, 'what' => $what]);
+    }
 }

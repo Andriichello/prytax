@@ -61,7 +61,9 @@ final class InvoiceText
     }
 
     /**
-     * Write the invoice's number as Інвойси's rows do: a draft's preview as «наст. BL-2026-11-30-14».
+     * Write the invoice's number for a title or a message: a draft's preview written out, «чернетка, наступний номер
+     * BL-2026-11-30-14» ("a draft, next number …"), or «чернетка» where there is no number to preview; else its
+     * number. A table shows `number()` instead, beside the status.
      *
      * @param array{number: string|null, is_preview: bool} $invoice
      *
@@ -69,7 +71,20 @@ final class InvoiceText
      */
     public function fullNumber(array $invoice): string
     {
-        return $invoice['is_preview'] ? trans('terminal.invoices.next', ['number' => $this->number($invoice)]) : $this->number($invoice);
+        return $invoice['is_preview'] ? self::draftNumber($invoice['number']) : $this->number($invoice);
+    }
+
+    /**
+     * Write a draft's preview number for a title or a message: «чернетка, наступний номер BL-2026-11-30-14», or
+     * «чернетка» without one.
+     *
+     * @param string|null $number
+     *
+     * @return string
+     */
+    public static function draftNumber(?string $number): string
+    {
+        return $number === null || $number === '' ? trans('terminal.invoices.draft') : trans('terminal.invoices.next', ['number' => $number]);
     }
 
     /**

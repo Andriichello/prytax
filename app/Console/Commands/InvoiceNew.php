@@ -6,7 +6,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use PryTax\Console\Terminal\ApiAnswer;
-use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\FormCancelled;
 use PryTax\Console\Terminal\FormPrompts;
 use PryTax\Console\Terminal\InvoiceText;
@@ -24,13 +23,20 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * Class InvoiceNew.
  *
- * A ФОП's monthly invoice in one command (R4, design §5): one line from a contract, the hours at its rate for the
- * month (`--hours`), or the amount where it gives none (`--amount`), everything else as the web app's form starts it
- * (`NewInvoice`), created as a draft through the app's own API, and frozen with `--freeze`. The client and contract
+ * A ФОП's monthly invoice in one command (R4, design §5, fix plan 1 session 1b), made in one of two ways
+ * (`NewInvoice`): **as the last one** (`--as-last`, and the default when it is the only way: a client with work
+ * types), the lines of the client's last invoice under the contract, each hour line's hours by `--hours` and each
+ * fixed line's amount by `--amount`, repeated one per line of the kind in the lines' order (`--hours=0` leaves a line
+ * out), and `--description` repeated one per line of any kind in the lines' order (optional; empty keeps a line's
+ * own); or **one line** (the default otherwise), the hours at the contract's rate for the month (one `--hours`), or
+ * the amount where it gives none (one `--amount`). Everything else as the web app's form starts it, created as a
+ * draft through the app's own API, and frozen with `--freeze`. The client and contract
  * are named by id or part of a name (the only one by default), the month by `--period` (the one before this month by
- * default). On a terminal it asks what its options don't give, shows the summary (the number the freeze would give,
- * the total, the due date, the account) and asks before writing (`--yes` doesn't); without one (piped,
- * `--no-interaction`, `--json`) it needs every value the contract needs and `--yes`, and writes nothing without it.
+ * default). On a terminal it asks what its options don't give (the way, where both are possible and no value is
+ * given), shows the summary (every line, the total, the number the freeze would give, the due date, the account) and
+ * asks before writing (`--yes` doesn't); without one (piped, `--no-interaction`, `--json`) it needs every value the
+ * way needs (each line's) and `--yes`, and writes nothing without it; the summary it prints numbers the lines and says
+ * which option gave each one's value (`--hours #2`).
  * `--json` prints the API's answer (its `data`) on one line. A refusal exits 1 with the API's message on stderr; so
  * does a write while the integration doesn't allow changes, and, before anything is read, a role that may not create
  * invoices. A client the terminal can't invoice is refused as soon as it is named (or is the only one), and a month
@@ -44,8 +50,10 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--client= : The client: its id or part of its name; the only one by default}
     {--contract= : The client\'s contract: its id or part of its name; the only one by default}
     {--period= : The month, such as 2026-11; the one before this month by default}
-    {--hours= : The hours, for an hourly contract, such as 86.5}
-    {--amount= : The amount, for a contract without a rate, such as 1200}
+    {--as-last : Repeat the lines of the client\'s last invoice under the contract; the default when it is the only way}
+    {--hours=* : The hours: one line\'s (an hourly contract), or with --as-last one per hour line in the lines\' order (--hours=80 --hours=6.5; 0 leaves a line out)}
+    {--amount=* : The amount: one line\'s (a contract without a rate), or with --as-last one per fixed line in the lines\' order}
+    {--description=* : With --as-last: one per line in the lines\' order (hour and fixed lines alike, as the summary numbers them); empty keeps a line\'s own}
     {--freeze : Freeze the draft too: it gets its number and its PDF}
     {--pdf : Save the frozen invoice\'s PDF too, as prytax:invoice:pdf does; needs --freeze}
     {--yes : Write without asking; needed without a terminal}
@@ -53,7 +61,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--profile= : The ФОП: its id or part of its name; the only (or only active) one by default}
     {--locale= : The language, uk or en; the user\'s by default}
     {--json : The API\'s answer (its data) as JSON, on one line}')]
-#[Description('Create a ФОП\'s monthly invoice from a contract: the hours at its rate, or an amount; frozen with --freeze')]
+#[Description('Create a ФОП\'s monthly invoice: the lines of the client\'s last one (--as-last), or one line of a contract\'s hours or an amount; frozen with --freeze')]
 class InvoiceNew extends TerminalCommand
 {
     /**
@@ -78,21 +86,29 @@ class InvoiceNew extends TerminalCommand
     protected ?CarbonImmutable $month = null;
 
     /**
-     * The quantity of `--hours` or `--amount`, and which of them gave it, or nulls.
+     * The values of `--hours`, `--amount` and `--description`, in their order.
      *
-     * @var array{0: string|null, 1: string|null}
+     * @var array{hours: list<string>, amount: list<string>, descriptions: list<string>}
      */
-    protected array $quantity = [null, null];
+    protected array $values = ['hours' => [], 'amount' => [], 'descriptions' => []];
 
     /**
-     * Refuse a month, hours or an amount, which isn't one, and both hours and an amount.
+     * The plan sent without a terminal, which tells a 422's line its option.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $plan = null;
+
+    /**
+     * Refuse a month, hours or an amount, which isn't one (a line's `0` or nothing leaves it out).
      *
      * @return void
      * @throws TerminalException
      */
     protected function validateOptions(): void
     {
-        [$this->month, $this->quantity] = [null, [null, null]];
+        [$this->month, $this->plan] = [null, null];
+        $this->values = ['hours' => [], 'amount' => [], 'descriptions' => array_map(fn ($value) => (string) $value, (array) $this->option('description'))];
 
         if ($this->option('pdf') && !$this->option('freeze')) {
             throw new TerminalException(trans('terminal.pdf.needs_freeze'));
@@ -103,16 +119,10 @@ class InvoiceNew extends TerminalCommand
             $this->month = NewInvoice::monthOf($period) ?? throw new TerminalException(trans('terminal.errors.month', ['month' => $period]));
         }
 
-        $hours = trim((string) $this->option('hours'));
-        $amount = trim((string) $this->option('amount'));
-
-        if ($hours !== '' && $amount !== '') {
-            throw new TerminalException(trans('terminal.errors.hours_and_amount'));
-        }
-
-        foreach (['hours' => $hours, 'amount' => $amount] as $kind => $value) {
-            if ($value !== '') {
-                $this->quantity = [NewInvoice::quantityOf($value) ?? throw new TerminalException(trans('terminal.errors.quantity', ['value' => $value])), $kind];
+        foreach (['hours', 'amount'] as $kind) {
+            foreach ((array) $this->option($kind) as $value) {
+                $value = trim((string) $value);
+                $this->values[$kind][] = NewInvoice::lineValueOf($value) === false ? throw new TerminalException(trans('terminal.errors.quantity', ['value' => $value])) : $value;
             }
         }
     }
@@ -265,11 +275,11 @@ class InvoiceNew extends TerminalCommand
             $given['month'] = $this->month;
         }
 
-        if ($this->quantity[0] !== null) {
-            [$given['quantity'], $given['kind']] = $this->quantity;
+        if ($this->option('as-last')) {
+            $given['way'] = NewInvoice::AS_LAST;
         }
 
-        return $given;
+        return [...$given, ...$this->values];
     }
 
     /**
@@ -292,16 +302,44 @@ class InvoiceNew extends TerminalCommand
         };
         $new->assertInvoiceable($client);
         $contract = $given['contract'] ?? $new->contract($client, null);
+        $new->assertContract($client, $contract);
+        $ways = $new->ways($client, $contract);
+        $way = match (true) {
+            ($given['way'] ?? null) === NewInvoice::AS_LAST => in_array(NewInvoice::AS_LAST, $ways, true) ? NewInvoice::AS_LAST : throw new TerminalException(trans('terminal.errors.no_template')),
+            count($ways) === 1 => $ways[0],
+            default => NewInvoice::ONE_LINE,
+        };
         $month = $given['month'] ?? NewInvoice::defaultMonth();
         $new->assertMonth($contract, $month);
+
+        if ($way === NewInvoice::AS_LAST) {
+            $template = (array) $new->template($contract);
+            $defaults = $new->defaults($client, $contract, $month, NewInvoice::AS_LAST);
+            $lines = $new->lines($template, $defaults, $month);
+            $values = $new->valuesOf($template, $lines, $given['hours'], $given['amount'])
+                ?? throw new TerminalException(trans('terminal.errors.line_values', ['number' => $template['number'] ?? "#{$template['id']}", 'hours' => count(array_keys(array_column($lines, 'kind'), 'hours')), 'amounts' => count(array_keys(array_column($lines, 'kind'), 'amount'))]));
+            $kept = array_map(fn (string $value) => NewInvoice::lineValueOf($value) ?: null, $values);
+
+            if (array_filter($kept) === []) {
+                throw new TerminalException(trans('terminal.errors.no_lines'));
+            }
+
+            return $this->plan = $new->linesPlan($client, $contract, $month, $defaults, $template, $lines, $kept, $new->descriptionsOf($template, $lines, $given['descriptions']));
+        }
+
+        if ($given['descriptions'] !== []) {
+            throw new TerminalException(trans('terminal.errors.description_one_line'));
+        }
+
         $defaults = $new->defaults($client, $contract, $month);
         $hourly = ($defaults['hourly_rate'] ?? null) !== null;
+        [$quantity, $kind] = NewInvoice::oneValue($given['hours'], $given['amount']);
 
-        if (($given['kind'] ?? null) !== ($hourly ? 'hours' : 'amount')) {
+        if ($kind !== ($hourly ? 'hours' : 'amount')) {
             throw new TerminalException(trans($hourly ? 'terminal.errors.need_hours' : 'terminal.errors.need_amount'));
         }
 
-        return $new->plan($client, $contract, $month, $defaults, $given['quantity']);
+        return $this->plan = $new->plan($client, $contract, $month, $defaults, $quantity);
     }
 
     /**
@@ -314,13 +352,10 @@ class InvoiceNew extends TerminalCommand
      */
     protected function printSummary(NewInvoice $new, array $plan): void
     {
-        $summary = $new->summary($plan);
-        $width = max(array_map(fn (array $row) => Cells::width($row[0]), $summary));
-
         $this->printLines([
             $this->headerOf(OverviewData::profileOf($new->profile), trans('terminal.new_invoice.heading')),
             '',
-            ...array_map(fn (array $row) => '  ' . Cells::pad($row[0], $width) . '  ' . $row[1], $summary),
+            ...NewInvoice::summaryLines($new->summary($plan, options: true), indent: '  '),
             '',
         ]);
     }
@@ -341,8 +376,12 @@ class InvoiceNew extends TerminalCommand
         $lines = [];
 
         foreach ($answer->errors() as $key => $messages) {
-            $field = NewInvoice::fieldOf((string) $key);
-            $option = $field === 'quantity' ? '--' . ($this->quantity[1] ?? 'hours') : (self::OPTIONS[$field] ?? (string) $key);
+            $field = NewInvoice::fieldOf((string) $key, $this->plan);
+            $option = match (true) {
+                $field === 'quantity' => '--' . (($this->plan['hourly'] ?? true) ? 'hours' : 'amount'),
+                str_starts_with((string) $field, 'line.') => $this->optionOfLine((int) substr((string) $field, 5)),
+                default => self::OPTIONS[$field] ?? (string) $key,
+            };
 
             foreach ($messages as $message) {
                 $lines[] = "$option: $message";
@@ -350,5 +389,26 @@ class InvoiceNew extends TerminalCommand
         }
 
         return implode(PHP_EOL, $lines);
+    }
+
+    /**
+     * Get the option that gave a line of the last one its value, as the summary names it (`--hours #2`).
+     *
+     * @param int $index The line's index among the last invoice's lines.
+     *
+     * @return string
+     */
+    protected function optionOfLine(int $index): string
+    {
+        $lines = (array) ($this->plan['lines'] ?? []);
+        $line = array_find($lines, fn (array $line) => $line['index'] === $index);
+
+        if ($line === null) {
+            return '--hours';
+        }
+
+        $nth = count(array_filter($lines, fn (array $other) => $other['kind'] === $line['kind'] && $other['index'] <= $index));
+
+        return "--{$line['kind']} #$nth";
     }
 }

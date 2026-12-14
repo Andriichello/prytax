@@ -29,14 +29,15 @@ final class PlainInvoices
 
         $text = InvoiceText::of($data['profile']);
         $rows = [];
+        $shared = InvoiceText::sharedPreviews(array_merge(...array_map(fn (array $year) => $year['invoices'], $data['years'])));
 
         foreach ($data['years'] as $year) {
             $rows[] = [(string) $year['year']];
 
             foreach ($year['invoices'] as $invoice) {
                 $rows[] = [
-                    // A draft's preview number stands as it is: the status says it is a draft
-                    '  ' . $text->number($invoice),
+                    // A draft's preview number stands as it is, the status saying it is a draft; none where drafts share it
+                    '  ' . $text->number($invoice, $shared),
                     $invoice['client']['name'],
                     $text->period($invoice),
                     $text->text->date($invoice['issued_at']),

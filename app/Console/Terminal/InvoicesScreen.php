@@ -176,6 +176,8 @@ final class InvoicesScreen
         $rows = [];
         $year = null;
         $counts = array_count_values(array_map(fn (array $invoice) => substr($invoice['issued_at'], 0, 4), $this->shown));
+        // A preview two drafts show alike would read as one number twice: those drafts show none
+        $shared = InvoiceText::sharedPreviews($this->shown);
 
         foreach ($this->shown as $index => $invoice) {
             $issued = substr($invoice['issued_at'], 0, 4);
@@ -189,7 +191,7 @@ final class InvoicesScreen
             }
 
             $rows[] = ['type' => 'invoice', 'index' => $index, 'invoice' => $invoice, 'cells' => [
-                'number' => $this->text->number($invoice),
+                'number' => $this->text->number($invoice, $shared),
                 'client' => $invoice['client']['name'],
                 'period' => $this->text->period($invoice),
                 'amount' => $this->text->text->money($invoice['total']),

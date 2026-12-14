@@ -8,7 +8,7 @@ use Carbon\CarbonImmutable;
  * Class InvoiceText.
  *
  * How the terminal writes an invoice (`InvoicesData`, `InvoiceData`), in the current language: its number (or «без
- * номера», a draft's preview as «наст. …» where there is room), its status in words («чернетка», «готовий», «надіслано», «сплачено», «скасовано», or «прострочено з …»
+ * номера», also for a draft whose preview another draft shows too), its status in words («чернетка», «готовий», «надіслано», «сплачено», «скасовано», or «прострочено з …»
  * while it is unpaid past its due date) and the colour of its dot, its period (a whole month as `10.2026`, else its
  * dates), an item's quantity and price, and an amount with its currency.
  *
@@ -49,15 +49,35 @@ final class InvoiceText
     }
 
     /**
-     * Write the invoice's number, or «без номера».
+     * Write the invoice's number, or «без номера»; also for a draft whose preview another draft of the list shows too
+     * (the next number is one, whichever draft is frozen first takes it).
      *
-     * @param array{number: string|null} $invoice
+     * @param array{number: string|null, is_preview?: bool} $invoice
+     * @param list<string> $shared The preview numbers that more than one draft shows (`sharedPreviews()`).
      *
      * @return string
      */
-    public function number(array $invoice): string
+    public function number(array $invoice, array $shared = []): string
     {
+        if (($invoice['is_preview'] ?? false) && in_array($invoice['number'], $shared, true)) {
+            return trans('terminal.invoices.no_number');
+        }
+
         return $invoice['number'] ?? trans('terminal.invoices.no_number');
+    }
+
+    /**
+     * Get the preview numbers that more than one of the invoices shows.
+     *
+     * @param list<array{number: string|null, is_preview: bool}> $invoices
+     *
+     * @return list<string>
+     */
+    public static function sharedPreviews(array $invoices): array
+    {
+        $previews = array_filter(array_map(fn (array $invoice) => $invoice['is_preview'] ? $invoice['number'] : null, $invoices), 'is_string');
+
+        return array_map('strval', array_keys(array_filter(array_count_values($previews), fn (int $count) => $count > 1)));
     }
 
     /**

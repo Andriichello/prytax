@@ -2,9 +2,12 @@
 
 namespace Tests\Feature\Console\Commands;
 
+use Carbon\CarbonImmutable;
 use Core\Models\Organization;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use PryTax\Console\Commands\Terminal;
+use PryTax\Console\Terminal\TerminalApp;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use Tests\Concerns\ActsInProfiles;
@@ -16,7 +19,7 @@ use Tests\TestCase;
  *
  * `prytax:terminal` off a terminal: the overview as JSON on one line and as a plain aligned table in the user's
  * language (or `--locale`), without escape codes; only through its integration, as its user, the run recorded; the
- * ФОП it reads, and the errors, which name them and the option to give.
+ * ФОП it reads, the places `--open` names, and the errors, which name them and the option to give.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Commands
@@ -156,6 +159,36 @@ class TerminalTest extends TestCase
         $this->assertSame(1, Artisan::call('prytax:terminal', ['--user' => $user->email, '--theme' => 'blue', '--locale' => 'en', '--no-interaction' => true]));
         $this->assertStringContainsString('There\'s no theme "blue"', Artisan::output());
         $this->assertSame(0, Artisan::call('prytax:terminal', ['--user' => $user->email, '--theme' => 'dark', '--ascii' => true, '--no-interaction' => true]));
+    }
+
+    /**
+     * Test that `--open` names the places the full-screen app opens on, and a place, which isn't one, is refused with
+     * what there is, before anything is read.
+     *
+     * @return void
+     */
+    public function testNamesThePlaceToOpen(): void
+    {
+        $today = CarbonImmutable::parse('2026-10-05');
+
+        $this->assertSame([], Terminal::placeOf(null, $today));
+        $this->assertSame(['screen' => TerminalApp::Overview], Terminal::placeOf('overview', $today));
+        $this->assertSame(['screen' => TerminalApp::Quarter, 'opened' => [[2026, 3]], 'quarter' => [2026, 3], 'anchor' => null], Terminal::placeOf('quarter:2026Q3', $today));
+        $this->assertSame(['screen' => TerminalApp::Quarter, 'opened' => [[2026, 3]], 'quarter' => [2026, 3], 'anchor' => null], Terminal::placeOf('quarter', $today));
+        $this->assertSame(['screen' => TerminalApp::Invoices], Terminal::placeOf('invoices', $today));
+        $this->assertSame(['screen' => TerminalApp::Invoices, 'filter' => 'unpaid'], Terminal::placeOf('Invoices:Unpaid', $today));
+        $this->assertSame(['screen' => TerminalApp::Invoice, 'seek' => 'BL-2026-10-14-13'], Terminal::placeOf('invoice:BL-2026-10-14-13', $today));
+
+        $profile = $this->createProfile();
+        $user = $this->userOf($profile->organization);
+        $this->turnTerminalOn($user);
+
+        foreach (['quarter:2026Q5', 'invoices:paid', 'invoice:', 'receipts'] as $place) {
+            $this->assertSame(1, Artisan::call('prytax:terminal', ['--open' => $place, '--locale' => 'en', '--no-interaction' => true]), $place);
+            $this->assertStringContainsString("There's no place \"$place\"", Artisan::output());
+        }
+
+        $this->assertSame(0, Artisan::call('prytax:terminal', ['--open' => 'invoices:drafts', '--json' => true]));
     }
 
     /**

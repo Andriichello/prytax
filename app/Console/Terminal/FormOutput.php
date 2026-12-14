@@ -11,8 +11,9 @@ use Symfony\Component\Console\Output\OutputInterface;
  * The output a terminal's form (`FormPrompts::run()`) is written through when the terminal's screens draw without
  * colour or in ASCII, around the output Prompts writes to: without colour, the colour codes of its escape sequences
  * (the foreground's and background's, of 16, 256 or 24-bit colours) are dropped, while bold, dim, italic, underline and
- * reverse stay; in ASCII, Prompts' box and bullet characters (`┌ │ └ ─ ● ○ › ⚠ …`) are replaced one for one by ASCII
- * of the same width, and the rest of the text as the screens' frames are (`Glyphs::asciiOf`: Cyrillic stays). The
+ * reverse stay; in ASCII, Prompts' box and bullet characters (`┌ │ └ ─ ● ○ › ⚠`) are replaced one for one by ASCII
+ * of the same width, the `…` Prompts cuts a long text with by `~` (a `.` would read as the end of the text's own
+ * sentence), and the rest of the text as the screens' frames are (`Glyphs::asciiOf`: Cyrillic stays). The
  * cursor's movements, clearing and everything else pass as they are, so Prompts' layout and redrawing don't change.
  * With colour and Unicode it isn't used at all.
  *
@@ -29,7 +30,7 @@ final class FormOutput extends Output
     public const array ASCII = [
         '─' => '-', '│' => '|', '┃' => '|', '┌' => '+', '┐' => '+', '└' => '+', '┘' => '+', '├' => '+', '┤' => '+',
         '┬' => '+', '┴' => '+', '┼' => '+', '›' => '>', '●' => '*', '○' => 'o', '◼' => '#', '◻' => '.', '⚠' => '!',
-        '✔' => 'v', '✘' => 'x', '▲' => '^', '▼' => 'v', '⌄' => 'v', '█' => '#', '•' => '*',
+        '✔' => 'v', '✘' => 'x', '▲' => '^', '▼' => 'v', '⌄' => 'v', '█' => '#', '•' => '*', '…' => '~',
     ];
 
     /**

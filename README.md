@@ -94,19 +94,37 @@ last run of either starter, too. Commands of its own: `docker compose --env-file
 
 ### The terminal: `./start terminal`
 
-Once `./start` runs your local app, `./start terminal` shows a ФОП's quarters and taxes full-screen in the terminal,
-read-only: a row per year and quarter (income, ЄП, ВЗ, ЄСВ, the status), a side panel with a chart and the
-selection's totals, a quarter's declaration and receipts on Enter. `?` lists the keys, `q` quits. Options:
-`--profile=<id or part of a name>`, `--locale=uk|en`, `--theme=auto|light|dark`, `--ascii`, `--json` (piped, it prints
-a plain table). Without bash (Windows), the same command from PryTax's folder:
+Once `./start` runs your local app, its terminal words work with it from this terminal. They first need the
+terminal's integration: an owner turns it on in PryTax, Settings → Integrations → Terminal, chooses whom it acts as
+and its ФОП, and allows changes there for the words that write (each write shows what it will do and asks first;
+`--yes` skips that in scripts).
+
+- `./start terminal`: full-screen, a ФОП's quarters and taxes (a row per year and quarter, a quarter's declaration and
+  receipts on Enter) on tab `1`, its invoices on tab `2` (a list by filter, an invoice on Enter; `n` a new one, `z`
+  freeze, `s` sent, `x` cancel, `d` its PDF). `?` lists the keys, `q` quits. `--open=invoices:unpaid`,
+  `--open=invoice:<number>` or `--open=quarter:2026Q3` start there; `--profile=<id or part of a name>`,
+  `--locale=uk|en`, `--theme=auto|light|dark`, `--ascii`; piped, it prints a plain table (or `--json`).
+- `./start invoices`, `./start invoice new --client=… --contract=… --hours=… [--freeze] [--pdf]`,
+  `./start invoice pdf <number or id>`, `./start declaration` (and, as they come, `./start receipt add`,
+  `./start tax pay 2026Q3`, `./start declaration filed 2026Q3`): one command each, the rest of the line its options
+  (`--help` lists them). A monthly cron line: `./start invoice new --client=… --contract=… --hours=… --freeze --pdf --yes`.
+
+A PDF (`d`, `invoice pdf`, `invoice new --freeze --pdf`) lands in the folder you ran `./start` from, under the
+invoice's own file name, never over a file there (`name (2).pdf`); `./start` says `Saved: ./<name>`. To save it the
+full-screen app blinks: it hands the file over, and comes back where it was. `./start invoice pdf <number>
+--output=- > file.pdf` writes it to stdout instead.
+
+Without bash (Windows), the same commands from PryTax's folder, such as:
 
 ```
 docker compose --env-file .env.docker.local exec -e TERM -e COLORTERM app php artisan prytax:terminal
 ```
 
-Quit it with `q` there: a signal to `docker` doesn't reach it, and if the window is closed or `docker` killed, the
-terminal ends by itself within about 40 seconds (it waits that long so a slow link isn't taken for a closed window). `./start terminal` stops it on a signal and restores your terminal.
-`docs/specs/builds.md` §8 has the details.
+They lack what `./start` adds: a signal to `docker` doesn't reach the app (quit it with `q`; with the window closed or
+`docker` killed, it ends by itself within about 40 seconds), and a PDF stays in the container (in the folder the
+command runs in when it can write there, else `storage/app/terminal/saved/`, its full path said;
+`exec -T app php artisan prytax:invoice:pdf <number> --output=- > file.pdf` gets it out). `./start` stops the app on a
+signal, restores your terminal and moves the PDFs. `docs/specs/builds.md` §8 has the details.
 
 ### The starter: `./prytax`
 

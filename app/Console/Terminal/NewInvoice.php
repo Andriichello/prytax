@@ -117,7 +117,7 @@ class NewInvoice
      *
      * @param int $client
      *
-     * @return list<array{id: int, name: string, number: string|null, started_at: string|null}>
+     * @return list<array{id: int, name: string, number: string|null, started_at: string|null, ends_at: string|null}>
      */
     public function contracts(int $client): array
     {
@@ -128,7 +128,7 @@ class NewInvoice
             ->orderBy('name')
             ->orderBy('id')
             ->get()
-            ->map(fn (Contract $contract) => ['id' => (int) $contract->id, 'name' => (string) $contract->name, 'number' => $contract->number, 'started_at' => $contract->started_at?->toDateString()])
+            ->map(fn (Contract $contract) => ['id' => (int) $contract->id, 'name' => (string) $contract->name, 'number' => $contract->number, 'started_at' => $contract->started_at?->toDateString(), 'ends_at' => $contract->ends_at?->toDateString()])
             ->all());
     }
 
@@ -273,48 +273,54 @@ class NewInvoice
 
     /**
      * Get the months a new invoice of the contract may be for: from the month the contract starts (any, without a
-     * start) to twelve months ahead of today's.
+     * start) to the month it ends (one that begins after its end date is refused), and never more than twelve months
+     * ahead of today's.
      *
-     * @param array{started_at?: string|null} $contract
+     * @param array{started_at?: string|null, ends_at?: string|null} $contract
      * @param CarbonImmutable|null $today
      *
-     * @return array{0: CarbonImmutable|null, 1: CarbonImmutable} The first and the last month's first days.
+     * @return array{0: CarbonImmutable|null, 1: CarbonImmutable, 2: CarbonImmutable|null} The first month's first day,
+     *                                                                                     the last a year ahead allows, and the last the contract's end allows (null without an end).
      */
     public static function monthsOf(array $contract, ?CarbonImmutable $today = null): array
     {
         $started = $contract['started_at'] ?? null;
+        $ends = $contract['ends_at'] ?? null;
 
         return [
             $started === null ? null : CarbonImmutable::parse($started)->startOfMonth(),
             ($today ?? CarbonImmutable::today())->startOfMonth()->addMonthsNoOverflow(12),
+            $ends === null ? null : CarbonImmutable::parse($ends)->startOfMonth(),
         ];
     }
 
     /**
      * Get why a month can't be a new invoice's of the contract, as the form says it under the field, or null: before
-     * the contract starts, or more than twelve months ahead of today's.
+     * the contract starts, beginning after it ended, or more than twelve months ahead of today's.
      *
-     * @param array{started_at?: string|null} $contract
+     * @param array{started_at?: string|null, ends_at?: string|null} $contract
      * @param CarbonImmutable $month
      *
      * @return string|null
      */
     public function monthError(array $contract, CarbonImmutable $month): ?string
     {
-        [$first, $last] = self::monthsOf($contract);
+        [$first, $last, $ended] = self::monthsOf($contract);
         $month = $month->startOfMonth();
 
         return match (true) {
             $first !== null && $month->lt($first) => trans('terminal.new_invoice.before_contract', ['date' => $this->text()->text->date($contract['started_at']), 'month' => self::monthText($first)]),
+            $ended !== null && $month->gt($ended) => trans('terminal.new_invoice.after_contract', ['date' => $this->text()->text->date($contract['ends_at']), 'month' => self::monthText($ended)]),
             $month->gt($last) => trans('terminal.new_invoice.too_far', ['month' => self::monthText($last)]),
             default => null,
         };
     }
 
     /**
-     * Refuse a month given by an option (`--period`) that can't be a new invoice's of the contract, saying why.
+     * Refuse a month given by an option (`--period`) that can't be a new invoice's of the contract, saying why: as
+     * `monthError()` refuses it.
      *
-     * @param array{started_at?: string|null} $contract
+     * @param array{started_at?: string|null, ends_at?: string|null} $contract
      * @param CarbonImmutable $month
      *
      * @return void
@@ -322,11 +328,15 @@ class NewInvoice
      */
     public function assertMonth(array $contract, CarbonImmutable $month): void
     {
-        [$first, $last] = self::monthsOf($contract);
+        [$first, $last, $ended] = self::monthsOf($contract);
         $month = $month->startOfMonth();
 
         if ($first !== null && $month->lt($first)) {
             throw new TerminalException(trans('terminal.errors.month_before_contract', ['month' => self::monthText($month), 'date' => $this->text()->text->date($contract['started_at'])]));
+        }
+
+        if ($ended !== null && $month->gt($ended)) {
+            throw new TerminalException(trans('terminal.errors.month_after_contract', ['month' => self::monthText($month), 'date' => $this->text()->text->date($contract['ends_at'])]));
         }
 
         if ($month->gt($last)) {
@@ -414,15 +424,56 @@ class NewInvoice
     }
 
     /**
-     * Get the month a new invoice is for by default: the one before today's.
+     * Get the month a new invoice is for by default: repeating the last one (its `template()` given), the month after
+     * the one its period ends in, but never later than today's; else the one before today's.
      *
      * @param CarbonImmutable|null $today
+     * @param array{period_end: string}|null $template The invoice repeated, when it is made as the last one.
      *
-     * @return CarbonImmutable
+     * @return CarbonImmutable The month's first day.
      */
-    public static function defaultMonth(?CarbonImmutable $today = null): CarbonImmutable
+    public static function defaultMonth(?CarbonImmutable $today = null, ?array $template = null): CarbonImmutable
     {
-        return ($today ?? CarbonImmutable::today())->startOfMonth()->subMonthNoOverflow();
+        $current = ($today ?? CarbonImmutable::today())->startOfMonth();
+
+        if ($template === null) {
+            return $current->subMonthNoOverflow();
+        }
+
+        return CarbonImmutable::parse($template['period_end'])->startOfMonth()->addMonthNoOverflow()->min($current);
+    }
+
+    /**
+     * Get the client's invoices under the contract whose period overlaps the month (drafts too; not cancelled, deleted
+     * or virtual records), as the user sees them, by their period: each named by its number, a draft by the number its
+     * freeze would give.
+     *
+     * @param array{id: int} $client
+     * @param array{id: int} $contract
+     * @param CarbonImmutable $month
+     *
+     * @return list<string>
+     */
+    public function overlapping(array $client, array $contract, CarbonImmutable $month): array
+    {
+        return $this->session->read($this->profile, fn () => Invoice::query()
+            ->index(Auth::user())
+            ->documents()
+            ->where('client_id', $client['id'])
+            ->where('contract_id', $contract['id'])
+            ->where('status', '<>', InvoiceStatus::Cancelled->value)
+            ->whereDate('period_start', '<=', $month->endOfMonth()->toDateString())
+            ->whereDate('period_end', '>=', $month->startOfMonth()->toDateString())
+            ->orderBy('period_start')
+            ->orderBy('id')
+            ->get()
+            ->map(function (Invoice $invoice) {
+                [$number, $isPreview] = InvoicesData::numberOf($invoice);
+                $number ??= '#' . $invoice->id;
+
+                return $isPreview ? trans('terminal.new_invoice.overlap_draft', ['number' => $number]) : $number;
+            })
+            ->all());
     }
 
     /**
@@ -555,10 +606,7 @@ class NewInvoice
     public function lines(array $template, array $defaults, CarbonImmutable $month): array
     {
         $number = $template['number'] ?? '#' . $template['id'];
-
-        if (Decimal::of($template['adjustment_amount'])->isZero() === false) {
-            throw $this->webOnly('adjustment', ['number' => $number, 'amount' => $this->text()->money($template['adjustment_amount'], $template['currency']), 'label' => trim((string) $template['adjustment_label']) ?: trans('terminal.dash')]);
-        }
+        $this->assertRepeatable($template);
 
         if ($template['currency'] !== $defaults['currency']) {
             throw $this->webOnly('currency', ['number' => $number, 'template' => $template['currency'], 'currency' => $defaults['currency']]);
@@ -569,25 +617,7 @@ class NewInvoice
 
         foreach (array_values($template['items']) as $index => $item) {
             $line = ['line' => $index + 1];
-
-            if ($item['project_code'] !== null && $item['project_active'] !== true) {
-                throw $this->webOnly($item['project_id'] === null ? 'project_gone' : 'project_inactive', [...$line, 'project' => $item['project_code']]);
-            }
-
-            if ($item['charge_type'] !== null && $item['charge_type_active'] !== true) {
-                throw $this->webOnly($item['charge_type_id'] === null ? 'charge_type_gone' : 'charge_type_inactive', [...$line, 'type' => $item['charge_type']]);
-            }
-
             $hourly = $item['unit'] === ItemUnit::Hour->value;
-
-            if ($item['unit'] === ItemUnit::Item->value) {
-                throw $this->webOnly('pieces', $line);
-            }
-
-            if (!$hourly && !Decimal::of($item['quantity'])->isEqualTo(1)) {
-                throw $this->webOnly('fixed_quantity', [...$line, 'quantity' => $item['quantity']]);
-            }
-
             $rate = !$hourly ? null : ($item['charge_type_id'] === null ? ($defaults['hourly_rate'] ?? null) : ($rates[$item['charge_type_id']] ?? null));
 
             if ($hourly && $rate === null) {
@@ -611,6 +641,46 @@ class NewInvoice
         }
 
         return $lines;
+    }
+
+    /**
+     * Refuse, as soon as the client and contract are chosen (before the month and the lines are asked), a last
+     * invoice the terminal can't repeat faithfully whatever the month: an adjustment on it, a line whose project or
+     * work type is no longer active or gone, a line in pieces, a fixed one of another quantity than one. What only the
+     * month tells (a work type without a rate for it, the contract's currency then) is refused by `lines()`.
+     *
+     * @param array<string, mixed> $template As `template()` gives it.
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    public function assertRepeatable(array $template): void
+    {
+        $number = $template['number'] ?? '#' . $template['id'];
+
+        if (Decimal::of($template['adjustment_amount'])->isZero() === false) {
+            throw $this->webOnly('adjustment', ['number' => $number, 'amount' => $this->text()->money($template['adjustment_amount'], $template['currency']), 'label' => trim((string) $template['adjustment_label']) ?: trans('terminal.dash')]);
+        }
+
+        foreach (array_values($template['items']) as $index => $item) {
+            $line = ['line' => $index + 1];
+
+            if ($item['project_code'] !== null && $item['project_active'] !== true) {
+                throw $this->webOnly($item['project_id'] === null ? 'project_gone' : 'project_inactive', [...$line, 'project' => $item['project_code']]);
+            }
+
+            if ($item['charge_type'] !== null && $item['charge_type_active'] !== true) {
+                throw $this->webOnly($item['charge_type_id'] === null ? 'charge_type_gone' : 'charge_type_inactive', [...$line, 'type' => $item['charge_type']]);
+            }
+
+            if ($item['unit'] === ItemUnit::Item->value) {
+                throw $this->webOnly('pieces', $line);
+            }
+
+            if ($item['unit'] !== ItemUnit::Hour->value && !Decimal::of($item['quantity'])->isEqualTo(1)) {
+                throw $this->webOnly('fixed_quantity', [...$line, 'quantity' => $item['quantity']]);
+            }
+        }
     }
 
     /**
@@ -824,6 +894,7 @@ class NewInvoice
             'number' => $defaults['number_preview'] ?? null,
             'due_at' => $defaults['due_at'] ?? null,
             'account' => $account === null ? null : (string) $account,
+            'overlaps' => $this->overlapping($client, $contract, $month),
             'body' => [
                 'source' => 'generated',
                 'client_id' => $client['id'],
@@ -861,8 +932,9 @@ class NewInvoice
      * Get the plan's summary, a row each: the client and contract, the period; for one line the line, for the lines
      * of the last one which invoice they repeat and every line, numbered (its project and work type, its description,
      * quantity × price and amount, or that it is left out); the total, the number the freeze would give, the due date,
-     * the receiving account; and notes: a month that hasn't ended yet, a description whose month was renamed. A row
-     * with an empty label goes on the row before it.
+     * the receiving account; and notes: the client's invoices under the contract that already cover the month, a month
+     * that hasn't ended yet, a description whose month was renamed. One line shows the description that will stand on
+     * the invoice, its figures under it. A row with an empty label goes on the row before it.
      *
      * @param array<string, mixed> $plan
      * @param bool $options Whether each line says the option that gives its value (`--hours #2`), for the command.
@@ -882,8 +954,10 @@ class NewInvoice
         $notes = [];
 
         if (($plan['way'] ?? self::ONE_LINE) === self::ONE_LINE) {
-            $rows[] = [$label('line'), $plan['hourly']
-                ? $text->quantity(['quantity' => $plan['quantity'], 'unit' => 'hour', 'unit_price' => $plan['unit_price']])
+            // The description that will stand on the invoice, then the line's figures under it
+            $rows[] = [$label('line'), (string) ($plan['body']['items'][0]['description'] ?? '')];
+            $rows[] = ['', $plan['hourly']
+                ? $text->quantity(['quantity' => $plan['quantity'], 'unit' => 'hour', 'unit_price' => $plan['unit_price']]) . ' = ' . $text->money($plan['total'], $plan['currency'])
                 : $text->money($plan['unit_price'], $plan['currency'])];
         } else {
             $rows[] = [$label('as_last'), self::templateName($plan['template'], $text)];
@@ -928,6 +1002,11 @@ class NewInvoice
         // A month that hasn't ended yet is allowed, and said
         if ($month->endOfMonth()->startOfDay()->gte(CarbonImmutable::today())) {
             array_unshift($notes, trans('terminal.new_invoice.not_ended', ['date' => $text->text->date($month->endOfMonth()->toDateString())]));
+        }
+
+        // A month the client already has an invoice for under the contract is allowed, and said first
+        if (($plan['overlaps'] ?? []) !== []) {
+            array_unshift($notes, trans('terminal.new_invoice.overlap', ['month' => self::monthText($month), 'invoices' => implode(', ', $plan['overlaps'])]));
         }
 
         foreach ($notes as $index => $note) {

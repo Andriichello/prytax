@@ -31,16 +31,18 @@ use Symfony\Component\Console\Output\OutputInterface;
  * own); or **one line** (the default otherwise), the hours at the contract's rate for the month (one `--hours`), or
  * the amount where it gives none (one `--amount`). Everything else as the web app's form starts it, created as a
  * draft through the app's own API, and frozen with `--freeze`. The client and contract
- * are named by id or part of a name (the only one by default), the month by `--period` (the one before this month by
- * default). On a terminal it asks what its options don't give (the way, where both are possible and no value is
- * given), shows the summary (every line, the total, the number the freeze would give, the due date, the account) and
+ * are named by id or part of a name (the only one by default), the month by `--period` (as the last one, the month
+ * after the last one's period, never later than this month; else the one before this month, by default). On a terminal it asks what its options don't give (the way, where both are possible and no value is
+ * given), shows the summary (every line, the total, the number the freeze would give, the due date, the account, the client's
+ * invoices that already cover the month) and
  * asks before writing (`--yes` doesn't); without one (piped, `--no-interaction`, `--json`) it needs every value the
  * way needs (each line's) and `--yes`, and writes nothing without it; the summary it prints numbers the lines and says
  * which option gave each one's value (`--hours #2`).
  * `--json` prints the API's answer (its `data`) on one line. A refusal exits 1 with the API's message on stderr; so
  * does a write while the integration doesn't allow changes, and, before anything is read, a role that may not create
- * invoices. A client the terminal can't invoice is refused as soon as it is named (or is the only one), and a month
- * before the contract's start or more than twelve months ahead is refused. `--pdf` (with `--freeze`) saves the frozen invoice's PDF
+ * invoices. A client the terminal can't invoice is refused as soon as it is named (or is the only one), a last invoice
+ * it can't repeat before anything else, and a month before the contract's start, beginning after its end or more than
+ * twelve months ahead is refused. `--pdf` (with `--freeze`) saves the frozen invoice's PDF
  * as `prytax:invoice:pdf` does: into the folder `./start` was run from, under the invoice's own file name.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -49,7 +51,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[Signature('prytax:invoice:new
     {--client= : The client: its id or part of its name; the only one by default}
     {--contract= : The client\'s contract: its id or part of its name; the only one by default}
-    {--period= : The month, such as 2026-11; the one before this month by default}
+    {--period= : The month, such as 2026-11; by default the month after the last invoice\'s period when repeating it (never later than this month), else the one before this month}
     {--as-last : Repeat the lines of the client\'s last invoice under the contract; the default when it is the only way}
     {--hours=* : The hours: one line\'s (an hourly contract), or with --as-last one per hour line in the lines\' order (--hours=80 --hours=6.5; 0 leaves a line out)}
     {--amount=* : The amount: one line\'s (a contract without a rate), or with --as-last one per fixed line in the lines\' order}
@@ -284,7 +286,7 @@ class InvoiceNew extends TerminalCommand
 
     /**
      * Get the plan of the draft without a terminal: every value the contract needs given, or the only client and
-     * contract; the month before this one by default.
+     * contract; the month by default as the form fills it in (`NewInvoice::defaultMonth()`).
      *
      * @param NewInvoice $new
      * @param array<string, mixed> $given
@@ -309,11 +311,17 @@ class InvoiceNew extends TerminalCommand
             count($ways) === 1 => $ways[0],
             default => NewInvoice::ONE_LINE,
         };
-        $month = $given['month'] ?? NewInvoice::defaultMonth();
+        $template = $way === NewInvoice::AS_LAST ? (array) $new->template($contract) : null;
+
+        // A last invoice the terminal can't repeat is refused before anything else
+        if ($template !== null) {
+            $new->assertRepeatable($template);
+        }
+
+        $month = $given['month'] ?? NewInvoice::defaultMonth(template: $template);
         $new->assertMonth($contract, $month);
 
-        if ($way === NewInvoice::AS_LAST) {
-            $template = (array) $new->template($contract);
+        if ($template !== null) {
             $defaults = $new->defaults($client, $contract, $month, NewInvoice::AS_LAST);
             $lines = $new->lines($template, $defaults, $month);
             $values = $new->valuesOf($template, $lines, $given['hours'], $given['amount'])

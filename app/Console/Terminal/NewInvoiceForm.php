@@ -16,11 +16,14 @@ use function Laravel\Prompts\warning;
  * the full-screen app's `n` and by `prytax:invoice:new` on a terminal: the client (a search in a long list, a select in
  * a short one, skipped when there is one; one the terminal can't invoice refused as soon as it is chosen), its contract
  * (skipped when there is one; refused when the client has work types and it has nothing to repeat), the way where both
- * are possible (as the last one first, then one line), the month (the one before today's; from the contract's start to
- * twelve months ahead, refused in place otherwise); then, as the last one, which invoice it repeats with its lines and
- * a question per line (its hours, or its amount with the last one filled in; `0` or nothing leaves it out), or, as one
+ * are possible (as the last one first, then one line; a last one the terminal can't repeat refused at once, before
+ * the month), the month (as the last one, the month after the last one's period, never later than today's; else the
+ * one before today's; from the contract's start to its end and twelve months ahead at most, refused in place
+ * otherwise); then, as the last one, which invoice it repeats with its lines and a question per line (its hours, or
+ * its amount with the last one filled in; only `0` leaves it out, an empty field is refused in place), or, as one
  * line, the hours at the contract's rate for the month or the amount where it gives none; then the summary
- * (`NewInvoice::summary()`: every line, the total, the number the freeze would give, the due date, the account) and the
+ * (`NewInvoice::summary()`: every line, the total, the number the freeze would give, the due date, the account, the
+ * client's invoices that already cover the month) and the
  * question: for the lines create / change the descriptions (each asked filled with the present one, then the summary
  * again) / cancel, for one line yes or no. What the options give is not asked. A 422 of the API puts its messages under
  * the fields they belong to (a line's under its line; the rest above the summary) and asks the form again with what
@@ -142,6 +145,12 @@ final class NewInvoiceForm
         $contract = $this->askContract($client, $typed['contract'] ?? null, $errors['contract'] ?? null);
         $this->invoices->assertContract($client, $contract);
         $way = $this->askWay($client, $contract, $typed['way'] ?? null);
+        $template = $way === NewInvoice::AS_LAST ? (array) $this->invoices->template($contract) : null;
+
+        // A last invoice the terminal can't repeat is refused now, before the month and the lines are asked
+        if ($template !== null) {
+            $this->invoices->assertRepeatable($template);
+        }
 
         if (isset($this->given['month']) && !isset($errors['month'])) {
             $month = $this->given['month'];
@@ -150,7 +159,7 @@ final class NewInvoiceForm
         } else {
             $monthTyped = $this->text(
                 trans('terminal.new_invoice.month', ['format' => trans('terminal.new_invoice.month_format')]),
-                $typed['month'] ?? $this->monthText($this->given['month'] ?? NewInvoice::defaultMonth()),
+                $typed['month'] ?? $this->monthText($this->given['month'] ?? NewInvoice::defaultMonth(template: $template)),
                 fn (string $value) => NewInvoice::monthOf($value) === null
                     ? trans('terminal.new_invoice.bad_month', ['format' => trans('terminal.new_invoice.month_format')])
                     : $this->invoices->monthError($contract, NewInvoice::monthOf($value)),
@@ -234,8 +243,8 @@ final class NewInvoiceForm
     /**
      * Ask the lines of the last invoice: which invoice it repeats and its lines (each numbered, with its project, work
      * type and description, wrapped), then each line's hours (nothing filled in) or amount (the last one filled in),
-     * unless the options give them; `0` or nothing leaves a line out, and at least one is kept. Get the plan and what
-     * was typed.
+     * unless the options give them; `0` leaves a line out (an empty field is refused in place, so a stray Enter never
+     * drops a line), and at least one is kept. Get the plan and what was typed.
      *
      * @param array{id: int, name: string} $client
      * @param array{id: int, name: string} $contract
@@ -277,9 +286,13 @@ final class NewInvoiceForm
                             'currency' => $defaults['currency'],
                         ]),
                         $values[$line['index']] ?? ($hours ? '' : (string) $line['last']),
-                        fn (string $value) => NewInvoice::lineValueOf($value) === false ? trans($hours ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount') : null,
+                        fn (string $value) => match (true) {
+                            trim($value) === '' => trans($hours ? 'terminal.new_invoice.empty_hours' : 'terminal.new_invoice.empty_amount'),
+                            NewInvoice::lineValueOf($value) === false => trans($hours ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount'),
+                            default => null,
+                        },
                         $this->fitted($errors[$field] ?? null),
-                        $hours ? trans('terminal.new_invoice.line_skip') : '',
+                        trans('terminal.new_invoice.line_skip'),
                         required: false,
                     ))->prompt();
                 }

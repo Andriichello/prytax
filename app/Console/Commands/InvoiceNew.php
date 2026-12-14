@@ -14,6 +14,7 @@ use PryTax\Console\Terminal\NewInvoiceForm;
 use PryTax\Console\Terminal\OverviewData;
 use PryTax\Console\Terminal\TerminalCommand;
 use PryTax\Console\Terminal\TerminalException;
+use PryTax\Console\Terminal\TerminalFiles;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Models\Invoice;
 use PryTax\Models\Profile;
@@ -30,7 +31,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * the total, the due date, the account) and asks before writing (`--yes` doesn't); without one (piped,
  * `--no-interaction`, `--json`) it needs every value the contract needs and `--yes`, and writes nothing without it.
  * `--json` prints the API's answer (its `data`) on one line. A refusal exits 1 with the API's message on stderr; so
- * does a write while the integration doesn't allow changes.
+ * does a write while the integration doesn't allow changes. `--pdf` (with `--freeze`) saves the frozen invoice's PDF
+ * as `prytax:invoice:pdf` does: into the folder `./start` was run from, under the invoice's own file name.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Commands
@@ -42,6 +44,7 @@ use Symfony\Component\Console\Output\OutputInterface;
     {--hours= : The hours, for an hourly contract, such as 86.5}
     {--amount= : The amount, for a contract without a rate, such as 1200}
     {--freeze : Freeze the draft too: it gets its number and its PDF}
+    {--pdf : Save the frozen invoice\'s PDF too, as prytax:invoice:pdf does; needs --freeze}
     {--yes : Write without asking; needed without a terminal}
     {--user= : The e-mail of the user to act as; the terminal\'s acting user by default}
     {--profile= : The ФОП: its id or part of its name; the only (or only active) one by default}
@@ -87,6 +90,10 @@ class InvoiceNew extends TerminalCommand
     protected function validateOptions(): void
     {
         [$this->month, $this->quantity] = [null, [null, null]];
+
+        if ($this->option('pdf') && !$this->option('freeze')) {
+            throw new TerminalException(trans('terminal.pdf.needs_freeze'));
+        }
         $period = trim((string) $this->option('period'));
 
         if ($period !== '') {
@@ -194,7 +201,37 @@ class InvoiceNew extends TerminalCommand
             $this->printLines([trans('terminal.new_invoice.frozen', ['number' => $frozen->data()['number'] ?? $number])]);
         }
 
+        if ($this->option('pdf')) {
+            $this->savePdf($new, (array) $frozen->data());
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * Save the frozen invoice's PDF, as `prytax:invoice:pdf` does; a refusal says the invoice is frozen all the same.
+     *
+     * @param NewInvoice $new
+     * @param array<string, mixed> $frozen
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    protected function savePdf(NewInvoice $new, array $frozen): void
+    {
+        $number = (string) ($frozen['number'] ?? $frozen['id']);
+
+        try {
+            $answer = $new->pdf((int) $frozen['id']);
+
+            if (!$answer->ok() || $answer->file === null) {
+                throw new TerminalException(NewInvoice::refusalOf($answer));
+            }
+
+            $this->saveFile(TerminalFiles::nameOf($answer->file['name'], "$number.pdf"), $answer->file['bytes']);
+        } catch (TerminalException $exception) {
+            throw new TerminalException(trans('terminal.pdf.not_saved_after', ['number' => $number, 'message' => $exception->getMessage()]));
+        }
     }
 
     /**

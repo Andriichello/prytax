@@ -375,6 +375,19 @@ class NewInvoice
     }
 
     /**
+     * Get the ФОП's invoice's PDF through the API (a read).
+     *
+     * @param int $invoice
+     *
+     * @return ApiAnswer
+     * @throws TerminalException
+     */
+    public function pdf(int $invoice): ApiAnswer
+    {
+        return $this->session->invoicePdf((int) $this->profile->id, $invoice);
+    }
+
+    /**
      * Get the field of the form a 422's message belongs under: `client`, `contract`, `month`, `quantity`, or null for
      * the form as a whole.
      *

@@ -20,7 +20,7 @@ use PryTax\Services\Taxes\TaxTracking;
  * today's, newest first. Every figure is the services': the income and the cap of the income book
  * (`AccountingBooks::income`), each tax's owed amount, payments, running balance, deadline and state of the
  * reconciliation (`TaxReconciler::forYear`, the API's `taxes/{year}/reconciliation`), the declaration's deadline of
- * the tax period (`DeadlineScheduler`); per year, so a year costs four reads, not one per quarter. The year's taxes
+ * the tax period (`DeadlineScheduler`) and its declaration's status; per year, so a year costs four reads, not one per quarter. The year's taxes
  * add up its quarters' owed amounts; the status is `QuarterStatus`'s. Run it inside `TerminalSession::read()`.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -81,6 +81,7 @@ class OverviewData
      *             status: string,
      *             due_at: string|null,
      *             due: array{declaration: string, taxes: string, esv: string},
+     *             declaration: string,
      *         }>,
      *     }>,
      * }
@@ -216,6 +217,7 @@ class OverviewData
                     'taxes' => $period->tax_due_at->toDateString(),
                     'esv' => $period->esv_due_at->toDateString(),
                 ],
+                'declaration' => $period->declaration_status->value,
             ];
         }
 

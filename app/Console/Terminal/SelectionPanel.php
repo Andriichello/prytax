@@ -12,7 +12,8 @@ use PryTax\Helpers\Decimal;
  * against the same span a year earlier and against the span just before (the percent alone where the amount doesn't
  * fit beside it), only where the overview has every quarter of that span and the selection has no quarter in progress
  * (never a part against a whole); the cursor's year's use of the income cap (a bar, the percent, what is left); what
- * was received per currency; and the deadlines ahead (or overdue) of the selected quarters. Where the panel is taller
+ * was received per currency; and the deadlines ahead (or overdue) of the selected quarters, a declaration's only while it
+ * isn't filed (submitted, accepted or corrected, as the app's alerts tell). Where the panel is taller
  * than the window, the chart gets lower (to two rows), then what was received, the cap, the chart and the comparisons
  * are left out, and at last the deadlines are cut, with a line saying how many more there are. The sums only add up
  * the overview's figures.
@@ -28,6 +29,13 @@ final class SelectionPanel
      * @var int
      */
     public const int CHART_MIN_HEIGHT = 2;
+
+    /**
+     * The declarations' statuses, which leave their deadline out: filed (the app's alerts tell them so).
+     *
+     * @var list<string>
+     */
+    public const array FILED = ['submitted', 'accepted', 'corrected'];
 
     /**
      * The most deadlines listed; a line says how many more there are.
@@ -371,8 +379,8 @@ final class SelectionPanel
     }
 
     /**
-     * Get the label of the deadlines and the selected quarters' deadlines from today on, and the overdue ones,
-     * soonest first, each as its lines (wrapped under its label where the panel is narrow).
+     * Get the label of the deadlines and the selected quarters' deadlines from today on (a filed declaration's left
+     * out), and the overdue ones, soonest first, each as its lines (wrapped under its label where the panel is narrow).
      *
      * @param list<array<string, mixed>> $chosen
      * @param int $width
@@ -394,7 +402,7 @@ final class SelectionPanel
             }
 
             foreach (['declaration' => 'due_declaration', 'taxes' => 'due_taxes', 'esv' => 'due_esv'] as $key => $label) {
-                if ($quarter['due'][$key] >= $today) {
+                if ($quarter['due'][$key] >= $today && !($key === 'declaration' && in_array($quarter['declaration'] ?? 'none', self::FILED, true))) {
                     $items[] = [$quarter['due'][$key], trans("terminal.app.panel.$label", ['quarter' => $name]), null];
                 }
             }

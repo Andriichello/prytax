@@ -13,7 +13,10 @@ use Laravel\Prompts\Terminal;
  * app's `AppTerminal`, Prompts' own, or `Prompt::fake()`'s in tests), with Esc reaching a prompt as Ctrl+C (which
  * cancels the form, as the starter's `EscapeTerminal` does), a terminal's answers to a query (the device attributes,
  * `OSC`) dropped, so a late one never reaches a prompt as typed text, and the form cancelled (`FormCancelled`) when
- * the terminal is gone (its input ended) or the app is ending (a signal): a prompt would otherwise wait for ever.
+ * the terminal is gone (its input ended) or the app is ending (a signal): a prompt would otherwise wait for ever. On
+ * the full-screen app's terminal it keeps the tty's signal keys off between the prompts too (`-isig` after each
+ * prompt restores the mode), so the Ctrl+C key reaches the next prompt as a key, which cancels the form, and is never
+ * taken for a SIGINT signal, which ends the app.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -66,13 +69,18 @@ class FormTerminal extends Terminal
     }
 
     /**
-     * Restore the TTY mode before the prompt.
+     * Restore the TTY mode before the prompt: on the full-screen app's terminal, without its signal keys, as the app
+     * left it for the form.
      *
      * @return void
      */
     public function restoreTty(): void
     {
         $this->inner->restoreTty();
+
+        if ($this->inner instanceof AppTerminal) {
+            $this->inner->setTty('-isig');
+        }
     }
 
     /**

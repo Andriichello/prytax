@@ -10,8 +10,10 @@ use PryTax\Helpers\Decimal;
  * The body of a quarter (or of a range of quarters): a line of the period, the status, what is left to pay and its
  * dates; the declaration as the form has it (rows income, ЄП, ВЗ; columns since 1 January, previously declared, this
  * quarter, the last in bold), the last quarter's for a range; ЄСВ, the income cap, what is left to pay and the
- * deadlines; then the receipts (and refunds) behind it, oldest first (a range's under each quarter's name), scrolled
- * by the app, with which of them are in view.
+ * deadlines; then the quarter's tax lines (the tax ledger's: tax · what for · amount · due · status, a range's under
+ * each quarter's name), with a cursor over them, in a window of their own that keeps the cursor in view; then the
+ * receipts (and refunds) behind it, oldest first (a range's under each quarter's name), scrolled by the app, with
+ * which of them are in view. A quarter without tax lines (a fixed one, or not tracked) shows the body as round 1 did.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -33,6 +35,28 @@ final class QuarterScreen
     public int $page = 1;
 
     /**
+     * The tax line the cursor is on, after the body is drawn (kept in range, and on a line in view where the whole
+     * body scrolls and the window moved): its index in `taxLinesOf()`.
+     *
+     * @var int
+     */
+    public int $taxLine;
+
+    /**
+     * The first row of the tax lines' window, after the body is drawn (kept in range, the cursor in view).
+     *
+     * @var int
+     */
+    public int $taxOffset;
+
+    /**
+     * Whether the cursor's tax line is in view, after the body is drawn.
+     *
+     * @var bool
+     */
+    public bool $taxInView = false;
+
+    /**
      * The text of the ФОП.
      *
      * @var TerminalText
@@ -45,11 +69,37 @@ final class QuarterScreen
      * @param list<array<string, mixed>> $quarters The quarters (`QuarterData`), oldest first; the declaration is the last one's.
      * @param int $offset The first receipt's line shown before.
      * @param Style $style
+     * @param int $taxLine The tax line the cursor is on.
+     * @param int $taxOffset The first row of the tax lines' window shown before.
+     * @param bool $follow Whether the cursor moved, so the whole body, where it scrolls as one, is scrolled to it (else
+     *                     the cursor goes to a tax line in view, where any is).
      */
-    public function __construct(protected array $quarters, int $offset, protected Style $style)
+    public function __construct(protected array $quarters, int $offset, protected Style $style, int $taxLine = 0, int $taxOffset = 0, protected bool $follow = false)
     {
         $this->offset = $offset;
+        $this->taxLine = $taxLine;
+        $this->taxOffset = $taxOffset;
         $this->text = TerminalText::of($quarters[0]['profile']);
+    }
+
+    /**
+     * The fewest tax lines shown in their window, where the quarter has as many: with less room the whole body scrolls
+     * as one.
+     *
+     * @var int
+     */
+    public const int MIN_TAXES = 3;
+
+    /**
+     * Get the tax lines of the quarters, oldest quarter first, each in its quarter's order: what the cursor moves over.
+     *
+     * @param list<array<string, mixed>> $quarters
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function taxLinesOf(array $quarters): array
+    {
+        return array_merge([], ...array_map(fn (array $quarter) => array_values($quarter['taxes'] ?? []), $quarters));
     }
 
     /**
@@ -89,30 +139,204 @@ final class QuarterScreen
         [$header, $receipts, $numbers] = $this->receipts($width);
         $total = count(array_filter($numbers, fn (?int $number) => $number !== null));
         $title = trans('terminal.app.quarter.receipts');
+        $taxCount = count(self::taxLinesOf($this->quarters));
+        $this->taxLine = max(0, min($this->taxLine, $taxCount - 1));
+        [$taxes, $indexes] = $this->taxRows($width);
+        // The tax lines take their title and a blank line after them
+        $room = $height - count($top) - 2 - ($taxes === [] ? 0 : 2);
+        $leastTaxes = min(self::MIN_TAXES, count($taxes));
+        $leastReceipts = min(self::MIN_RECEIPTS, max(1, count($receipts)));
 
-        if ($height - count($top) - 2 >= min(self::MIN_RECEIPTS, max(1, count($receipts)))) {
-            $this->page = max(1, $height - count($top) - 2);
+        if ($room >= $leastTaxes + $leastReceipts) {
+            $taxBlock = [];
+
+            if ($taxes !== []) {
+                $extra = $room - $leastTaxes - $leastReceipts;
+                $wantsTaxes = count($taxes) - $leastTaxes;
+                $wantsReceipts = max(0, count($receipts) - $leastReceipts);
+                $rows = $leastTaxes + ($wantsTaxes + $wantsReceipts <= $extra ? $wantsTaxes : min($wantsTaxes, max(intdiv($extra + 1, 2), $extra - $wantsReceipts)));
+                $at = (int) array_search($this->taxLine, $indexes, true);
+                $this->taxOffset = max(0, min($this->taxOffset, count($taxes) - $rows, $at), $at - $rows + 1);
+                $this->taxInView = true;
+                $taxTitle = count($taxes) > $rows
+                    ? $this->taxPosition(array_slice($indexes, $this->taxOffset, $rows), $taxCount)
+                    : trans('terminal.app.quarter.taxes');
+                $taxBlock = [$this->style->bold($taxTitle), ...array_slice($taxes, $this->taxOffset, $rows), ''];
+                $room -= $rows;
+            }
+
+            $this->page = max(1, $room);
             $this->offset = max(0, min($this->offset, count($receipts) - $this->page));
             $shown = array_slice($receipts, $this->offset, $this->page);
             $position = count($receipts) > $this->page
                 ? $this->position(array_slice($numbers, $this->offset, $this->page), $total)
                 : $title;
 
-            return $this->fit([...$top, $this->style->bold($position), $header, ...$shown], $width);
+            return $this->fit([...$top, ...$taxBlock, $this->style->bold($position), $header, ...$shown], $width);
         }
 
         // Scrolled as one, the body leaves out the blank lines between its blocks, so more of it is in view
         $top = array_values(array_filter($top, fn (string $line) => $line !== ''));
-        $body = [...$top, $this->style->bold($title), $header, ...$receipts];
+        $length = count($top) + ($taxes === [] ? 0 : 1 + count($taxes)) + 2 + count($receipts);
         $this->page = max(1, $height - 1);
-        $this->offset = max(0, min($this->offset, count($body) - $this->page));
-        $inView = array_slice([...array_fill(0, count($top) + 2, null), ...$numbers], $this->offset, $this->page);
+        $this->offset = max(0, min($this->offset, $length - $this->page));
+
+        if ($taxes !== []) {
+            $before = $this->taxLine;
+            $this->keepTaxLine(count($top) + 1, $indexes);
+
+            // The cursor went to a line in view: drawn there
+            if ($this->taxLine !== $before) {
+                [$taxes] = $this->taxRows($width);
+            }
+        }
+
+        $taxBlock = $taxes === [] ? [] : [$this->style->bold(trans('terminal.app.quarter.taxes')), ...$taxes];
+        $body = [...$top, ...$taxBlock, $this->style->bold($title), $header, ...$receipts];
+
+        $inView = array_slice([...array_fill(0, count($top) + count($taxBlock) + 2, null), ...$numbers], $this->offset, $this->page);
         $below = $this->offset + $this->page < count($body);
 
         return $this->fit([
             ...array_slice($body, $this->offset, $this->page),
             $this->style->bold($this->bottom($inView, $total, $below)),
         ], $width);
+    }
+
+    /**
+     * Keep the cursor's tax line and the whole body's scroll together, where the body scrolls as one: the body scrolled
+     * to the cursor where it moved; else the cursor on the nearest tax line in view, where any is. Then note whether
+     * it is in view.
+     *
+     * @param int $first The body's row of the first tax row.
+     * @param list<int|null> $indexes Each tax row's line (null for a quarter's name).
+     *
+     * @return void
+     */
+    protected function keepTaxLine(int $first, array $indexes): void
+    {
+        $row = fn (int $line) => $first + (int) array_search($line, $indexes, true);
+        $inView = fn (int $row) => $row >= $this->offset && $row < $this->offset + $this->page;
+
+        if ($this->follow) {
+            $at = $row($this->taxLine);
+            $this->offset = max(0, min($this->offset, $at), $at - $this->page + 1);
+        } elseif (!$inView($row($this->taxLine))) {
+            $shown = array_values(array_filter($indexes, fn (?int $line) => $line !== null && $inView($row($line))));
+
+            if ($shown !== []) {
+                $this->taxLine = $row($this->taxLine) < $this->offset ? $shown[0] : $shown[array_key_last($shown)];
+            }
+        }
+
+        $this->taxInView = $inView($row($this->taxLine));
+    }
+
+    /**
+     * Get which tax lines are in view, as `Податки 1–5 / 12`.
+     *
+     * @param list<int|null> $indexes The line of each row in view (null for a quarter's name).
+     * @param int $total
+     *
+     * @return string
+     */
+    protected function taxPosition(array $indexes, int $total): string
+    {
+        $shown = array_values(array_filter($indexes, fn (?int $line) => $line !== null));
+
+        if ($shown === []) {
+            return trans('terminal.app.quarter.taxes');
+        }
+
+        $from = $shown[0] + 1;
+        $to = $shown[array_key_last($shown)] + 1;
+
+        return trans('terminal.app.quarter.taxes') . ' ' . ($from === $to ? $from : "{$from}–{$to}") . ' / ' . $total;
+    }
+
+    /**
+     * Get the tax lines' rows (a range's under each quarter's name) and each row's line (null for a quarter's name):
+     * a gutter with the cursor (`›`, `>` in ASCII; and the selection's background where there is colour), the tax, what
+     * it is for (the receipt's date and its client, or ЄСВ's month), the amount, the deadline of what is still owed or
+     * sent, and the status with its date. Where they don't fit, the deadline is given up first (the quarter's heading
+     * and deadlines say it), then the client's room shrinks to a few cells, then the clients are left out; the
+     * amount, the status and the dates never go, and only a name is cut.
+     *
+     * @param int $width
+     *
+     * @return array{0: list<string>, 1: list<int|null>}
+     */
+    protected function taxRows(int $width): array
+    {
+        $today = (string) ($this->quarters[array_key_last($this->quarters)]['today'] ?? '');
+        $groups = [];
+
+        foreach ($this->quarters as $quarter) {
+            $groups[] = [
+                'name' => $this->text->quarter($quarter['quarter'], $quarter['year']),
+                'cells' => array_map(function (array $line) use ($today) {
+                    [$for, $name] = QuarterTaxes::forOf($line, $this->text);
+                    $owed = in_array($line['status'], ['unpaid', 'sent'], true);
+
+                    return [
+                        'tax' => QuarterTaxes::taxName($line['tax_type']),
+                        'for' => $for,
+                        'name' => $name,
+                        'amount' => $this->text->money((string) $line['amount']),
+                        'due' => $owed ? trans('terminal.taxes.due', ['date' => $this->text->date((string) $line['due_at'])]) : '',
+                        'status' => QuarterTaxes::statusOf($line, $this->text),
+                        'role' => match ($line['status']) {
+                            'unpaid' => $today !== '' && $line['due_at'] < $today ? 'danger' : 'warning',
+                            'sent' => 'accent',
+                            'paid' => 'success',
+                            default => 'danger',
+                        },
+                    ];
+                }, array_values($quarter['taxes'] ?? [])),
+            ];
+        }
+
+        $cells = array_merge([], ...array_column($groups, 'cells'));
+
+        if ($cells === []) {
+            return [[], []];
+        }
+
+        $widest = fn (string $key) => max(array_map(fn (array $cell) => Cells::width((string) $cell[$key]), $cells));
+        [$taxWidth, $forWidth, $amountWidth, $dueWidth, $statusWidth] = [$widest('tax'), $widest('for'), $widest('amount'), $widest('due'), $widest('status')];
+        $names = array_filter(array_column($cells, 'name'), fn (?string $name) => $name !== null);
+        $natural = $names === [] ? 0 : max(array_map(Cells::width(...), $names));
+        $fixed = fn (bool $due) => 2 + $taxWidth + 2 + 2 + $amountWidth + ($due ? 2 + $dueWidth : 0) + 2 + $statusWidth;
+        $wanted = $forWidth + ($natural > 0 ? 1 + min(self::CLIENT_WIDTH, $natural) : 0);
+        $hasDue = $dueWidth > 0 && $width - $fixed(true) >= $wanted;
+        $room = $width - $fixed($hasDue);
+        $nameWidth = $natural > 0 && $room - $forWidth - 1 >= 4 ? min($natural, $room - $forWidth - 1) : 0;
+        $rows = [];
+        $indexes = [];
+        $index = 0;
+
+        foreach ($groups as $group) {
+            if (count($this->quarters) > 1) {
+                $rows[] = '  ' . $this->style->dim($group['name']);
+                $indexes[] = null;
+            }
+
+            foreach ($group['cells'] as $cell) {
+                $isCursor = $index === $this->taxLine;
+                $for = $this->style->pad($cell['for'], $forWidth)
+                    . ($nameWidth > 0 ? ' ' . ($cell['name'] === null ? str_repeat(' ', $nameWidth) : $this->style->pad($cell['name'], $nameWidth)) : '');
+                $line = ($isCursor ? $this->style->glyphs->cursor : ' ') . ' '
+                    . $this->style->pad($cell['tax'], $taxWidth)
+                    . '  ' . $for
+                    . '  ' . $this->style->pad($cell['amount'], $amountWidth, true)
+                    . ($hasDue ? '  ' . $this->style->pad($cell['due'], $dueWidth) : '')
+                    . '  ' . $this->style->color($cell['status'], $cell['role']);
+                $rows[] = $isCursor ? $this->style->selected(Cells::pad($line, $width)) : $line;
+                $indexes[] = $index++;
+            }
+        }
+
+        return [$rows, $indexes];
     }
 
     /**
@@ -234,7 +458,7 @@ final class QuarterScreen
         $remaining = array_map(fn (array $tax) => $this->text->money($tax['to_pay']), $quarter['remaining']);
 
         return [
-            ...$this->style->flow([[$title, 'bold'], [' · ' . trans('terminal.declaration.status.' . $declaration['status']), 'dim']], $width),
+            ...$this->style->flow([[$title, 'bold'], [' · ' . $this->declarationStatus($declaration), 'dim']], $width),
             ...$this->table($cells, $width),
             '',
             ...$this->style->flow([[trans('terminal.declaration.esv', [
@@ -251,6 +475,22 @@ final class QuarterScreen
             ...$this->style->flow([[trans('terminal.declaration.due', array_map(fn (string $date) => $this->text->date($date), $quarter['due']))]], $width),
             ...($quarter['is_tracked'] ? [] : $this->style->flow([[trans('terminal.declaration.not_tracked'), 'dim']], $width)),
         ];
+    }
+
+    /**
+     * Get the declaration's status in words, a submitted one with its date (`подана 05.12.2026`).
+     *
+     * @param array<string, mixed> $declaration
+     *
+     * @return string
+     */
+    protected function declarationStatus(array $declaration): string
+    {
+        $submitted = $declaration['submitted_at'] ?? null;
+
+        return $declaration['status'] === 'submitted' && $submitted !== null
+            ? trans('terminal.declaration.submitted_on', ['date' => self::unbroken($this->text->date((string) $submitted))])
+            : trans('terminal.declaration.status.' . $declaration['status']);
     }
 
     /**

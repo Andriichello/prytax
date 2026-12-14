@@ -14,7 +14,9 @@ use Throwable;
  * in (today), typed in the ФОП's date format as the screens show dates (`terminal.date_format`). `Enter` or `y` does
  * it, `Esc`, `n` or Ctrl+C leaves it; a date takes digits and separators, Backspace takes the last one back, Ctrl+U
  * clears it, and one that isn't a date is refused in place (the footer says how to type it, the typing kept). The
- * line drops its keys' words, then the keys, where it doesn't fit; nothing but an absurdly long question is cut.
+ * line drops its keys' words, then the keys, where it doesn't fit; a question wider than the line (a summary of many
+ * lines paid) wraps onto up to four lines, the date and the keys after its last; nothing but an absurdly long
+ * question is cut.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -165,7 +167,9 @@ final class FooterQuestion
 
     /**
      * Get the footer's line: the question (and the date typed, with a cursor), or why the date was refused, then the
-     * keys; at most the width.
+     * keys; at most the width. Where the question doesn't fit on one line, its lines, joined by a newline: the text
+     * wrapped at words onto up to four lines (the fourth cut, only where it is longer still), the date typed and the
+     * keys, where they fit, after the last.
      *
      * @param int $width
      * @param Style $style
@@ -174,13 +178,12 @@ final class FooterQuestion
      */
     public function line(int $width, Style $style): string
     {
-        $head = $this->error === null
-            ? $style->accent('?') . ' ' . $style->bold($this->text)
-            : $style->color('!', 'danger') . ' ' . $this->error;
-
-        if ($this->kind === self::Date) {
-            $head .= ' ' . $style->bold($this->input) . $style->selected(' ');
-        }
+        $mark = $this->error === null ? $style->accent('?') : $style->color('!', 'danger');
+        $text = $this->error ?? $this->text;
+        $input = $this->kind === self::Date ? ' ' . $style->bold($this->input) . $style->selected(' ') : '';
+        // A no-break space keeps words together where the question wraps; on one line it is a space
+        $spaced = str_replace("\u{00A0}", ' ', $text);
+        $head = $mark . ' ' . ($this->error === null ? $style->bold($spaced) : $spaced) . $input;
 
         $yes = trans('terminal.app.keys.yes');
         $no = trans('terminal.app.keys.no');
@@ -198,6 +201,31 @@ final class FooterQuestion
             }
         }
 
-        return $style->truncate($head, $width);
+        $lines = $style->flow([[$text, $this->error === null ? 'bold' : null]], max(1, $width - 2), 0);
+
+        if (count($lines) > 4) {
+            $lines = [...array_slice($lines, 0, 3), $style->truncate(implode(' ', array_slice($lines, 3)), $width - 2)];
+        }
+
+        $last = array_key_last($lines);
+
+        if (Cells::width($lines[$last] . $input) <= $width - 2) {
+            $lines[$last] .= $input;
+        } elseif (count($lines) === 4) {
+            $lines[$last] = $style->truncate($lines[$last], max(1, $width - 2 - Cells::width($input))) . $input;
+        } else {
+            $lines[] = ltrim($input);
+            $last++;
+        }
+
+        foreach ($variants as $keys) {
+            if ($keys !== '' && Cells::width($lines[$last] . '  ' . $keys) <= $width - 2) {
+                $lines[$last] .= '  ' . $keys;
+
+                break;
+            }
+        }
+
+        return implode("\n", array_map(fn (string $line, int $index) => ($index === 0 ? $mark : ' ') . ' ' . $line, $lines, array_keys($lines)));
     }
 }

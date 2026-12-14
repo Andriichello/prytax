@@ -26,11 +26,12 @@ class FormText extends TextPrompt
      * @param (Closure(string): ?string)|null $validate
      * @param string|null $error The API's message to show under it at first.
      * @param string $placeholder
+     * @param bool $required Whether it may not be left empty.
      */
-    public function __construct(string $label, string $default = '', ?Closure $validate = null, ?string $error = null, string $placeholder = '')
+    public function __construct(string $label, string $default = '', ?Closure $validate = null, ?string $error = null, string $placeholder = '', bool $required = true)
     {
         static::useParentRenderer();
-        parent::__construct($label, $placeholder, $default, trans('terminal.form.required'), $validate);
+        parent::__construct($label, $placeholder, $default, $required ? trans('terminal.form.required') : false, $validate);
 
         $this->cancelMessage = trans('terminal.form.cancelled');
         $this->shownError = $error;

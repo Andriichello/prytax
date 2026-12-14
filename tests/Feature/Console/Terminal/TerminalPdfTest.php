@@ -208,6 +208,22 @@ class TerminalPdfTest extends TestCase
     }
 
     /**
+     * Test that a file the launcher couldn't put into the folder `./start` was run from (it hands back the temporary
+     * folder's path instead of `./name`) is said on the footer with why it is there; one saved there as saved.
+     *
+     * @return void
+     */
+    public function testSaysAFileLeftInATemporaryFolderAndWhy(): void
+    {
+        $files = $this->files(['PRYTAX_TERMINAL_HANDOVER' => '1', 'PRYTAX_TERMINAL_RUN' => 'run-1', 'PRYTAX_TERMINAL_SAVED' => "/tmp/prytax-terminal.Ab12/Invoice 7.pdf\n./Invoice 8.pdf"]);
+        [, , $notice] = Terminal::resumed($files, true, [], [$this->profile->id]);
+
+        $this->assertSame('Збережено: ./Invoice 8.pdf Теку, з якої запущено ./start, не вдалося записати: файл у тимчасовій теці: /tmp/prytax-terminal.Ab12/Invoice 7.pdf', $notice);
+        $this->assertSame('Збережено: ./Invoice 8.pdf', Terminal::savedNotice(['./Invoice 8.pdf']));
+        $this->assertNull(Terminal::savedNotice([]));
+    }
+
+    /**
      * Test that `--resume` without a state (or with the ФОП no longer seen) starts where `--open` says, as usual.
      *
      * @return void

@@ -85,7 +85,7 @@ class AppTerminalTest extends TestCase
         $this->assertTrue($terminal->alive());
 
         fwrite($this->input[1], "\e[?62;22c");
-        $this->assertSame("\e[?62;22c", $terminal->read());
+        $this->assertSame('', $terminal->read());
         $this->assertTrue($terminal->alive());
 
         // Heard again: the silence counts from the answer
@@ -118,7 +118,7 @@ class AppTerminalTest extends TestCase
 
     /**
      * Test that a terminal whose first answer comes after the start-up wait counts as one that answers: the late
-     * answer is read (for the app to drop), and the terminal is asked again after a silence.
+     * answer is taken out of the read, and the terminal is asked again after a silence.
      *
      * @return void
      */
@@ -130,7 +130,7 @@ class AppTerminalTest extends TestCase
         $this->assertSame("\e[c", fread($this->output[1], 64));
 
         fwrite($this->input[1], "\e[?62;22c");
-        $this->assertSame("\e[?62;22c", $terminal->read());
+        $this->assertSame('', $terminal->read());
         $this->assertTrue($terminal->answers);
 
         $this->assertSame(1, $this->idle($terminal, 0.08));
@@ -184,36 +184,70 @@ class AppTerminalTest extends TestCase
     }
 
     /**
-     * Test that while the app is in a form (`pause()`) the silence isn't watched: nothing is asked and the terminal
-     * isn't given up on, however long the form takes; on the way back (`resume()`) the silence counts from then, so the
-     * time spent in the form doesn't make it look gone, nor asked at once.
+     * Test that a read never gives out an answer to the device attributes, which arrives on the same input as the
+     * person's typing: alone, glued to typed keys on either side, or split across two reads (its start held back until
+     * its rest comes, and given out as it is when what follows isn't its rest).
      *
      * @return void
      */
-    public function testDoesNotWatchTheSilenceDuringAForm(): void
+    public function testTakesTheAnswersOutOfWhatIsTyped(): void
     {
         $terminal = $this->terminal();
         fwrite($this->input[1], "\e[?62;22c");
         $this->assertTrue($terminal->probe());
+
+        foreach (["\e[?62;22c" => '', "8\e[?62;22c" => '8', "\e[?62;22c6" => '6', "a\e[?1;2cb\e[A" => "ab\e[A", "\e[?62;22c\e" => "\e"] as $sent => $read) {
+            fwrite($this->input[1], $sent);
+            $this->assertSame($read, $terminal->read(), json_encode($sent));
+        }
+
+        foreach ([["5\e[?62;", '5'], ['22c', ''], ["\e[?6", ''], ['2;22c7', '7'], ["\e[?", ''], ['x', "\e[?x"]] as [$sent, $read]) {
+            fwrite($this->input[1], $sent);
+            $this->assertSame($read, $terminal->read(), json_encode($sent));
+        }
+    }
+
+    /**
+     * Test that an Esc read while an answer is awaited (asked, not answered) is given a moment for the answer's rest,
+     * so an answer split right after its Esc is never taken for the Esc key; a lone Esc is still a key, given out at
+     * once when nothing is awaited and after the moment when nothing follows.
+     *
+     * @return void
+     */
+    public function testNeverTakesAnAnswersEscForTheEscKey(): void
+    {
+        $terminal = new AppTerminal(0.02, $this->input[0], $this->output[0], 5.0, 15.0, 3.0);
+        fwrite($this->input[1], "\e[?62;22c");
+        $this->assertTrue($terminal->probe());
         fread($this->output[1], 64);
 
-        $terminal->pause();
+        // Nothing awaited: the Esc key at once
+        fwrite($this->input[1], "\e");
         $start = microtime(true);
+        $this->assertSame("\e", $terminal->read());
+        $this->assertLessThan(0.2, microtime(true) - $start);
 
-        // Longer than the last ask and its wait: a read waits its whole timeout, and nothing is asked
-        $this->assertSame(0, $this->idle($terminal, 0.25));
-        $this->assertFalse($terminal->gone);
+        // Silent past `probeAfter`: asked, so an answer is awaited
+        (fn () => $this->heard -= 6.0)->call($terminal);
         $this->assertTrue($terminal->alive());
-        $this->assertLessThan(0.4, microtime(true) - $start);
+        $this->assertSame("\e[c", fread($this->output[1], 64));
 
-        $terminal->resume();
+        // The answer's Esc first, its rest 0.1 s later
+        fwrite($this->input[1], "\e");
+        $rest = proc_open([PHP_BINARY, '-r', 'usleep(100000); echo "[?62;22c";'], [1 => $this->input[1]], $pipes);
+        $this->assertSame('', $terminal->read());
+        proc_close($rest);
+        $this->assertTrue($terminal->answers);
+        (fn () => $this->probed = null)->call($terminal);
 
-        $this->assertSame(0, $this->idle($terminal, 0.03));
+        // Asked again, and the Esc key pressed with nothing after it: given out once the moment passed
+        (fn () => $this->heard -= 6.0)->call($terminal);
         $this->assertTrue($terminal->alive());
-        $this->assertFalse($terminal->gone);
-
-        // Watched again: silent past `probeAfter` since the return, it is asked
-        $this->assertGreaterThanOrEqual(1, $this->idle($terminal, 0.08));
+        $this->assertSame("\e[c", fread($this->output[1], 64));
+        fwrite($this->input[1], "\e");
+        $start = microtime(true);
+        $this->assertSame("\e", $terminal->read());
+        $this->assertGreaterThanOrEqual(AppTerminal::REST_WITHIN - 0.05, microtime(true) - $start);
     }
 
     /**

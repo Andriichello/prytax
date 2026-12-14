@@ -49,8 +49,27 @@ class FormOutputTest extends TestCase
         $output = new FormOutput(new BufferedOutput, true, true);
 
         $this->assertSame("\e[36m+\e[39m Клієнт ---+", $output->filtered("\e[36m┌\e[39m Клієнт ───┐"));
-        $this->assertSame('| > * Kestrel  o Nordwave ! ...', $output->filtered('│ › ● Kestrel  ○ Nordwave ⚠ …  '));
+        $this->assertSame('| > * Kestrel  o Nordwave ! ~  ', $output->filtered('│ › ● Kestrel  ○ Nordwave ⚠ …  '));
         $this->assertSame(mb_strwidth('└──┘ ⚠'), mb_strwidth($output->filtered('└──┘ ⚠')));
+    }
+
+    /**
+     * Test that a long text Prompts cuts in an edit field is marked with `~` in ASCII, never in a `.`, which would read as the
+     * end of the text's own sentence.
+     *
+     * @return void
+     */
+    public function testMarksATextCutInAFieldWithATilde(): void
+    {
+        App::setLocale('uk');
+        Prompt::fake([Key::ENTER]);
+        FormPrompts::run(fn () => (new FormText('Опис', str_repeat('IT services in accordance with the agreement ', 4)))->prompt(), color: false, ascii: true);
+        $field = array_find(explode(PHP_EOL, Prompt::strippedContent()), fn (string $line) => str_contains($line, 'IT services'));
+
+        $this->assertNotNull($field);
+        // The cursor at its end, the text's start is cut
+        $this->assertMatchesRegularExpression('/^ \| ~ordance with the agreement /', $field);
+        $this->assertStringNotContainsString('.', $field);
     }
 
     /**

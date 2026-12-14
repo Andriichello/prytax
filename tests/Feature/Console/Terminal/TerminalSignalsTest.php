@@ -77,7 +77,7 @@ class TerminalSignalsTest extends TestCase
 
     /**
      * Test that the Ctrl+C key during a form cancels the form only (the app goes on), and that the tty's signal keys
-     * stay off for the whole form: before it, and again after each prompt restores the mode.
+     * and echo stay off for the whole form: before it, and again after each prompt restores the mode.
      *
      * @return void
      */
@@ -102,8 +102,9 @@ class TerminalSignalsTest extends TestCase
 
         $this->assertFalse($app->quitting);
         $modes = $terminal->modes;
-        // Off before the form, and again once the first prompt restored the mode
-        $this->assertSame(['restore', 'set:-isig', 'set:-icanon -isig -echo', 'restore', 'set:-isig', 'set:-icanon -isig -echo'], array_slice($modes, 0, 6));
+        // Off before the form, and again once the first prompt restored the mode (the echo too: an answer to the device
+        // attributes arriving between two prompts is never shown)
+        $this->assertSame(['restore', 'set:-isig -echo', 'set:-icanon -isig -echo', 'restore', 'set:-isig -echo', 'set:-icanon -isig -echo'], array_slice($modes, 0, 6));
         $this->assertContains('set:-icanon -isig -echo -ixon', $modes);
     }
 

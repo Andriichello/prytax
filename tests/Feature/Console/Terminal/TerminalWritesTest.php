@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Prompts\Key;
 use Laravel\Prompts\Prompt;
+use Laravel\Prompts\Terminal;
+use PryTax\Console\Terminal\AppTerminal;
 use PryTax\Console\Terminal\Cells;
 use PryTax\Console\Terminal\SessionEnded;
 use PryTax\Console\Terminal\SessionSource;
@@ -203,7 +205,7 @@ class TerminalWritesTest extends TestCase
         $this->cacheRates(['USD' => ['2026-10-05' => '41.3478', '2026-12-05' => '42.1234']]);
         $this->recordReceipt($this->profile, $invoice, $this->account, ['amount' => '100.00']);
         $before = $this->tables();
-        $app = $this->runApp(['2', Key::ENTER, 'z', Key::BACKSPACE, 'x', 'q']);
+        $app = $this->runApp(['2', Key::ENTER, 'q']);
         $output = Cells::strip($this->output->fetch());
 
         $this->assertStringContainsString('s надіслано  p надходження', $output);
@@ -227,6 +229,37 @@ class TerminalWritesTest extends TestCase
 
         $this->assertMatchesRegularExpression('/^! Не зроблено: .*100\.00 USD/u', $footer);
         $this->assertSame(InvoiceStatus::Ready, $other->refresh()->status);
+    }
+
+    /**
+     * Test that each of an invoice's write keys pressed where its status doesn't allow it says in one line why not, as
+     * the API's rules are (`x` on an invoice with receipts: delete them, or cancel it in the web app), nothing written;
+     * a key of no meaning on the screen stays silent.
+     *
+     * @return void
+     */
+    public function testSaysWhyAKeyTheStatusDoesntAllowDoesNothing(): void
+    {
+        $invoice = $this->createFrozenInvoice($this->profile, $this->account);
+        $this->cacheRates(['USD' => ['2026-10-05' => '41.3478', '2026-12-05' => '42.1234']]);
+        $this->recordReceipt($this->profile, $invoice, $this->account, ['amount' => '100.00']);
+        $before = $this->tables();
+        $after = fn (string $key) => $this->footerAfter(['2', Key::ENTER, $key]);
+
+        $this->assertSame('! Інвойс із надходженнями не скасувати: видаліть їх або скасуйте його у вебзастосунку, перенісши надходження на інвойс, що його замінює.', $after('x'));
+        $this->assertSame('! Заморозити можна лише чернетку, а цей інвойс — «готовий».', $after('z'));
+        $this->assertSame('! Не повернути в чернетки: за інвойсом є надходження.', $after('Z'));
+        $this->assertSame('! Видалити можна лише чернетку, а цей інвойс — «готовий».', $after(Key::BACKSPACE));
+        $this->assertDoesNotMatchRegularExpression('/^! /', $after('w'));
+        $this->assertSame($before, $this->tables());
+
+        $draft = $this->createDraft();
+        // The draft, of a later period, is the list's first
+        $draftFooter = $after;
+        $this->assertSame('! Позначити надісланим можна лише готовий (заморожений) інвойс, а цей — «чернетка».', $draftFooter('s'));
+        $this->assertSame('! Надходження записують до замороженого інвойсу із залишком, а цей — «чернетка».', $draftFooter('p'));
+        $this->assertSame('! Скасувати можна лише готовий або надісланий інвойс, а цей — «чернетка».', $draftFooter('x'));
+        $this->assertSame(InvoiceStatus::Draft, $draft->refresh()->status);
     }
 
     /**
@@ -313,6 +346,53 @@ class TerminalWritesTest extends TestCase
             $this->assertStringEndsWith("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l", $output);
             $this->assertStringContainsString('Скасовано.', Prompt::strippedContent());
         }
+    }
+
+    /**
+     * Test that a form is watched as a screen is (`AppTerminal`): a terminal that answered the device attributes and
+     * stops answering while the new invoice's form is open (a `docker exec` whose client was killed) cancels the form,
+     * writes nothing and ends the app with 129, as on a screen, within the watch's time.
+     *
+     * @return void
+     */
+    public function testEndsTheAppWhenItsTerminalStopsAnsweringInAForm(): void
+    {
+        $this->createClientWithContract($this->profile);
+        $this->createClientWithContract($this->profile, ['name' => 'Zephyr Works', 'abbreviation' => 'ZW']);
+        $before = $this->tables();
+        Prompt::fake([]);
+        $terminal = $this->watchedTerminal(['2', 'n', Key::ENTER, Key::ENTER, '8'], answering: false);
+        $start = microtime(true);
+
+        $this->assertSame(129, $this->app(terminal: $terminal)->run());
+
+        $this->assertSame($before, $this->tables());
+        $this->assertTrue($terminal->gone);
+        $this->assertLessThan(4.0, microtime(true) - $start);
+        $this->assertStringContainsString('Години', Prompt::strippedContent());
+    }
+
+    /**
+     * Test that a live terminal's form is never ended by the watch however long it stays open, and that its answers to
+     * the asks, which arrive on the same input as the typing (alone, glued to a typed key, split across two reads),
+     * never reach a field nor cancel the form: the draft is made with exactly what was typed.
+     *
+     * @return void
+     */
+    public function testALiveTerminalsAnswersNeverReachAForm(): void
+    {
+        $this->createClientWithContract($this->profile);
+        $this->createClientWithContract($this->profile, ['name' => 'Zephyr Works', 'abbreviation' => 'ZW']);
+        Prompt::fake([]);
+        $steps = ['2', 'n', 0.4, Key::ENTER, Key::ENTER, 0.4, "\e[?62;22c8", "6\e[?62;", '22c', "\e[?62;22c", 0.4, Key::ENTER, Key::ENTER, 'q'];
+        $terminal = $this->watchedTerminal($steps, answering: true);
+
+        $this->assertSame(0, $this->app(terminal: $terminal)->run());
+
+        $invoice = Invoice::query()->withoutGlobalScopes()->with('items')->sole();
+        $this->assertSame(['86.00'], $invoice->items->pluck('quantity')->all());
+        $this->assertGreaterThan(3, $terminal->asks);
+        $this->assertFalse($terminal->gone);
     }
 
     /**
@@ -485,8 +565,8 @@ class TerminalWritesTest extends TestCase
     }
 
     /**
-     * Test that a line's `0` or nothing leaves it out (the API is sent the others only), every line left out is asked
-     * again saying one must stay, and a 422 of a line goes under that line's field, the form asked again with what was
+     * Test that a line's `0` leaves it out (the API is sent the others only) while an empty field is refused in place
+     * (a stray Enter never drops a line), every line left out is asked again saying one must stay, and a 422 of a line goes under that line's field, the form asked again with what was
      * typed.
      *
      * @return void
@@ -496,9 +576,9 @@ class TerminalWritesTest extends TestCase
         $this->createClientWithWorkTypes($this->profile, $this->account);
         $this->runApp([
             '2', 'n', Key::ENTER,
-            // Both left out: asked again, the message under the first
-            Key::ENTER, '0', Key::ENTER,
-            ...str_split('99999999.99'), Key::ENTER, Key::ENTER, Key::ENTER,
+            // An empty field refused in place; then both left out by `0`: asked again, the message under the first
+            Key::ENTER, '0', Key::ENTER, '0', Key::ENTER,
+            Key::BACKSPACE, ...str_split('99999999.99'), Key::ENTER, Key::ENTER, Key::ENTER,
             // The API refuses the first line's hours: asked again under it
             Key::ENTER, ...array_fill(0, 11, Key::BACKSPACE), '1', '0', Key::ENTER, Key::ENTER, Key::ENTER,
             'q',
@@ -506,7 +586,8 @@ class TerminalWritesTest extends TestCase
         $form = Prompt::strippedContent();
         $invoice = Invoice::query()->withoutGlobalScopes()->where('period_start', '2026-11-01')->with('items')->sole();
 
-        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 або порожньо — без цієї позиції +│\n └─+┘\n  ⚠ Залиште хоч одну позицію/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 — без цієї позиції +│\n └─+┘\n  ⚠ Вкажіть години, або 0, щоб пропустити позицію/u', $form);
+        $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 0 +│\n └─+┘\n  ⚠ Залиште хоч одну позицію/u', $form);
         $this->assertMatchesRegularExpression('/┌ 1\. Години \(ставка 50\.00 USD\) ─+┐\n │ 99999999\.99 +│\n └─+┘\n  ⚠ [^\n]*99999999/u', $form);
         $this->assertStringContainsString('без неї', $form);
         $this->assertSame([['PROTO', 'Billable', 'hour', '10.00', '50.00']], $invoice->items->map(fn ($item) => [$item->project_code, $item->charge_type, $item->unit->value, $item->quantity, $item->unit_price])->all());
@@ -541,7 +622,7 @@ class TerminalWritesTest extends TestCase
         $this->assertMatchesRegularExpression('/┌ 1\. Сума, USD ─+┐\n │ 1200\.00 +│/u', $form);
         $this->assertMatchesRegularExpression('/Позиція 1 +Development — November 2026\n +1.200\.00 USD/u', $form);
         $this->assertMatchesRegularExpression('/Позиція 2 +Підтримка, листопад 2026\n +350\.00 USD/u', $form);
-        $this->assertMatchesRegularExpression('/позиція 1 названа новим місяцем: «October 2026» тепер «November\s+2026»/u', $form);
+        $this->assertMatchesRegularExpression('/позиція 1 названа новим місяцем: «October 2026»\s+тепер\s+«November\s+2026»/u', $form);
         $this->assertMatchesRegularExpression('/позиція 2 названа новим місяцем: «жовтень 2026» тепер\s+«листопад\s+2026»/u', $form);
         $this->assertStringContainsString("1. сума\n    Development — November 2026", $form);
         $this->assertMatchesRegularExpression('/┌ 2\. Опис ─+┐\n │ Підтримка, листопад 2026 +│/u', $form);
@@ -567,8 +648,8 @@ class TerminalWritesTest extends TestCase
         foreach ([
             [Key::ENTER, Key::ESCAPE],
             [Key::ENTER, '8', Key::ENTER, Key::CTRL_C],
-            [Key::ENTER, '8', Key::ENTER, Key::ENTER, Key::DOWN, Key::ENTER, Key::CTRL_C],
-            [Key::ENTER, '8', Key::ENTER, Key::ENTER, Key::DOWN, Key::DOWN, Key::ENTER],
+            [Key::ENTER, '8', Key::ENTER, '0', Key::ENTER, Key::DOWN, Key::ENTER, Key::CTRL_C],
+            [Key::ENTER, '8', Key::ENTER, '0', Key::ENTER, Key::DOWN, Key::DOWN, Key::ENTER],
         ] as $step => $keys) {
             $app = $this->runApp(['2', 'n', ...$keys, 'q']);
 
@@ -615,19 +696,119 @@ class TerminalWritesTest extends TestCase
     }
 
     /**
-     * Get the app on the ФОП, on the faked terminal, through a session of the terminal's integration.
+     * Get the app on the ФОП, on the faked terminal (or the one given), through a session of the terminal's
+     * integration.
      *
      * @param bool $writes
+     * @param Terminal|null $terminal
      *
      * @return TerminalApp
      */
-    private function app(bool $writes = true): TerminalApp
+    private function app(bool $writes = true, ?Terminal $terminal = null): TerminalApp
     {
         $integration = Integration::query()->withoutGlobalScopes()->where('organization_id', $this->profile->organization_id)->where('kind', Integration::TERMINAL)->first()
             ?? $this->turnTerminalOn($this->owner, $writes);
         $integration->forceFill(['writes_enabled_at' => $writes ? now() : null, 'writes_enabled_by_user_id' => $writes ? $this->owner->id : null])->save();
 
-        return new TerminalApp(new SessionSource(new TerminalSession($this->owner, $integration->refresh())), Prompt::terminal(), $this->output, $this->profile->id, 'auto', false, ['TERM' => 'xterm-256color']);
+        return new TerminalApp(new SessionSource(new TerminalSession($this->owner, $integration->refresh())), $terminal ?? Prompt::terminal(), $this->output, $this->profile->id, 'auto', false, ['TERM' => 'xterm-256color']);
+    }
+
+    /**
+     * Get an app terminal on a pair of sockets, watching its terminal with short waits (asked after 0.1 s of silence,
+     * every 0.1 s after, for the last time after 0.3 s, gone 0.1 s later), that has answered the device attributes:
+     * each read first sends the next step's keys (a number: that many seconds of silence), and, while answering, the
+     * fake terminal answers each ask. After 8 s it counts as gone, so a test that would wait for ever ends.
+     *
+     * @param list<string|float> $steps
+     * @param bool $answering
+     *
+     * @return AppTerminal&object{asks: int}
+     */
+    private function watchedTerminal(array $steps, bool $answering): AppTerminal
+    {
+        $input = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $output = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        stream_set_blocking($output[1], false);
+        fwrite($input[1], "\e[?62;22c");
+
+        $terminal = new class($steps, $answering, $input, $output) extends AppTerminal
+        {
+            /**
+             * How often the terminal was asked for its device attributes.
+             *
+             * @var int
+             */
+            public int $asks = 0;
+
+            /**
+             * Until when the current silence lasts.
+             *
+             * @var float
+             */
+            protected float $silentUntil = 0.0;
+
+            /**
+             * When it was made.
+             *
+             * @var float
+             */
+            protected float $started;
+
+            /**
+             * @param list<string|float> $steps
+             * @param bool $answering
+             * @param array{0: resource, 1: resource} $sockets
+             * @param array{0: resource, 1: resource} $queries
+             */
+            public function __construct(public array $steps, public bool $answering, public array $sockets, public array $queries)
+            {
+                parent::__construct(0.05, $sockets[0], $queries[0], 0.1, 0.3, 0.1);
+                $this->started = microtime(true);
+            }
+
+            public function read(): string
+            {
+                // A test that would hang ends instead, late: its own check of the time fails
+                $this->gone = $this->gone || microtime(true) - $this->started > 8.0;
+                $asks = substr_count((string) fread($this->queries[1], 1024), "\e[c");
+                $this->asks += $asks;
+
+                if ($asks > 0 && $this->answering) {
+                    fwrite($this->sockets[1], "\e[?62;22c");
+                }
+
+                if (microtime(true) >= $this->silentUntil && $this->steps !== []) {
+                    $step = array_shift($this->steps);
+
+                    if (is_float($step)) {
+                        $this->silentUntil = microtime(true) + $step;
+                    } else {
+                        fwrite($this->sockets[1], $step);
+                        usleep(20_000);
+                    }
+                }
+
+                return parent::read();
+            }
+
+            public function setTty(string $mode): void
+            {
+                //
+            }
+
+            public function restoreTty(): void
+            {
+                //
+            }
+
+            public function initDimensions(): void
+            {
+                $this->size = [80, 24];
+            }
+        };
+        $terminal->probe();
+
+        return $terminal;
     }
 
     /**

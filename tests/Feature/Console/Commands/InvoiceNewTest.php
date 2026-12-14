@@ -18,6 +18,7 @@ use PryTax\Console\Terminal\FormPrompts;
 use PryTax\Console\Terminal\NewInvoice;
 use PryTax\Console\Terminal\NewInvoiceForm;
 use PryTax\Console\Terminal\TerminalApi;
+use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Enums\InvoiceStatus;
 use PryTax\Models\Account;
@@ -356,6 +357,144 @@ class InvoiceNewTest extends TestCase
         $this->assertStringContainsString('Місяць — не пізніше за 12.2027, на рік наперед', Prompt::strippedContent());
         $this->assertMatchesRegularExpression('/Період\s+11\.2026/u', Prompt::strippedContent());
         $this->assertSame($before, $this->tables());
+    }
+
+    /**
+     * Test the month a new invoice starts with, which the summary and the stored invoice then carry: the one before
+     * today's without an invoice to repeat; repeating the last one, the month after the one its period ends in (also
+     * one ending mid-month), never later than today's.
+     *
+     * @return void
+     */
+    public function testDefaultsTheMonthAfterTheLastInvoice(): void
+    {
+        App::setLocale('uk');
+        $cases = [
+            'none' => [null, '11.2026', '2026-11'],
+            'last month' => [['2026-11-01', '2026-11-30'], '12.2026', '2026-12'],
+            'the month before last' => [['2026-10-01', '2026-10-31'], '11.2026', '2026-11'],
+            'mid-month' => [['2026-09-16', '2026-10-15'], '11.2026', '2026-11'],
+            'this month already' => [['2026-12-01', '2026-12-31'], '12.2026', '2026-12'],
+        ];
+
+        foreach ($cases as $case => [$period, $shown, $stored]) {
+            $name = 'Client ' . ucwords($case);
+            [$client, $contract] = $this->createClientWithContract($this->profile, ['name' => $name, 'abbreviation' => strtoupper(substr(md5($case), 0, 4))]);
+
+            if ($period !== null) {
+                $this->createInvoiceOf($this->profile, $this->account, $contract, ['period_start' => $period[0], 'period_end' => $period[1], 'items' => [['quantity' => '1']]]);
+            }
+
+            $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+            // The way (as the last one, first) where there is one to repeat, the month as filled in, a line's hours, create
+            Prompt::fake([...($period === null ? [] : [Key::ENTER]), Key::ENTER, '7', Key::ENTER, Key::ENTER]);
+            [, $answer] = FormPrompts::run(fn () => (new NewInvoiceForm($new, ['client' => $new->client($name)]))->run());
+            $form = Prompt::strippedContent();
+
+            $this->assertSame(201, $answer->status, $case);
+            $this->assertMatchesRegularExpression("/┌ Місяць \\(ММ\\.РРРР\\) ─+┐\n │ " . preg_quote($shown, '/') . ' +│/u', $form, $case);
+            $this->assertMatchesRegularExpression('/Період\s+' . preg_quote($shown, '/') . '/u', $form, $case);
+            $invoice = Invoice::query()->withoutGlobalScopes()->where('client_id', $client->id)->latest('id')->first();
+            $this->assertSame([$stored . '-01', CarbonImmutable::parse($stored . '-01')->endOfMonth()->toDateString()], [$invoice->period_start->toDateString(), $invoice->period_end->toDateString()], $case);
+        }
+    }
+
+    /**
+     * Test that the summary names the client's invoices under the contract that already cover the month (a draft by
+     * its next number, a frozen one by its number; not a cancelled one, nor another contract's), in the form and in the
+     * printed summary, without refusing; that it labels the number a draft will get as the next one; and that one
+     * line shows the description that will stand on the invoice.
+     *
+     * @return void
+     */
+    public function testSaysAnInvoiceAlreadyCoversTheMonth(): void
+    {
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-11-01', 'period_end' => '2026-11-30', 'items' => [['quantity' => '1']]], false);
+        $frozen = $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-11-16', 'period_end' => '2026-12-15', 'items' => [['quantity' => '1']]]);
+        $this->createInvoiceOf($this->profile, $this->account, $this->contract, ['period_start' => '2026-10-01', 'period_end' => '2026-11-15', 'items' => [['quantity' => '1']]])
+            ->forceFill(['status' => InvoiceStatus::Cancelled, 'cancelled_at' => now()])->save();
+        [, $other] = $this->createClientWithContract($this->profile, ['name' => 'Zephyr Works', 'abbreviation' => 'ZW']);
+        $this->createInvoiceOf($this->profile, $this->account, $other, ['period_start' => '2026-11-01', 'period_end' => '2026-11-30', 'items' => [['quantity' => '1']]]);
+        $preview = (new NewInvoice(TerminalSession::open(null), $this->profile))->overlapping(['id' => $this->client->id], ['id' => $this->contract->id], CarbonImmutable::create(2026, 11));
+
+        $this->assertCount(2, $preview);
+        $this->assertMatchesRegularExpression('/^\S+ \S+-2026-11-30-\d+$/u', $preview[0]);
+        $this->assertSame($frozen->number, $preview[1]);
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'Brightline', '--period' => '2026-11', '--hours' => '10', '--no-interaction' => true]));
+        $output = Artisan::output();
+        $this->assertMatchesRegularExpression('/Зауважте\s+за 11\.2026 вже є інвойс чернетка \S+, ' . preg_quote($frozen->number, '/') . '\n/u', $output);
+        $this->assertMatchesRegularExpression('/Позиція\s+IT services in accordance with the Service Agreement dated April 13, 2023\n\s+10 год × 45\.00 = 450\.00 USD\n/u', $output);
+        $this->assertMatchesRegularExpression('/Наступний номер\s+\S+-2026-11-30-\d/u', $output);
+        $this->assertStringNotContainsString('Номер ', $output);
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'Brightline', '--period' => '2026-09', '--hours' => '10', '--no-interaction' => true]));
+        $this->assertStringNotContainsString('вже є інвойс', Artisan::output());
+
+        // On the form, in English
+        App::setLocale('en');
+        $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+        Prompt::fake([Key::DOWN, Key::ENTER, '1', '0', Key::ENTER, Key::ENTER]);
+        [, $answer] = FormPrompts::run(fn () => (new NewInvoiceForm($new, ['client' => $new->client('Brightline'), 'month' => CarbonImmutable::create(2026, 12)]))->run());
+
+        $this->assertSame(201, $answer->status);
+        $this->assertMatchesRegularExpression('/Note\s+there is already an invoice for 2026-12: ' . preg_quote($frozen->number, '/') . '/u', Prompt::strippedContent());
+        $this->assertMatchesRegularExpression('/Next number\s+\S+-2026-12-31-\d/u', Prompt::strippedContent());
+    }
+
+    /**
+     * Test that a month beginning after the contract's end is refused, as `--period` and in place on the form, while
+     * the month it ends in is taken.
+     *
+     * @return void
+     */
+    public function testRefusesAMonthAfterTheContractEnded(): void
+    {
+        DB::table('contracts')->where('id', $this->contract->id)->update(['ends_at' => '2026-11-15']);
+        $before = $this->tables();
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--period' => '2026-12', '--hours' => '1', '--yes' => true, '--no-interaction' => true]));
+        $this->assertStringContainsString('«12.2026» — пізніше, ніж діє договір (до 15.11.2026).', Artisan::output());
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--period' => '2026-12', '--hours' => '1', '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
+        $this->assertStringContainsString('"2026-12" begins after the contract ends (on 2026-11-15).', Artisan::output());
+        $this->assertSame($before, $this->tables());
+
+        App::setLocale('uk');
+        $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+        Prompt::fake([...array_fill(0, 7, Key::BACKSPACE), ...str_split('12.2026'), Key::ENTER, ...array_fill(0, 7, Key::BACKSPACE), ...str_split('11.2026'), Key::ENTER, '5', Key::ENTER, Key::ENTER]);
+        [, $answer] = FormPrompts::run(fn () => (new NewInvoiceForm($new))->run());
+
+        $this->assertStringContainsString('Договір діє до 15.11.2026: місяць — не пізніше за 11.2026', Prompt::strippedContent());
+        $this->assertSame(201, $answer->status);
+        $this->assertSame('2026-11-01', Invoice::query()->withoutGlobalScopes()->sole()->period_start->toDateString());
+    }
+
+    /**
+     * Test that a last invoice the terminal can't repeat whatever the month (here a project no longer active) is
+     * refused as soon as the client and contract are known: on the form before the month is asked, and by the command
+     * before the month given is looked at.
+     *
+     * @return void
+     */
+    public function testRefusesALastInvoiceItCantRepeatBeforeTheMonth(): void
+    {
+        [, , , $ids] = $this->createClientWithWorkTypes($this->profile, $this->account, ['name' => 'Kestrel Studio', 'abbreviation' => 'KS']);
+        DB::table('projects')->where('id', $ids['CORE'])->update(['is_active' => false]);
+        App::setLocale('uk');
+        $new = new NewInvoice(TerminalSession::open(null), $this->profile);
+        Prompt::fake([]);
+
+        try {
+            FormPrompts::run(fn () => (new NewInvoiceForm($new, ['client' => $new->client('Kestrel')]))->run());
+            $this->fail('The form went on.');
+        } catch (TerminalException $refused) {
+            $this->assertStringContainsString('проєкт CORE позиції 2 більше не активний', $refused->getMessage());
+        }
+
+        $this->assertStringNotContainsString('Місяць', Prompt::strippedContent());
+
+        $this->assertSame(1, Artisan::call('prytax:invoice:new', ['--client' => 'Kestrel', '--period' => '2099-01', '--hours' => ['1', '1'], '--yes' => true, '--locale' => 'en', '--no-interaction' => true]));
+        $this->assertStringContainsString('the project CORE of line 2 is no longer active', Artisan::output());
     }
 
     /**

@@ -6,7 +6,10 @@
 # installation, shows what it holds, then offers an ngrok tunnel for a phone, its logs, or stopping it. It remembers its
 # runs where ./prytax does, which offers it again too.
 set -euo pipefail
+# The folder ./start was run from, where a file a terminal word saves lands, before ./start goes to its own
+origin="$(pwd 2>/dev/null || true)"
 cd "$(dirname "$0")"
+origin="${origin:-$(pwd)}"
 
 file=.env.docker.local
 project=prytax-local
@@ -18,20 +21,35 @@ key=LOCAL
 usage() {
     cat <<'TEXT'
 Usage: ./start
-       ./start terminal [options]
+       ./start <terminal word> [options]
 
 Starts your local PryTax in Docker on SQLite, at http://localhost:8090: the web app, its queue worker and its
 scheduler, as one person's installation (its first visit chooses the password). Its settings (.env.docker.local), its
 containers and its data (the prytax-local project's volume) are its own, so ./prytax's development never touches
 them. Then: an ngrok tunnel for a phone, the logs, or stopping it. ./prytax does more (the desktop app, the tools).
 
-./start terminal shows the local app's quarters and taxes full-screen in this terminal (prytax:terminal, read-only),
-once ./start runs it. Its options are the command's: --profile=<id or part of a name>, --locale=uk|en,
---theme=auto|light|dark, --ascii, --json; NO_COLOR, PRYTAX_TERMINAL_THEME and PRYTAX_TERMINAL_ASCII reach it too.
+Once ./start runs it, a terminal word runs one of the local app's terminal commands in this terminal, the rest of
+the line being its options (add --help for them):
+
+  terminal            the full-screen overview, quarters and invoices (prytax:terminal)
+  invoices            a ФОП's invoices (prytax:invoices)
+  invoice new         a monthly invoice from a contract (prytax:invoice:new)
+  invoice pdf <inv>   an invoice's PDF, by its number or id (prytax:invoice:pdf)
+  receipt add         a receipt (prytax:receipt:add)
+  tax pay <quarter>   a quarter's taxes marked as paid, such as 2026Q3 (prytax:tax:pay)
+  declaration         a quarter's declaration (prytax:declaration)
+  declaration filed   a quarter's declaration marked as filed (prytax:declaration:filed)
+
+They first need the terminal's integration: an owner turns it on in PryTax, Settings → Integrations → Terminal (and
+allows changes there for the words that write). A PDF (d on an invoice, invoice pdf, invoice new --freeze --pdf) lands
+in the folder you ran ./start from, under the invoice's own file name, never over a file there (name (2).pdf).
+NO_COLOR, PRYTAX_TERMINAL_THEME and PRYTAX_TERMINAL_ASCII reach them too.
 TEXT
 }
 
-terminal=''
+# A terminal word's artisan command, and whether its run may save a file for the person (its outbox is looked at then)
+command=''
+saves=''
 
 case "${1:-}" in
     '') ;;
@@ -40,8 +58,47 @@ case "${1:-}" in
         exit 0
         ;;
     terminal)
-        terminal=1
+        command=prytax:terminal
+        saves=1
         shift
+        ;;
+    invoices)
+        command=prytax:invoices
+        shift
+        ;;
+    invoice)
+        case "${2:-}" in
+            new) command=prytax:invoice:new ;;
+            pdf)
+                command=prytax:invoice:pdf
+                saves=1
+                ;;
+            *)
+                usage >&2
+                exit 1
+                ;;
+        esac
+        shift 2
+        ;;
+    receipt | tax)
+        case "$1 ${2:-}" in
+            'receipt add') command=prytax:receipt:add ;;
+            'tax pay') command=prytax:tax:pay ;;
+            *)
+                usage >&2
+                exit 1
+                ;;
+        esac
+        shift 2
+        ;;
+    declaration)
+        if [ "${2:-}" = filed ]; then
+            command=prytax:declaration:filed
+            shift 2
+        else
+            command=prytax:declaration
+            shift
+        fi
         ;;
     *)
         usage >&2
@@ -49,6 +106,15 @@ case "${1:-}" in
         ;;
 esac
 
+# The rest of the line, the command's options (`${1+"$@"}` and `${args[@]+…}`: bash 3.2 with `set -u` refuses an empty
+# list otherwise)
+args=(${1+"$@"})
+
+for arg in ${1+"$@"}; do
+    if [ "$command" = prytax:invoice:new ] && [ "$arg" = --pdf ]; then
+        saves=1
+    fi
+done
 # The value of a key in a file of dotenv lines (its last line), without its quotes
 value_of() {
     local line=''
@@ -108,16 +174,24 @@ if ! docker compose version >/dev/null 2>&1; then
     exit 1
 fi
 
-# ./start terminal: prytax:terminal in the running local app's container, with the terminal's settings, and without a
-# terminal of its own when this one isn't (piped: the plain table, or --json). Not exec'd: `docker exec` passes no
-# signal on, and its process stays in the container when its client is gone, so ./start stays to stop it. The run is
-# marked in its environment (PRYTAX_TERMINAL_RUN), so only this run is stopped, never another terminal's in the same
-# container: on SIGTERM, SIGHUP or SIGINT it gets the same signal (and restores the screen itself), SIGKILL 2 s later;
-# when the client ends by a signal (it was killed), it gets SIGTERM. Then this terminal is restored as a last resort
-# (the screen, the cursor, the tty's mode) and ./start exits with the signal's code.
-if [ -n "$terminal" ]; then
+# A terminal word (./start terminal, ./start invoice pdf …): its command in the running local app's container, with the
+# terminal's settings, and without a terminal of its own when this one isn't (piped: a plain table, --json, or a PDF's
+# bytes with --output=-). Not exec'd: `docker exec` passes no signal on, and its process stays in the container when
+# its client is gone, so ./start stays to stop it. The run is marked in its environment (PRYTAX_TERMINAL_RUN), so only
+# this run is stopped, never another terminal's in the same container: on SIGTERM, SIGHUP or SIGINT it gets the same
+# signal (and restores the screen itself), SIGKILL 2 s later; when the client ends by a signal (it was killed), it gets
+# SIGTERM. Then this terminal is restored as a last resort (the screen, the cursor, the tty's mode) and ./start exits
+# with the signal's code.
+#
+# A file it saves for the person (a PDF) goes into the run's outbox in the container (PRYTAX_TERMINAL_HANDOVER=1, the
+# app's storage, a volume): after the run ./start copies it out (docker compose cp, which makes the copies the files of
+# the user running ./start), moves each into the folder ./start was run from, never over a file there (name (2).pdf),
+# says `Saved: ./name` on stderr, and removes the outbox. The full-screen app can't end to save one, so it hands over:
+# it keeps where it is beside the outbox and exits 75; ./start then moves the files and starts it again, with the same
+# options and --resume, the names saved in PRYTAX_TERMINAL_SAVED, the same run id: the app comes back to the same place.
+if [ -n "$command" ]; then
     if [ ! -f "$file" ] || ! docker compose --env-file "$file" ps --status running --services 2>/dev/null | grep -qx app; then
-        echo "The local app doesn't run: run ./start first, then ./start terminal." >&2
+        echo "The local app doesn't run: run ./start first, then ./start $(printf '%s' "$command" | sed -e 's/^prytax://' -e 's/:/ /g')." >&2
         exit 1
     fi
 
@@ -125,14 +199,27 @@ if [ -n "$terminal" ]; then
     tty_mode=''
     client=''
     run="$(date +%s)-$$-$RANDOM"
+    # The run's outbox in the container (the app's storage_path('app/terminal/outbox'), WORKDIR /app), and a temporary
+    # folder while its files are moved
+    outbox="/app/storage/app/terminal/outbox/$run"
+    tmp=''
+    saved=''
+    resume=''
+    newline='
+'
 
     if [ ! -t 0 ] || [ ! -t 1 ]; then
         no_tty=(-T)
+
+        # Not full-screen, prytax:terminal saves nothing
+        if [ "$command" = prytax:terminal ]; then
+            saves=''
+        fi
     else
         tty_mode="$(stty -g 2>/dev/null || true)"
     fi
 
-    # Send this run's prytax:terminal in the container a signal, and SIGKILL to what is still there 2 s later
+    # Send this run's command in the container a signal, and SIGKILL to what is still there 2 s later
     stop_in_container() {
         docker compose --env-file "$file" exec -T app sh -c '
             mine() {
@@ -156,7 +243,8 @@ if [ -n "$terminal" ]; then
             kill -s KILL $pids 2>/dev/null' sh "$run" "$1" </dev/null >/dev/null 2>&1 || true
     }
 
-    # Stop the run, wait for the client a second (it ends with the process it ran), restore the terminal, and exit
+    # Stop the run, wait for the client a second (it ends with the process it ran), restore the terminal, and exit; a
+    # move of files cut short leaves them in the container's outbox (the app removes it after a day)
     finish() {
         trap '' TERM HUP INT
         stop_in_container "$2"
@@ -171,6 +259,10 @@ if [ -n "$terminal" ]; then
             wait "$client" 2>/dev/null || true
         fi
 
+        if [ -n "$tmp" ]; then
+            rm -rf "$tmp"
+        fi
+
         if [ -n "$tty_mode" ]; then
             printf '\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l' 2>/dev/null || true
             stty "$tty_mode" 2>/dev/null || true
@@ -179,22 +271,140 @@ if [ -n "$terminal" ]; then
         exit "$1"
     }
 
+    # Move the file into the folder ./start was run from under its name, or the first free `name (2).ext`, `name (3).ext`
+    # …, never over a file (mv -n, then checked), and print the name it got; fails when the folder can't be written
+    move_free() {
+        local base="$2" extension='' candidate="$2" number=1
+
+        case "$2" in
+            ?*.*)
+                base="${2%.*}"
+                extension=".${2##*.}"
+                ;;
+        esac
+
+        while [ "$number" -lt 1000 ]; do
+            if [ "$number" -gt 1 ]; then
+                candidate="$base ($number)$extension"
+            fi
+
+            if [ ! -e "$origin/$candidate" ] && [ ! -L "$origin/$candidate" ]; then
+                mv -n "$1" "$origin/$candidate" 2>/dev/null || true
+
+                if [ ! -e "$1" ]; then
+                    printf '%s' "$candidate"
+                    return 0
+                fi
+
+                # Free, yet not moved: the folder can't be written
+                if [ ! -e "$origin/$candidate" ]; then
+                    return 1
+                fi
+            fi
+
+            number=$((number + 1))
+        done
+
+        return 1
+    }
+
+    # Move what the run's outbox holds into the folder ./start was run from, each said on stderr and listed in $saved
+    # (one a line, as said), then remove the outbox; a file that can't be moved there stays in a temporary folder, said.
+    # Fails when a file wasn't saved there.
+    deliver() {
+        local path name target copied kept=''
+        saved=''
+
+        # Nothing saved, no outbox
+        if ! docker compose --env-file "$file" exec -T app test -d "$outbox" </dev/null >/dev/null 2>&1; then
+            return 0
+        fi
+
+        if ! tmp="$(mktemp -d "${TMPDIR:-/tmp}/prytax-terminal.XXXXXX")"; then
+            tmp=''
+            echo "Couldn't make a temporary folder: the saved files stay in the app's container, in $outbox." >&2
+            return 1
+        fi
+
+        # The outbox's content (`/.`), not the outbox itself
+        if ! copied="$(docker compose --env-file "$file" cp "app:$outbox/." "$tmp" 2>&1)"; then
+            echo "Couldn't copy the saved files out of the app's container (${copied:-docker compose cp failed}): they stay there, in $outbox." >&2
+            rm -rf "$tmp"
+            tmp=''
+            return 1
+        fi
+
+        # Only plain files, as the app writes them (no links, folders or hidden files); a name never holds a /
+        for path in "$tmp"/*; do
+            if [ -L "$path" ] || [ ! -f "$path" ]; then
+                continue
+            fi
+
+            name="${path##*/}"
+
+            if target="$(move_free "$path" "$name")"; then
+                echo "Saved: ./$target" >&2
+                saved="$saved${saved:+$newline}./$target"
+            else
+                echo "Couldn't save $name into $origin: it is in $tmp." >&2
+                saved="$saved${saved:+$newline}$tmp/$name"
+                kept=1
+            fi
+        done
+
+        docker compose --env-file "$file" exec -T app rm -rf "$outbox" </dev/null >/dev/null 2>&1 || true
+
+        if [ -z "$kept" ]; then
+            rm -rf "$tmp"
+        fi
+
+        tmp=''
+        [ -z "$kept" ]
+    }
+
     trap 'finish 143 TERM' TERM
     trap 'finish 129 HUP' HUP
     trap 'finish 130 INT' INT
 
-    # In the background with this terminal's input (which a background command would lose), in the same process group
-    # (so a resize and the keys reach it as before)
-    docker compose --env-file "$file" exec "${no_tty[@]}" -e PRYTAX_TERMINAL_RUN="$run" \
-        -e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII \
-        app php artisan prytax:terminal "$@" <&0 &
-    client=$!
-    status=0
-    wait "$client" || status=$?
+    while true; do
+        handover=()
+        again=()
 
-    if [ "$status" -gt 128 ]; then
-        finish "$status" TERM
-    fi
+        if [ -n "$saves" ]; then
+            handover=(-e PRYTAX_TERMINAL_HANDOVER=1)
+        fi
+
+        if [ -n "$resume" ]; then
+            again=(--resume)
+            handover=(${handover[@]+"${handover[@]}"} -e "PRYTAX_TERMINAL_SAVED=$saved")
+        fi
+
+        # In the background with this terminal's input (which a background command would lose), in the same process
+        # group (so a resize and the keys reach it as before)
+        docker compose --env-file "$file" exec ${no_tty[@]+"${no_tty[@]}"} -e PRYTAX_TERMINAL_RUN="$run" ${handover[@]+"${handover[@]}"} \
+            -e TERM -e COLORTERM -e NO_COLOR -e PRYTAX_TERMINAL_THEME -e PRYTAX_TERMINAL_ASCII \
+            app php artisan "$command" ${args[@]+"${args[@]}"} ${again[@]+"${again[@]}"} <&0 &
+        client=$!
+        status=0
+        wait "$client" || status=$?
+        client=''
+
+        if [ "$status" -gt 128 ]; then
+            finish "$status" TERM
+        fi
+
+        # 75 is the full-screen app handing over to save a file, not a failure: its files moved, it starts again
+        if [ -n "$saves" ] && ! deliver && [ "$status" -eq 0 ]; then
+            status=1
+        fi
+
+        if [ "$status" -eq 75 ] && [ "$command" = prytax:terminal ]; then
+            resume=1
+            continue
+        fi
+
+        break
+    done
 
     exit "$status"
 fi

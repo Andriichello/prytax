@@ -244,7 +244,8 @@ final class NewInvoiceForm
      * Ask the lines of the last invoice: which invoice it repeats and its lines (each numbered, with its project, work
      * type and description, wrapped), then each line's hours (nothing filled in) or amount (the last one filled in),
      * unless the options give them; `0` leaves a line out (an empty field is refused in place, so a stray Enter never
-     * drops a line), and at least one is kept. Get the plan and what was typed.
+     * drops a line), and at least one is kept: `0` is refused in place where every other line is left out. Get the plan
+     * and what was typed.
      *
      * @param array{id: int, name: string} $client
      * @param array{id: int, name: string} $contract
@@ -269,53 +270,70 @@ final class NewInvoiceForm
 
         note(implode(PHP_EOL, $this->templateLines($template, $lines, $text)));
 
-        while (true) {
-            $kept = [];
+        $kept = [];
 
-            foreach ($lines as $line) {
-                $field = 'line.' . $line['index'];
+        foreach ($lines as $position => $line) {
+            $field = 'line.' . $line['index'];
 
-                if ($given !== null && !isset($errors[$field])) {
-                    $values[$line['index']] = (string) ($given[$line['index']] ?? '');
-                } else {
-                    $hours = $line['kind'] === 'hours';
-                    $values[$line['index']] = (string) (new FormText(
-                        trans($hours ? 'terminal.new_invoice.line_hours' : 'terminal.new_invoice.line_amount', [
-                            'line' => $line['index'] + 1,
-                            'rate' => $hours ? $text->money($line['unit_price'], (string) $defaults['currency']) : '',
-                            'currency' => $defaults['currency'],
-                        ]),
-                        $values[$line['index']] ?? ($hours ? '' : (string) $line['last']),
-                        fn (string $value) => match (true) {
-                            trim($value) === '' => trans($hours ? 'terminal.new_invoice.empty_hours' : 'terminal.new_invoice.empty_amount'),
-                            NewInvoice::lineValueOf($value) === false => trans($hours ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount'),
-                            default => null,
-                        },
-                        $this->fitted($errors[$field] ?? null),
-                        trans('terminal.new_invoice.line_skip'),
-                        required: false,
-                    ))->prompt();
-                }
-
-                $kept[$line['index']] = NewInvoice::lineValueOf($values[$line['index']]) ?: null;
+            if ($given !== null && !isset($errors[$field])) {
+                $values[$line['index']] = (string) ($given[$line['index']] ?? '');
+            } else {
+                $hours = $line['kind'] === 'hours';
+                // Left out, every other line would be too: `0` is refused in place, as an empty field is
+                $alone = $this->othersLeftOut($lines, $position, $kept, $given, $errors);
+                $values[$line['index']] = (string) (new FormText(
+                    trans($hours ? 'terminal.new_invoice.line_hours' : 'terminal.new_invoice.line_amount', [
+                        'line' => $line['index'] + 1,
+                        'rate' => $hours ? $text->money($line['unit_price'], (string) $defaults['currency']) : '',
+                        'currency' => $defaults['currency'],
+                    ]),
+                    $values[$line['index']] ?? ($hours ? '' : (string) $line['last']),
+                    fn (string $value) => match (true) {
+                        trim($value) === '' => trans($hours ? 'terminal.new_invoice.empty_hours' : 'terminal.new_invoice.empty_amount'),
+                        NewInvoice::lineValueOf($value) === false => trans($hours ? 'terminal.new_invoice.bad_hours' : 'terminal.new_invoice.bad_amount'),
+                        $alone && NewInvoice::lineValueOf($value) === null => trans('terminal.new_invoice.no_lines'),
+                        default => null,
+                    },
+                    $this->fitted($errors[$field] ?? null),
+                    trans('terminal.new_invoice.line_skip'),
+                    required: false,
+                ))->prompt();
             }
 
-            if (array_filter($kept) !== []) {
-                break;
-            }
+            $kept[$line['index']] = NewInvoice::lineValueOf($values[$line['index']]) ?: null;
+        }
 
-            if ($given !== null) {
-                throw new TerminalException(trans('terminal.errors.no_lines'));
-            }
-
-            // Every line left out: asked again, saying so under the first
-            $errors = ['line.' . $lines[0]['index'] => trans('terminal.new_invoice.no_lines')];
+        if (array_filter($kept) === []) {
+            throw new TerminalException(trans('terminal.errors.no_lines'));
         }
 
         $this->context = [$client, $contract, $month, $defaults, $template, $lines, $kept];
         $plan = $this->invoices->linesPlan($client, $contract, $month, $defaults, $template, $lines, $kept, $descriptions);
 
         return [$plan, [...$base, 'values' => $values, 'descriptions' => $descriptions]];
+    }
+
+    /**
+     * Whether every line but the one at the position is left out: those before it as typed, those after it as the
+     * options give them (a line still to be asked may be kept).
+     *
+     * @param list<array{index: int}> $lines
+     * @param int $position
+     * @param array<int, string|null> $kept The values of the lines before it, by the line's index.
+     * @param array<int, string>|null $given The options' values, by the line's index.
+     * @param array<string, string> $errors The API's messages by field.
+     *
+     * @return bool
+     */
+    protected function othersLeftOut(array $lines, int $position, array $kept, ?array $given, array $errors): bool
+    {
+        foreach (array_slice($lines, $position + 1) as $line) {
+            if ($given === null || isset($errors['line.' . $line['index']]) || NewInvoice::lineValueOf((string) ($given[$line['index']] ?? '')) !== null) {
+                return false;
+            }
+        }
+
+        return array_filter($kept) === [];
     }
 
     /**

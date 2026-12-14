@@ -13,10 +13,13 @@ use Laravel\Prompts\Terminal;
  * app's `AppTerminal`, Prompts' own, or `Prompt::fake()`'s in tests), with Esc reaching a prompt as Ctrl+C (which
  * cancels the form, as the starter's `EscapeTerminal` does), a terminal's answers to a query (the device attributes,
  * `OSC`) dropped, so a late one never reaches a prompt as typed text, and the form cancelled (`FormCancelled`) when
- * the terminal is gone (its input ended) or the app is ending (a signal): a prompt would otherwise wait for ever. On
- * the full-screen app's terminal it keeps the tty's signal keys off between the prompts too (`-isig` after each
- * prompt restores the mode), so the Ctrl+C key reaches the next prompt as a key, which cancels the form, and is never
- * taken for a SIGINT signal, which ends the app.
+ * the terminal is gone or the app is ending (a signal): a prompt would otherwise wait for ever. On an `AppTerminal`
+ * (the full-screen app's, or the one a plain command's form watches its terminal with) the terminal is watched as on
+ * a screen (`AppTerminal::alive()` after each read: one that answered the device attributes and stops answering is
+ * gone, within the same time), and the tty's signal keys and echo stay off between the prompts too (`-isig -echo`
+ * after each prompt restores the mode), so the Ctrl+C key reaches the next prompt as a key, which cancels the form,
+ * and is never taken for a SIGINT signal, which ends the app, and an answer arriving between two prompts is never
+ * shown.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -44,7 +47,7 @@ class FormTerminal extends Terminal
     {
         $input = $this->inner->read();
         $gone = $this->inner instanceof AppTerminal
-            ? $this->inner->gone
+            ? !$this->inner->alive()
             : $input === '' && defined('STDIN') && is_resource(STDIN) && feof(STDIN);
 
         if ($gone || ($this->stops !== null && ($this->stops)())) {
@@ -69,8 +72,8 @@ class FormTerminal extends Terminal
     }
 
     /**
-     * Restore the TTY mode before the prompt: on the full-screen app's terminal, without its signal keys, as the app
-     * left it for the form.
+     * Restore the TTY mode before the prompt: on an `AppTerminal`, without its signal keys and its echo, as the form
+     * keeps it between its prompts.
      *
      * @return void
      */
@@ -79,7 +82,7 @@ class FormTerminal extends Terminal
         $this->inner->restoreTty();
 
         if ($this->inner instanceof AppTerminal) {
-            $this->inner->setTty('-isig');
+            $this->inner->setTty('-isig -echo');
         }
     }
 

@@ -21,9 +21,11 @@ use Throwable;
  * client was killed or its window closed, so neither an end of input nor a hangup ever comes there, and only the
  * silence tells.
  *
- * While the app has left its full screen for a form (`pause()`), the silence isn't watched: a read waits its whole
- * timeout and the device attributes aren't asked; on the way back (`resume()`) the terminal counts as heard just now,
- * so the time spent in the form never makes it look gone.
+ * The silence is watched the same way while the app has left its full screen for a form (`FormTerminal` asks
+ * `alive()` after each read), so a form left behind ends as a screen does. The terminal's answers to the device
+ * attributes arrive on the same input as the person's typing, so a read takes them out (`read()` never returns one):
+ * also an answer split across two reads (its start is held back until its rest comes) or glued to a typed key, and an
+ * Esc that may be an awaited answer's first byte is given a moment for the rest, so it is never taken for the Esc key.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -55,6 +57,21 @@ class AppTerminal extends Terminal
      * @var float
      */
     public const float ANSWER_WITHIN = 5.0;
+
+    /**
+     * How long the rest of an awaited answer is waited for when a read ends with what may be its start (an Esc, or
+     * `ESC [`), in seconds: a lone Esc is a key, given out once nothing follows.
+     *
+     * @var float
+     */
+    public const float REST_WITHIN = 0.5;
+
+    /**
+     * An answer to the device attributes (`ESC [ ? 62 ; 22 c`).
+     *
+     * @var string
+     */
+    protected const string ANSWER = '/\e\[\?[0-9;]*c/';
 
     /**
      * The measured columns and rows, or null before measuring.
@@ -100,11 +117,19 @@ class AppTerminal extends Terminal
     protected ?float $probed = null;
 
     /**
-     * Whether the silence isn't watched now: the app has left its full screen for a form.
+     * When the device attributes were asked and no answer came since, or null: an answer is awaited for `probeAfter`
+     * after an ask (a late one, over a slow link, too).
      *
-     * @var bool
+     * @var float|null
      */
-    public bool $paused = false;
+    protected ?float $awaited = null;
+
+    /**
+     * The start of an answer to the device attributes a read ended with, held back until its rest comes.
+     *
+     * @var string
+     */
+    protected string $held = '';
 
     /**
      * AppTerminal constructor.
@@ -129,8 +154,33 @@ class AppTerminal extends Terminal
     }
 
     /**
-     * Read what the terminal sent, or an empty string when nothing came in time (or a signal came), or when the
-     * input ended or failed: then the terminal is `gone`.
+     * Get a terminal for a plain command's form on a real terminal (stdin and stdout), watched as the app's screens
+     * are: the device attributes asked once now, with the tty raw for the moment and as it was after.
+     *
+     * @param float $timeout How long a read waits for a key, in seconds.
+     *
+     * @return self
+     */
+    public static function watching(float $timeout = 1.0): self
+    {
+        $terminal = new self($timeout);
+
+        try {
+            $terminal->setTty('-icanon -isig -echo');
+            $terminal->probe();
+        } catch (Throwable) {
+            // Without a tty's modes it isn't asked, so it is never given up on
+        } finally {
+            $terminal->restoreTty();
+        }
+
+        return $terminal;
+    }
+
+    /**
+     * Read what the terminal sent, without its answers to the device attributes (which tell that it `answers` and is
+     * there), or an empty string when nothing else came in time (or a signal came), or when the input ended or failed:
+     * then the terminal is `gone`.
      *
      * @return string
      */
@@ -165,11 +215,50 @@ class AppTerminal extends Terminal
             return '';
         }
 
-        // Any answer to the device attributes, also one later than the start-up wait, tells that the terminal answers
-        $this->answers = $this->answers || (bool) preg_match('/\e\[\?[0-9;]*c/', $input);
+        $input = $this->held . $input;
+        $this->held = '';
+
+        // An awaited answer split right after its Esc (or `ESC [`): its rest is given a moment, a lone Esc is a key
+        if ($this->awaited !== null && microtime(true) - $this->awaited < $this->probeAfter && preg_match('/\e\[?$/', $input)) {
+            $input .= $this->more(self::REST_WITHIN);
+        }
+
         $this->heard = microtime(true);
 
+        // Any answer to the device attributes, also one later than the start-up wait, tells that the terminal answers
+        if (preg_match(self::ANSWER, $input)) {
+            $this->answers = true;
+            $this->awaited = null;
+            $input = (string) preg_replace(self::ANSWER, '', $input);
+        }
+
+        // The start of an answer whose rest is still to come (never a key) is held back for the next read
+        if (preg_match('/\e\[\?[0-9;]*$/', $input, $match, PREG_OFFSET_CAPTURE)) {
+            $this->held = $match[0][0];
+            $input = substr($input, 0, $match[0][1]);
+        }
+
         return $input;
+    }
+
+    /**
+     * Get what the terminal sends within a while, or an empty string.
+     *
+     * @param float $timeout In seconds.
+     *
+     * @return string
+     */
+    protected function more(float $timeout): string
+    {
+        $read = [$this->input];
+        $write = $except = null;
+        $seconds = (int) floor($timeout);
+
+        if (!@stream_select($read, $write, $except, $seconds, (int) (($timeout - $seconds) * 1_000_000))) {
+            return '';
+        }
+
+        return (string) @fread($this->input, 1024);
     }
 
     /**
@@ -182,7 +271,7 @@ class AppTerminal extends Terminal
      */
     public function alive(): bool
     {
-        if ($this->gone || !$this->answers || $this->paused) {
+        if ($this->gone || !$this->answers) {
             return !$this->gone;
         }
 
@@ -198,6 +287,7 @@ class AppTerminal extends Terminal
             $this->gone = true;
         } elseif (!$asked || (!$this->wasLastAsk() && $now - $this->probed >= $this->probeAfter)) {
             $this->probed = $now;
+            $this->awaited = $now;
 
             if (@fwrite($this->output, "\e[c") === false || !@fflush($this->output)) {
                 $this->gone = true;
@@ -205,30 +295,6 @@ class AppTerminal extends Terminal
         }
 
         return !$this->gone;
-    }
-
-    /**
-     * Stop watching the silence, while the app has left its full screen for a form: no ask is made, and a read waits
-     * its whole timeout.
-     *
-     * @return void
-     */
-    public function pause(): void
-    {
-        $this->paused = true;
-    }
-
-    /**
-     * Watch the silence again, after a form: the terminal counts as heard just now, and an ask made before the form
-     * no longer counts.
-     *
-     * @return void
-     */
-    public function resume(): void
-    {
-        $this->paused = false;
-        $this->heard = microtime(true);
-        $this->probed = null;
     }
 
     /**
@@ -288,7 +354,7 @@ class AppTerminal extends Terminal
      */
     protected function untilProbe(): float
     {
-        if (!$this->answers || $this->paused) {
+        if (!$this->answers) {
             return $this->timeout;
         }
 
@@ -347,7 +413,7 @@ class AppTerminal extends Terminal
         $answer = '';
         $until = microtime(true) + $timeout;
 
-        while (($left = $until - microtime(true)) > 0 && !preg_match('/\e\[\?[0-9;]*c/', $answer)) {
+        while (($left = $until - microtime(true)) > 0 && !preg_match(self::ANSWER, $answer)) {
             $read = [$this->input];
             $write = $except = null;
 
@@ -359,7 +425,10 @@ class AppTerminal extends Terminal
         }
 
         $this->asked = true;
-        $this->answers = $this->answers || (bool) preg_match('/\e\[\?[0-9;]*c/', $answer);
+        $answered = (bool) preg_match(self::ANSWER, $answer);
+        $this->answers = $this->answers || $answered;
+        // Not answered in time: a late answer may still come, and is taken out of the reads
+        $this->awaited = $answered ? null : microtime(true);
         $this->heard = microtime(true);
 
         return $answer;

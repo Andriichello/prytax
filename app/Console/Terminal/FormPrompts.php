@@ -13,7 +13,10 @@ use Laravel\Prompts\Terminal;
  * which it has left its full screen for), read through a `FormTerminal` (Esc cancels; a terminal gone, or the app
  * ending, stops it), with Ctrl+C cancelling the form (`FormCancelled`) instead of ending the process, which is Prompts'
  * own default, and never Prompts' fallback to plain questions (which Laravel turns on in unit tests): the form reads
- * the terminal it is given. It is drawn as the terminal's screens are: without colour where they have none
+ * the terminal it is given. A plain command's form on a real terminal (none given, Prompts' own, stdin and stdout a
+ * tty) reads through an `AppTerminal` that watches it as the full-screen app's screens are (`AppTerminal::watching()`):
+ * left behind by a `docker exec` whose client was killed, the form is cancelled, nothing written, instead of waiting
+ * for ever. It is drawn as the terminal's screens are: without colour where they have none
  * (`NO_COLOR`, a `TERM` without colour, output not decorated), in ASCII with `--ascii` (`PRYTAX_TERMINAL_ASCII`),
  * through `FormOutput`; with colour and Unicode exactly as Prompts draws it. Prompts' terminal, output, cancel handler
  * and fallback are as before once the form ends, however it ends. Never instantiated: it reaches Prompts' static
@@ -45,7 +48,10 @@ abstract class FormPrompts extends Prompt
         $fallback = static::$shouldFallback;
         $color ??= Theme::depthFor(getenv(), $output->isDecorated()) !== Theme::NoColor;
         $ascii ??= Glyphs::asciiFor(false, getenv());
-        static::$terminal = new FormTerminal($terminal ?? static::terminal(), $stops);
+        $watching = $terminal === null && get_class(static::terminal()) === Terminal::class && stream_isatty(STDIN) && stream_isatty(STDOUT)
+            ? AppTerminal::watching()
+            : null;
+        static::$terminal = new FormTerminal($watching ?? $terminal ?? static::terminal(), $stops);
         static::$cancelUsing = fn () => throw new FormCancelled;
         static::$shouldFallback = false;
 
@@ -56,6 +62,12 @@ abstract class FormPrompts extends Prompt
         try {
             return $form();
         } finally {
+            if ($watching !== null) {
+                // A prompt cancelled by an exception may still be held: its destructor restores the tty, so it goes first
+                gc_collect_cycles();
+                $watching->restoreTty();
+            }
+
             static::$cancelUsing = null;
             static::$shouldFallback = $fallback;
             static::$terminal = $previous ?? new Terminal;

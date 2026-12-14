@@ -250,7 +250,8 @@ final class NewReceiptForm
     }
 
     /**
-     * Ask the date the money arrived: the one given, unless refused; else today's, as the screens write a date.
+     * Ask the date the money arrived: the one given, unless refused; else today's, as the screens write a date. A
+     * date after today is refused in place.
      *
      * @param string|null $before What was typed before.
      * @param string|null $error
@@ -269,7 +270,9 @@ final class NewReceiptForm
         return $this->text(
             trans('terminal.receipt.date', ['format' => $format]),
             $before ?? (isset($this->given['date']) ? $this->receipts->text()->text->date($this->given['date']) : CarbonImmutable::today()->format(trans('terminal.date_format'))),
-            fn (string $value) => NewReceipt::dateOf($value) === null ? trans('terminal.app.ask.bad_date', ['format' => $format]) . " $value" : null,
+            fn (string $value) => NewReceipt::dateOf($value) === null
+                ? trans('terminal.app.ask.bad_date', ['format' => $format]) . " $value"
+                : NewReceipt::futureError((string) NewReceipt::dateOf($value)),
             $error,
         );
     }

@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Auth;
 use PryTax\Enums\ItemUnit;
 use PryTax\Helpers\Decimal;
 use PryTax\Models\Account;
+use PryTax\Models\ChargeType;
 use PryTax\Models\Client;
 use PryTax\Models\Contract;
 use PryTax\Models\Profile;
@@ -18,9 +19,10 @@ use PryTax\Models\Project;
  * The terminal's new invoice of a ФОП (design §4, decision 4): one line from a contract, a month's hours at the
  * contract's rate for the month, or an amount where the contract gives no rate; everything else as the web app's
  * «Новий інвойс» starts it, from `GET invoices/defaults` (the currency, the dates, the receiving account and its
- * payment sections, the line's description, the number the freeze would give). A contract, whose client has charge
- * types with rates of their own, a client without an active contract, or a contract that gives no description, is
- * refused with "make it in the web app". The draft is sent as the web app's form sends a one-line invoice, through
+ * payment sections, the line's description, the number the freeze would give). A client with charge types of its own,
+ * or without an active contract, is refused with "make it in the web app" as soon as it is chosen
+ * (`assertInvoiceable()`), as is a contract that gives no description. The month is one from the contract's start to
+ * twelve months ahead of today (`monthError()`); one not ended yet is allowed, and the summary says so. The draft is sent as the web app's form sends a one-line invoice, through
  * the app's own API (`POST invoices`, then `POST invoices/{id}/freeze` when asked). The clients and contracts are read
  * as the user sees them, in a rolled-back read, and named by id or part of a name, as `--profile` names a ФОП.
  *
@@ -76,7 +78,7 @@ class NewInvoice
      *
      * @param int $client
      *
-     * @return list<array{id: int, name: string, number: string|null}>
+     * @return list<array{id: int, name: string, number: string|null, started_at: string|null}>
      */
     public function contracts(int $client): array
     {
@@ -87,8 +89,105 @@ class NewInvoice
             ->orderBy('name')
             ->orderBy('id')
             ->get()
-            ->map(fn (Contract $contract) => ['id' => (int) $contract->id, 'name' => (string) $contract->name, 'number' => $contract->number])
+            ->map(fn (Contract $contract) => ['id' => (int) $contract->id, 'name' => (string) $contract->name, 'number' => $contract->number, 'started_at' => $contract->started_at?->toDateString()])
             ->all());
+    }
+
+    /**
+     * Refuse, as soon as it is chosen, a client the terminal can't make an invoice of: one with active charge types of
+     * its own (whose lines the web app's form asks), or without an active contract.
+     *
+     * @param array{id: int} $client
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    public function assertInvoiceable(array $client): void
+    {
+        $hasChargeTypes = $this->session->read($this->profile, fn () => ChargeType::query()->where('client_id', $client['id'])->where('is_active', true)->exists());
+
+        if ($hasChargeTypes) {
+            throw $this->webOnly('charge_types');
+        }
+
+        if ($this->contracts($client['id']) === []) {
+            throw $this->webOnly('no_contract');
+        }
+    }
+
+    /**
+     * Get the months a new invoice of the contract may be for: from the month the contract starts (any, without a
+     * start) to twelve months ahead of today's.
+     *
+     * @param array{started_at?: string|null} $contract
+     * @param CarbonImmutable|null $today
+     *
+     * @return array{0: CarbonImmutable|null, 1: CarbonImmutable} The first and the last month's first days.
+     */
+    public static function monthsOf(array $contract, ?CarbonImmutable $today = null): array
+    {
+        $started = $contract['started_at'] ?? null;
+
+        return [
+            $started === null ? null : CarbonImmutable::parse($started)->startOfMonth(),
+            ($today ?? CarbonImmutable::today())->startOfMonth()->addMonthsNoOverflow(12),
+        ];
+    }
+
+    /**
+     * Get why a month can't be a new invoice's of the contract, as the form says it under the field, or null: before
+     * the contract starts, or more than twelve months ahead of today's.
+     *
+     * @param array{started_at?: string|null} $contract
+     * @param CarbonImmutable $month
+     *
+     * @return string|null
+     */
+    public function monthError(array $contract, CarbonImmutable $month): ?string
+    {
+        [$first, $last] = self::monthsOf($contract);
+        $month = $month->startOfMonth();
+
+        return match (true) {
+            $first !== null && $month->lt($first) => trans('terminal.new_invoice.before_contract', ['date' => $this->text()->text->date($contract['started_at']), 'month' => self::monthText($first)]),
+            $month->gt($last) => trans('terminal.new_invoice.too_far', ['month' => self::monthText($last)]),
+            default => null,
+        };
+    }
+
+    /**
+     * Refuse a month given by an option (`--period`) that can't be a new invoice's of the contract, saying why.
+     *
+     * @param array{started_at?: string|null} $contract
+     * @param CarbonImmutable $month
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    public function assertMonth(array $contract, CarbonImmutable $month): void
+    {
+        [$first, $last] = self::monthsOf($contract);
+        $month = $month->startOfMonth();
+
+        if ($first !== null && $month->lt($first)) {
+            throw new TerminalException(trans('terminal.errors.month_before_contract', ['month' => self::monthText($month), 'date' => $this->text()->text->date($contract['started_at'])]));
+        }
+
+        if ($month->gt($last)) {
+            throw new TerminalException(trans('terminal.errors.month_too_far', ['month' => self::monthText($month), 'latest' => self::monthText($last)]));
+        }
+    }
+
+    /**
+     * Write a month as the screens do (`11.2026`, `2026-11`).
+     *
+     * @param CarbonImmutable $month
+     *
+     * @return string
+     */
+    public static function monthText(CarbonImmutable $month): string
+    {
+        return trans('terminal.invoices.month', ['month' => $month->format('m'), 'year' => $month->format('Y')]);
     }
 
     /**
@@ -318,7 +417,7 @@ class NewInvoice
 
     /**
      * Get the plan's summary, a line each: the client and contract, the period, the line and the total, the number
-     * the freeze would give, the due date, the receiving account.
+     * the freeze would give, the due date, the receiving account; and, for a month that hasn't ended yet, a note.
      *
      * @param array<string, mixed> $plan
      *
@@ -333,8 +432,7 @@ class NewInvoice
             ? $text->quantity(['quantity' => $plan['quantity'], 'unit' => 'hour', 'unit_price' => $plan['unit_price']])
             : $text->money($plan['unit_price'], $plan['currency']);
         $label = fn (string $field) => trans("terminal.new_invoice.summary.$field");
-
-        return [
+        $rows = [
             [$label('client'), "{$plan['client']['name']} · {$plan['contract']['name']}"],
             [$label('period'), $period],
             [$label('line'), $line],
@@ -343,6 +441,13 @@ class NewInvoice
             [$label('due'), $text->text->date($plan['due_at'])],
             [$label('account'), $plan['account'] ?? trans('terminal.dash')],
         ];
+
+        // A month that hasn't ended yet is allowed, and said
+        if ($month->endOfMonth()->startOfDay()->gte(CarbonImmutable::today())) {
+            $rows[] = [$label('note'), trans('terminal.new_invoice.not_ended', ['date' => $text->text->date($month->endOfMonth()->toDateString())])];
+        }
+
+        return $rows;
     }
 
     /**

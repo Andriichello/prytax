@@ -14,8 +14,9 @@ use function Laravel\Prompts\warning;
  *
  * The form of a new invoice (R4, design §4), asked with Laravel Prompts on the normal screen, by the full-screen app's
  * `n` and by `prytax:invoice:new` on a terminal: the client (a search in a long list, a select in a short one, skipped
- * when there is one), its contract (skipped when there is one), the month (the one before today's), then the hours at
- * the contract's rate for the month, or the amount where it gives none; then the summary (`NewInvoice::summary()`:
+ * when there is one; one the terminal can't invoice refused as soon as it is chosen), its contract (skipped when there
+ * is one), the month (the one before today's; from the contract's start to twelve months ahead, refused in place
+ * otherwise), then the hours at the contract's rate for the month, or the amount where it gives none; then the summary (`NewInvoice::summary()`:
  * the number the freeze would give, the total, the due date, the account) and the question. What the options give is
  * not asked. A 422 of the API puts its messages under the fields they belong to (the rest above the summary) and asks
  * the form again with what was typed; any other answer is the caller's. Every text fits the width: labels are short,
@@ -113,12 +114,15 @@ final class NewInvoiceForm
 
         if (isset($this->given['month']) && !isset($errors['month'])) {
             $month = $this->given['month'];
+            $this->invoices->assertMonth($contract, $month);
             $monthTyped = $month->format('Y-m');
         } else {
             $monthTyped = $this->text(
                 trans('terminal.new_invoice.month', ['format' => trans('terminal.new_invoice.month_format')]),
                 $typed['month'] ?? $this->monthText($this->given['month'] ?? NewInvoice::defaultMonth()),
-                fn (string $value) => NewInvoice::monthOf($value) === null ? trans('terminal.new_invoice.bad_month', ['format' => trans('terminal.new_invoice.month_format')]) : null,
+                fn (string $value) => NewInvoice::monthOf($value) === null
+                    ? trans('terminal.new_invoice.bad_month', ['format' => trans('terminal.new_invoice.month_format')])
+                    : $this->invoices->monthError($contract, NewInvoice::monthOf($value)),
                 $errors['month'] ?? null,
             );
             $month = NewInvoice::monthOf($monthTyped);
@@ -153,7 +157,8 @@ final class NewInvoiceForm
 
     /**
      * Ask the client: the one given, or the only one, unless refused; else a search in a long list, a select in a
-     * short one (and when it is asked again, with the one chosen before).
+     * short one (and when it is asked again, with the one chosen before). One the terminal can't make an invoice of
+     * (charge types of its own, no active contract) is refused at once, before anything else is asked.
      *
      * @param int|null $before
      * @param string|null $error
@@ -163,6 +168,24 @@ final class NewInvoiceForm
      * @throws TerminalException
      */
     protected function askClient(?int $before, ?string $error): array
+    {
+        $client = $this->chooseClient($before, $error);
+        $this->invoices->assertInvoiceable($client);
+
+        return $client;
+    }
+
+    /**
+     * Choose the client, as `askClient()` asks it.
+     *
+     * @param int|null $before
+     * @param string|null $error
+     *
+     * @return array{id: int, name: string}
+     * @throws FormCancelled
+     * @throws TerminalException
+     */
+    protected function chooseClient(?int $before, ?string $error): array
     {
         $clients = $this->invoices->clients();
 

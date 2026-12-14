@@ -224,6 +224,103 @@ class QuarterTaxes
     }
 
     /**
+     * Get the quarter's lines `P` leaves out (of the taxes given, all by default): its sent payments, which aren't
+     * confirmed yet (each is confirmed with `p` on its line). A failed payment isn't left out: its obligation is an
+     * unpaid line again, which `P` pays.
+     *
+     * @param array<string, mixed> $quarter As `QuarterData` gives it.
+     * @param list<string> $taxes
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function leftOut(array $quarter, array $taxes = []): array
+    {
+        return array_values(array_filter($quarter['taxes'] ?? [], fn (array $line) => $line['status'] === 'sent' && ($taxes === [] || in_array($line['tax_type'], $taxes, true))));
+    }
+
+    /**
+     * Say what `P` leaves out, or null when nothing: how many sent payments, their sums per tax, and that each is
+     * confirmed with `p` on its line (in the full-screen app, `$plain` for a command's output).
+     *
+     * @param list<array<string, mixed>> $lines As `leftOut()` gives them.
+     * @param TerminalText $text
+     * @param bool $plain
+     *
+     * @return string|null
+     */
+    public static function leftOutText(array $lines, TerminalText $text, bool $plain = false): ?string
+    {
+        return $lines === [] ? null : trans($plain ? 'terminal.taxes.left_out_plain' : 'terminal.taxes.left_out', ['count' => count($lines), 'totals' => self::totals($lines, $text)]);
+    }
+
+    /**
+     * Get what `P` leaves out, as data: how many sent payments, and their sums per tax.
+     *
+     * @param list<array<string, mixed>> $lines As `leftOut()` gives them.
+     *
+     * @return array{sent: array{count: int, totals: array<string, string>}}
+     */
+    public static function leftOutData(array $lines): array
+    {
+        $totals = [];
+
+        foreach (self::TAXES as $tax) {
+            $amounts = array_column(array_filter($lines, fn (array $line) => $line['tax_type'] === $tax), 'amount');
+
+            if ($amounts !== []) {
+                $totals[$tax] = Decimal::money(Decimal::sum($amounts));
+            }
+        }
+
+        return ['sent' => ['count' => count($lines), 'totals' => $totals]];
+    }
+
+    /**
+     * Get what is still to pay for the quarter, as its declaration says (net of payments and opening balances): the
+     * total and each tax's.
+     *
+     * @param array<string, mixed> $quarter As `QuarterData` gives it.
+     *
+     * @return array{total: string, taxes: array<string, string>}
+     */
+    public static function toPay(array $quarter): array
+    {
+        return [
+            'total' => (string) $quarter['to_pay'],
+            'taxes' => array_map(fn (array $tax) => (string) $tax['to_pay'], $quarter['remaining'] ?? []),
+        ];
+    }
+
+    /**
+     * Say what is still to pay for the quarter, as its declaration says: the total and the taxes that still owe, or
+     * that nothing is left.
+     *
+     * @param array<string, mixed> $quarter As `QuarterData` gives it.
+     * @param TerminalText $text
+     *
+     * @return string
+     */
+    public static function stillToPay(array $quarter, TerminalText $text): string
+    {
+        $name = $text->quarter((int) $quarter['quarter'], (int) $quarter['year']);
+        $toPay = self::toPay($quarter);
+
+        if (!Decimal::of($toPay['total'])->isPositive()) {
+            return trans('terminal.taxes.nothing_to_pay', ['quarter' => $name]);
+        }
+
+        $taxes = [];
+
+        foreach (self::TAXES as $tax) {
+            if (isset($toPay['taxes'][$tax]) && Decimal::of($toPay['taxes'][$tax])->isPositive()) {
+                $taxes[] = trans('terminal.taxes.total', ['tax' => self::taxName($tax), 'amount' => $text->money($toPay['taxes'][$tax])]);
+            }
+        }
+
+        return trans('terminal.taxes.still_to_pay', ['quarter' => $name, 'total' => $text->money($toPay['total']), 'taxes' => implode(', ', $taxes)]);
+    }
+
+    /**
      * Determine whether the web app opens the line's payment, so that it may be changed: a receipt's ЄП or ВЗ, a
      * month's ЄСВ (not one allocated to a whole quarter).
      *
@@ -549,7 +646,8 @@ class QuarterTaxes
     }
 
     /**
-     * Get the question of every unpaid line of the quarter paid: how many, the sums per tax, the account.
+     * Get the question of every unpaid line of the quarter paid: how many, the sums per tax, the account, and what it
+     * leaves out (the sent payments, confirmed each with `p`).
      *
      * @param array<string, mixed> $quarter
      * @param list<array<string, mixed>> $lines
@@ -560,11 +658,14 @@ class QuarterTaxes
      */
     public static function payAllQuestion(array $quarter, array $lines, ?array $account, TerminalText $text): string
     {
+        $leftOut = self::leftOutText(self::leftOut($quarter), $text);
+
         return trans('terminal.taxes.ask_pay_all', [
             'quarter' => $text->quarter((int) $quarter['quarter'], (int) $quarter['year']),
             'count' => count($lines),
             'totals' => self::totals($lines, $text),
             'account' => self::fromAccount($account),
+            'left_out' => $leftOut === null ? '' : " $leftOut",
         ]);
     }
 

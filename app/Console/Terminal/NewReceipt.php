@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use PryTax\Enums\AccountKind;
+use PryTax\Helpers\Decimal;
 use PryTax\Models\Account;
 use PryTax\Models\Contract;
 use PryTax\Models\Profile;
@@ -179,6 +180,39 @@ class NewReceipt
     }
 
     /**
+     * Get why a date can't be a receipt's, tax payment's or declaration's in the terminal, or null: after today (the
+     * API takes a receipt a day ahead; the terminal doesn't).
+     *
+     * @param string $date `Y-m-d`.
+     *
+     * @return string|null
+     */
+    public static function futureError(string $date): ?string
+    {
+        $today = CarbonImmutable::today();
+
+        return $date > $today->toDateString() ? trans('terminal.form.future', ['today' => $today->format(trans('terminal.date_format'))]) : null;
+    }
+
+    /**
+     * Refuse a date given by an option (`--date`) after today.
+     *
+     * @param string $date `Y-m-d`.
+     * @param string $typed As it was given.
+     *
+     * @return void
+     * @throws TerminalException
+     */
+    public static function assertNotFuture(string $date, string $typed): void
+    {
+        $today = CarbonImmutable::today();
+
+        if ($date > $today->toDateString()) {
+            throw new TerminalException(trans('terminal.errors.future_date', ['date' => $typed, 'today' => $today->format(trans('terminal.date_format'))]));
+        }
+    }
+
+    /**
      * Get the plan of a receipt: what it is of, its date, amount and account, and the body the API is sent, as the web
      * app's form sends a receipt of one invoice, or of a contract's month without an invoice (its notes left empty).
      *
@@ -274,7 +308,7 @@ class NewReceipt
     /**
      * Get the summary of the receipt, as the preview answers it, a line each: what it is of, the date, the amount, the
      * account, the NBU rate and its date, the UAH amount, ЄП and ВЗ, and what it leaves of the invoice (or that it
-     * pays it, so it will be marked paid).
+     * pays it, so it will be marked paid, and by how much it is more than was left, which the API allows).
      *
      * @param array<string, mixed> $plan
      * @param array<string, mixed> $preview The preview's data.
@@ -303,8 +337,13 @@ class NewReceipt
         ];
 
         if (is_array($coverage)) {
+            // More than was left is recorded as the API allows, and said: by how much
+            $excess = ($coverage['overpaid'] ?? false) ? $text->money(Decimal::money(Decimal::of((string) $coverage['paid_amount'])->minus(Decimal::of((string) $coverage['total']))), $currency) : null;
+            $date = $text->text->date((string) $preview['received_at']);
+            $isPaid = ($coverage['status'] ?? null) === 'paid';
             $rows[] = [$label('left'), match (true) {
-                (bool) $coverage['covers_total'] && ($coverage['status'] ?? null) !== 'paid' => trans('terminal.receipt.pays', ['date' => $text->text->date((string) $preview['received_at'])]),
+                $excess !== null => trans($isPaid ? 'terminal.receipt.paid_over' : 'terminal.receipt.pays_over', ['excess' => $excess, 'date' => $date]),
+                (bool) $coverage['covers_total'] && !$isPaid => trans('terminal.receipt.pays', ['date' => $date]),
                 (bool) $coverage['covers_total'] => trans('terminal.receipt.paid'),
                 default => $text->money((string) $coverage['remaining'], $currency),
             }];

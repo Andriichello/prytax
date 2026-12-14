@@ -23,8 +23,9 @@ use PryTax\Services\Invoices\InvoiceFileNamer;
  * The terminal's list of a ФОП's invoices: the documents (generated and uploaded, not the virtual records of payments
  * without an invoice), newest issued first, by the year of issue, each with its number (a draft's preview, as Інвойси
  * shows it), client, period, dates, total and currency, status, what its receipts cover (`paid_amount`), what is left
- * to pay while it is open, since when it is overdue, its items and its PDF's file name; and how many invoices each of
- * the list's filters (`all`, `unpaid`, `drafts`) holds. The invoices are the API's own: `InvoiceRepository::builder()`
+ * to pay while it is open, since when it is overdue (its due date, as the overview names a missed deadline), its items
+ * and its PDF's file name; how many invoices each of the list's filters (`all`, `unpaid`, `drafts`) holds; and whether
+ * the user may create one (the API's policy). The invoices are the API's own: `InvoiceRepository::builder()`
  * (the user's `index`, the `period` and `status` filters, the default sort, `paid_amount`) and `InvoiceResource`, as
  * `GET profiles/{profile}/invoices` and Claude's `list-invoices` read them; overdue is Інвойси's rule (ready or sent,
  * its due date past, less received than its total). Run it inside `TerminalSession::read()`.
@@ -67,6 +68,7 @@ class InvoicesData
      *     today: string,
      *     loaded_at: string,
      *     counts: array{all: int, unpaid: int, drafts: int},
+     *     can_create: bool,
      *     years: list<array{year: int, invoices: list<array<string, mixed>>}>,
      * }
      */
@@ -112,6 +114,7 @@ class InvoicesData
             'today' => $today->toDateString(),
             'loaded_at' => CarbonImmutable::now()->toIso8601String(),
             'counts' => $counts,
+            'can_create' => (bool) Auth::user()?->can('create', Invoice::class),
             'years' => $years,
         ];
     }
@@ -193,8 +196,8 @@ class InvoicesData
             'total' => $resource['total'],
             'received' => $resource['paid_amount'],
             'outstanding' => $isOpen ? Decimal::money($left) : null,
-            // The first day it is overdue: the day after its due date
-            'overdue_since' => $isOverdue ? $dueAt->addDay()->toDateString() : null,
+            // Overdue since its due date, written as the overview writes a missed deadline («прострочено з 19.11.2026»)
+            'overdue_since' => $isOverdue ? $dueAt->toDateString() : null,
             'items' => $invoice->items->map(fn (InvoiceItem $item) => self::itemOf((new InvoiceItemResource($item))->toArray($request)))->values()->all(),
             'file_name' => $this->fileNameOf($invoice),
             'has_file' => $invoice->primary_file_id !== null,

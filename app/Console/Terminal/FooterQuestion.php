@@ -15,9 +15,9 @@ use Throwable;
  * it, `Esc`, `n` or Ctrl+C leaves it; a write that can't be taken back (the declaration submitted) is done only by
  * `y`, and Enter then says so. A date takes digits and separators, Backspace takes the last one back, Ctrl+U clears
  * it, and one that isn't a date, or is after today, is refused in place (the footer says why, the typing kept). The
- * line drops its keys' words, then the keys, where it doesn't fit; a question wider than the line (a summary of many
- * lines paid) wraps onto up to four lines (more where the app gives them), the date and the keys after its last;
- * nothing but an absurdly long question is cut.
+ * line drops its keys' words where they don't fit, never the keys; a question wider than the line (a summary of many
+ * lines paid) wraps onto up to four lines (more where the app gives them), the date and the keys after its last, the
+ * keys on a line of their own where they don't fit beside it; nothing but an absurdly long question is cut.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -184,9 +184,10 @@ final class FooterQuestion
 
     /**
      * Get the footer's line: the question (and the date typed, with a cursor), or why the date was refused, then the
-     * keys (`y` for Enter where only `y` does it); at most the width. Where the question doesn't fit on one line, its
-     * lines, joined by a newline: the text wrapped at words onto up to `$lines` lines (the last cut, only where it is
-     * longer still), the date typed and the keys, where they fit, after the last.
+     * keys (`y` for Enter where only `y` does it); at most the width. Where the question and its keys don't fit on
+     * one line, its lines, joined by a newline: the text wrapped at words onto up to `$lines` lines (the last cut, only
+     * where it is longer still), the date typed after the last, and the keys after it where they fit, else on a line
+     * of their own (or, with no line left, after the last cut short: the keys are never left out).
      *
      * @param int $width
      * @param Style $style
@@ -210,14 +211,11 @@ final class FooterQuestion
         $variants = [
             $style->bold($enter) . ' ' . $style->dim($yes) . '  ' . $style->bold('esc') . ' ' . $style->dim($no),
             $style->bold($enter) . '/' . $style->bold('esc'),
-            '',
         ];
 
         foreach ($variants as $keys) {
-            $line = $keys === '' ? $head : $head . '  ' . $keys;
-
-            if (Cells::width($line) <= $width) {
-                return $line;
+            if (Cells::width($head . '  ' . $keys) <= $width) {
+                return $head . '  ' . $keys;
             }
         }
 
@@ -229,21 +227,27 @@ final class FooterQuestion
 
         $last = array_key_last($lines);
 
-        if (Cells::width($lines[$last] . $input) <= $width - 2) {
-            $lines[$last] .= $input;
-        } elseif (count($lines) === $most) {
-            $lines[$last] = $style->truncate($lines[$last], max(1, $width - 2 - Cells::width($input))) . $input;
-        } else {
+        if ($input !== '' && Cells::width($lines[$last] . $input) > $width - 2 && count($lines) < $most) {
             $lines[] = ltrim($input);
+            $input = '';
             $last++;
         }
 
-        foreach ($variants as $keys) {
-            if ($keys !== '' && Cells::width($lines[$last] . '  ' . $keys) <= $width - 2) {
-                $lines[$last] .= '  ' . $keys;
+        // The keys after the date, else on a line of their own, else (no line left) after the last line cut short
+        $fits = array_values(array_filter($variants, fn (string $keys) => Cells::width($lines[$last] . $input . '  ' . $keys) <= $width - 2));
 
-                break;
+        if ($fits === [] && count($lines) < $most) {
+            $lines[$last] .= $input;
+            $lines[] = Cells::width($variants[0]) <= $width - 2 ? $variants[0] : $variants[1];
+        } else {
+            $keys = '  ' . ($fits[0] ?? $variants[1]);
+            $room = $width - 2 - Cells::width($input . $keys);
+
+            if (Cells::width($lines[$last]) > $room) {
+                $lines[$last] = $style->truncate($lines[$last], max(1, $room));
             }
+
+            $lines[$last] .= $input . $keys;
         }
 
         return implode("\n", array_map(fn (string $line, int $index) => ($index === 0 ? $mark : ' ') . ' ' . $line, $lines, array_keys($lines)));

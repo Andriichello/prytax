@@ -436,6 +436,24 @@ class ScreensTest extends TestCase
     }
 
     /**
+     * Test that where the quarter's heading and its left-to-pay line wrap at a separator, the separator starts the next
+     * line: none is lost at the break.
+     *
+     * @return void
+     */
+    public function testKeepsTheSeparatorWhereTheLeftToPayLineWraps(): void
+    {
+        $app = $this->app(60, 40);
+        $app->quarters = ['2026-3' => $this->quarterFixture(2026, 3, 5)];
+        $app->opened = [[2026, 3]];
+        $app->screen = TerminalApp::Quarter;
+        $lines = str_replace("\u{202F}", ' ', implode("\n", $this->text($app->frame())));
+
+        $this->assertStringContainsString("III кв. 2026 · ● прострочено з 19.11.2026\n   · до сплати 65 707.02 · 01.07.2026 – 30.09.2026", $lines);
+        $this->assertStringContainsString("Залишилось сплатити: 65 707.02 (ЄП 50 000.00\n   · ВЗ 10 000.00 · ЄСВ 5 707.02)", $lines);
+    }
+
+    /**
      * Test that where fewer than five receipts would fit under the declaration, the whole body scrolls as one, without
      * the blank lines between its blocks, and its last line says which receipts are in view and whether it goes on
      * below the window.

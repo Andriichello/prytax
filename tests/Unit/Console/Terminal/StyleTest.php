@@ -33,18 +33,18 @@ class StyleTest extends TestCase
     }
 
     /**
-     * Test that a separator between parts is left out where the line breaks, and kept where they fit together; each
-     * part keeps its style.
+     * Test that a separator between parts starts the next line where the line breaks there (never lost), and stays
+     * between them where they fit together; each part keeps its style.
      *
      * @return void
      */
-    public function testLeavesOutTheSeparatorWhereALineBreaks(): void
+    public function testStartsTheNextLineWithTheSeparatorWhereALineBreaks(): void
     {
         $style = Style::plain();
         $parts = [['III кв. 2026', 'bold'], [' · '], ['сплачено · до сплати 0.00'], [' · 01.07.2026', 'dim']];
 
         $this->assertSame(['III кв. 2026 · сплачено · до сплати 0.00 · 01.07.2026'], array_map(Cells::strip(...), $style->flow($parts, 60)));
-        $this->assertSame(['III кв. 2026 · сплачено', '  до сплати 0.00 · 01.07.2026'], array_map(Cells::strip(...), $style->flow($parts, 32)));
+        $this->assertSame(['III кв. 2026 · сплачено', '  · до сплати 0.00 · 01.07.2026'], array_map(Cells::strip(...), $style->flow($parts, 32)));
 
         $lines = $style->flow($parts, 32);
 

@@ -103,7 +103,8 @@ class WriteRefusalsTest extends TestCase
 
     /**
      * Test that an error raised before the session is open is said in the acting user's language (here Ukrainian, the
-     * app's being English): another user named, a language the app hasn't; and in `--locale` where it is valid.
+     * app's being English): another user named, a language the app hasn't, the terminal turned off (who turned it off);
+     * in `--locale` where it is valid; and in the app's language where no user's is known.
      *
      * @return void
      */
@@ -121,10 +122,20 @@ class WriteRefusalsTest extends TestCase
         $this->assertSame(1, Artisan::call('prytax:invoices', ['--user' => 'maria@example.com', '--locale' => 'en', '--no-interaction' => true]));
         $this->assertStringContainsString('The terminal acts as ' . $this->owner->email, Artisan::output());
 
-        // Off, there is no acting user to take the language of: the app's
-        DB::table('integrations')->update(['enabled_at' => null]);
+        // Turned off: in the language of who turned it off; with no terminal at all, no user's is known: the app's
+        DB::table('integrations')->update(['enabled_at' => null, 'enabled_by_user_id' => null, 'disabled_at' => now(), 'disabled_by_user_id' => $this->owner->id]);
+        $this->assertSame(1, Artisan::call('prytax:invoices', ['--no-interaction' => true]));
+        $this->assertStringContainsString('Термінал вимкнено', Artisan::output());
+
+        // Setting a language sets `app.locale`: the app's English again
+        config(['app.locale' => 'en']);
+        DB::table('integrations')->delete();
         $this->assertSame(1, Artisan::call('prytax:invoices', ['--no-interaction' => true]));
         $this->assertStringContainsString('The terminal is turned off', Artisan::output());
+
+        config(['app.locale' => 'uk']);
+        $this->assertSame(1, Artisan::call('prytax:invoices', ['--no-interaction' => true]));
+        $this->assertStringContainsString('Термінал вимкнено', Artisan::output());
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace PryTax\Console\Terminal;
 
+use Closure;
 use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -21,6 +22,15 @@ use Throwable;
  * it is opened (keeping what was loaded until `r`) with a «loading» line meanwhile, and **always restores the
  * terminal** (the cursor, the screen, the line wrap, the tty's mode) on quit, Ctrl+C, an exception, `SIGTERM`,
  * `SIGHUP` and `SIGINT`.
+ *
+ * It writes through its source, where that is a `TerminalWriter` and the integration allows changes (R4): an
+ * invoice's status keys (`z` freeze, `Z` unfreeze, `s` sent, `x` cancel, Backspace/Delete a draft, only those its
+ * status allows) ask one question on the footer (`FooterQuestion`: yes or no, or a date), and `n` on the list asks a
+ * new invoice's form with Laravel Prompts on the normal screen (`inForm()`: the full screen left and taken back, the
+ * tty's mode, the cursor and the size as they were, Ctrl+C and Esc cancelling the form only, the terminal's liveness
+ * not watched meanwhile). A write's refusal is one line on the footer; after a write the list and the invoice are
+ * read again. Without changes allowed the write keys are left out of the footer, and pressing one says where an owner
+ * allows them.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -334,6 +344,40 @@ class TerminalApp
     protected bool $resized = false;
 
     /**
+     * What the app writes through, or null when it only reads.
+     *
+     * @var TerminalWriter|null
+     */
+    protected ?TerminalWriter $writer;
+
+    /**
+     * The question asked on the footer, or null.
+     *
+     * @var FooterQuestion|null
+     */
+    public ?FooterQuestion $question = null;
+
+    /**
+     * What a write did, for the footer, or null.
+     *
+     * @var string|null
+     */
+    public ?string $notice = null;
+
+    /**
+     * The keys of an invoice's actions, which write.
+     *
+     * @var array<string, list<string>>
+     */
+    public const array ACTION_KEYS = [
+        'freeze' => ['z'],
+        'unfreeze' => ['Z'],
+        'send' => ['s'],
+        'cancel' => ['x'],
+        'delete' => [Key::BACKSPACE, "\x08", Key::DELETE],
+    ];
+
+    /**
      * TerminalApp constructor.
      *
      * @param TerminalSource $source
@@ -357,6 +401,7 @@ class TerminalApp
         protected array $place = []
     ) {
         $this->profile = $profile;
+        $this->writer = $source instanceof TerminalWriter ? $source : null;
         $this->style = new Style(new Theme(Theme::depthFor($env, $output->isDecorated())), Glyphs::of(Glyphs::asciiFor($ascii, $env)));
     }
 
@@ -452,7 +497,13 @@ class TerminalApp
      */
     public function handle(string $key): void
     {
-        $this->message = null;
+        $this->message = $this->notice = null;
+
+        if ($this->question !== null) {
+            $this->onQuestion($key);
+
+            return;
+        }
 
         if (in_array($key, ['q', 'Q', Key::CTRL_C, Key::CTRL_D], true)) {
             $this->quit();
@@ -633,8 +684,10 @@ class TerminalApp
             return Frame::tooSmall($cols, $rows, $this->style);
         }
 
-        $height = Frame::bodyHeight($rows);
         $width = $cols - 2;
+        $footer = $this->footer($width);
+        // A message wider than the footer wraps onto up to four lines, which the body gives up
+        $height = Frame::bodyHeight($rows) - ($footer === null ? 0 : substr_count($footer, "\n"));
         $profile = $this->overview['profile'] ?? $this->invoices['profile'] ?? null;
         $title = $profile === null ? 'PryTax' : TerminalText::title($profile);
         $loaded = $this->tab === 'invoices' && $this->invoices !== null ? $this->invoices['loaded_at'] : $this->overview['loaded_at'] ?? null;
@@ -659,11 +712,36 @@ class TerminalApp
             $body = [...array_fill(0, intdiv($height, 2), ''), Cells::center(trans('terminal.app.loading'), $width)];
         }
 
-        $keys = $this->message !== null
-            ? [[$this->style->color('!', 'danger'), $this->message, 9]]
-            : $this->keys();
+        // The screen's keys after its body, which tells whether it scrolls
+        return Frame::lines($cols, $rows, $title, $aside, array_map(fn (string $line) => ' ' . $line, $body), $footer ?? $this->keys(), $this->style, $this->tabs());
+    }
 
-        return Frame::lines($cols, $rows, $title, $aside, array_map(fn (string $line) => ' ' . $line, $body), $keys, $this->style, $this->tabs());
+    /**
+     * Get the footer's own lines, joined by a newline: the question asked, or a message (why something failed, what a
+     * write did) wrapped onto up to four lines; or null for the screen's keys.
+     *
+     * @param int $width
+     *
+     * @return string|null
+     */
+    protected function footer(int $width): ?string
+    {
+        if ($this->question !== null) {
+            return $this->question->line($width, $this->style);
+        }
+
+        if ($this->message === null && $this->notice === null) {
+            return null;
+        }
+
+        $mark = $this->message !== null ? $this->style->color('!', 'danger') : $this->style->color($this->style->glyphs->dot, 'success');
+        $lines = $this->style->flow([[(string) ($this->message ?? $this->notice)]], max(1, $width - 2), 0);
+
+        if (count($lines) > 4) {
+            $lines = [...array_slice($lines, 0, 3), $this->style->truncate(implode(' ', array_slice($lines, 3)), $width - 2)];
+        }
+
+        return implode("\n", array_map(fn (string $line, int $index) => ($index === 0 ? $mark : ' ') . ' ' . $line, $lines, array_keys($lines)));
     }
 
     /**
@@ -751,7 +829,7 @@ class TerminalApp
 
     /**
      * Handle a key on the list of invoices: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn, Home/End (g/G) move; Tab (Shift+Tab back)
-     * switches the filter; Enter, → or l open the invoice; `f` the picker, `r` reload, `?` help.
+     * switches the filter; Enter, → or l open the invoice; `n` a new invoice; `f` the picker, `r` reload, `?` help.
      *
      * @param string $key
      *
@@ -771,6 +849,7 @@ class TerminalApp
             $key === Key::TAB => $this->cycleFilter(1),
             $key === Key::SHIFT_TAB => $this->cycleFilter(-1),
             in_array($key, [Key::ENTER, "\r", Key::RIGHT, Key::RIGHT_ARROW, 'l'], true) => $this->openInvoice(),
+            $key === 'n' => $this->newInvoice(),
             $key === 'f' && count($this->profiles) > 1 => $this->toPicker(),
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
@@ -780,7 +859,7 @@ class TerminalApp
 
     /**
      * Handle a key on an invoice: ↑/↓ (k/j, Ctrl+P/N), PgUp/PgDn or Space, Home/End (g/G) scroll it; Esc, ← or h back
-     * to the list (Backspace is left for deleting a draft); `r` reload, `?` help.
+     * to the list; `z`, `Z`, `s`, `x` and Backspace/Delete its status's writes (`ask()`); `r` reload, `?` help.
      *
      * @param string $key
      *
@@ -798,7 +877,7 @@ class TerminalApp
             in_array($key, [Key::ESCAPE, Key::LEFT, Key::LEFT_ARROW, 'h'], true) => $this->screen = self::Invoices,
             $key === 'r' => $this->reload(),
             $key === '?' => $this->help(),
-            default => null,
+            default => $this->ask($key),
         };
     }
 
@@ -1323,7 +1402,7 @@ class TerminalApp
      */
     protected function helpLines(int $width, int $height): array
     {
-        $screen = new HelpScreen($this->style, count($this->profiles) > 1, $this->helpScroll);
+        $screen = new HelpScreen($this->style, count($this->profiles) > 1, $this->helpScroll, $this->writes());
         $lines = $screen->lines($width, $height);
         $this->helpScroll = $screen->offset;
         $this->helpScrolls = $screen->scrolls;
@@ -1379,12 +1458,14 @@ class TerminalApp
                 [$arrows, $key('move'), 5],
                 ['tab', $key('filter'), 6],
                 InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter) !== [] ? ['enter', $key('open'), 9] : null,
+                $this->writes() && ($this->invoices['can_create'] ?? false) ? ['n', $key('new'), 6] : null,
                 count($this->profiles) > 1 ? ['f', $key('profile'), 4] : null,
                 ...$common,
             ])),
             self::Invoice => array_values(array_filter([
                 $this->invoiceScrolls ? [$arrows, $key('scroll'), 5] : null,
                 ['esc', $key('back'), 9],
+                ...$this->actionKeys(),
                 ...$common,
             ])),
             default => array_values(array_filter([
@@ -1396,6 +1477,262 @@ class TerminalApp
                 ...$common,
             ])),
         };
+    }
+
+    /**
+     * Determine whether the app may write: through a writer, while the integration allows changes (as last read).
+     *
+     * @return bool
+     */
+    protected function writes(): bool
+    {
+        return $this->writer !== null && $this->writer->allowsWrites();
+    }
+
+    /**
+     * Get the footer's keys of the open invoice's writes, which its status allows, while changes are allowed.
+     *
+     * @return list<array{0: string, 1: string, 2: int}>
+     */
+    protected function actionKeys(): array
+    {
+        $actions = $this->invoiceDetails[(int) $this->invoice]['actions'] ?? [];
+
+        if (!$this->writes()) {
+            return [];
+        }
+
+        $keys = [];
+
+        foreach (self::ACTION_KEYS as $action => $pressed) {
+            if (in_array($action, $actions, true)) {
+                $keys[] = [$action === 'delete' ? 'del' : $pressed[0], trans("terminal.app.keys.$action"), 6];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Ask, on the footer, the write the key stands for on the open invoice, where its status allows it: freeze,
+     * unfreeze, cancel, delete (yes or no) or sent (a date, today filled in); without changes allowed, say where an
+     * owner allows them instead.
+     *
+     * @param string $key
+     *
+     * @return void
+     */
+    protected function ask(string $key): void
+    {
+        $action = array_find_key(self::ACTION_KEYS, fn (array $pressed) => in_array($key, $pressed, true));
+        $invoice = $this->invoiceDetails[(int) $this->invoice] ?? null;
+
+        if ($action === null || $invoice === null || !in_array($action, $invoice['actions'], true)) {
+            return;
+        }
+
+        if (!$this->writes()) {
+            $this->message = trans('terminal.errors.read_only');
+
+            return;
+        }
+
+        $text = InvoiceText::of($invoice['profile']);
+        $name = trans($invoice['status'] === 'draft' ? 'terminal.app.ask.draft' : 'terminal.app.ask.invoice', ['number' => $text->fullNumber($invoice)]);
+        $question = trans("terminal.app.ask.$action", ['invoice' => $name]);
+        $path = "profiles/$this->profile/invoices/{$invoice['id']}";
+        $then = fn (?string $date) => $this->writeAction($action, $invoice, match ($action) {
+            'delete' => ['DELETE', $path, null],
+            'send' => ['POST', "$path/send", ['sent_at' => $date]],
+            default => ['POST', "$path/$action", null],
+        }, $date);
+
+        $this->question = $action === 'send'
+            ? FooterQuestion::date($question, $invoice['today'], $then)
+            : FooterQuestion::confirm($question, $then);
+    }
+
+    /**
+     * Handle a key of the footer's question: a yes does its write, a no leaves it; a date refused stays asked.
+     *
+     * @param string $key
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function onQuestion(string $key): void
+    {
+        $question = $this->question;
+        $answer = $question->handle($key);
+
+        if ($answer === null) {
+            return;
+        }
+
+        $this->question = null;
+
+        if ($answer[0] === 'yes') {
+            ($question->then)($answer[1]);
+        }
+    }
+
+    /**
+     * Write an invoice's action through the API: done, say it and read the list and the invoice again (a deleted
+     * draft's neighbour selected); refused, say why on the footer, nothing changed. The session ended ends the app.
+     *
+     * @param string $action
+     * @param array<string, mixed> $invoice
+     * @param array{0: string, 1: string, 2: array<string, mixed>|null} $request
+     * @param string|null $date
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function writeAction(string $action, array $invoice, array $request, ?string $date): void
+    {
+        try {
+            $answer = $this->writer->write(...$request);
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        if (!$answer->ok()) {
+            $this->message = trans('terminal.app.refused', ['message' => NewInvoice::refusalOf($answer)]);
+
+            return;
+        }
+
+        $text = InvoiceText::of($invoice['profile']);
+        $number = is_string($answer->data()['number'] ?? null) ? $answer->data()['number'] : $text->fullNumber($invoice);
+
+        if ($action === 'delete') {
+            $ids = array_column(InvoicesData::shown($this->invoices ?? ['years' => []], $this->filter), 'id');
+            $index = (int) array_search($invoice['id'], $ids, true);
+            $this->invoice = $ids[$index + 1] ?? $ids[$index - 1] ?? null;
+            $this->screen = $this->tabScreens['invoices'] = self::Invoices;
+        }
+
+        $this->afterWrite();
+        $this->notice = trans("terminal.app.done.$action", ['number' => $number, 'date' => $text->text->date($date)]);
+    }
+
+    /**
+     * Read again what a write of an invoice changes: the list and the invoices opened (the overview shows none of an
+     * invoice's figures; a receipt's write will read it too).
+     *
+     * @return void
+     */
+    protected function afterWrite(): void
+    {
+        $this->invoices = null;
+        $this->invoiceDetails = [];
+        $this->pending ??= $this->needed();
+    }
+
+    /**
+     * Ask a new invoice's form (`NewInvoiceForm`) on the normal screen, and come back to the list: the draft created
+     * selected and said, a refusal said, nothing said when it was cancelled. Without changes allowed, or a role that
+     * may create one, say so instead.
+     *
+     * @return void
+     * @throws SessionEnded
+     */
+    protected function newInvoice(): void
+    {
+        if ($this->invoices === null || $this->writer === null || $this->profile === null) {
+            return;
+        }
+
+        if (!$this->writes()) {
+            $this->message = trans('terminal.errors.read_only');
+
+            return;
+        }
+
+        if (!($this->invoices['can_create'] ?? false)) {
+            $this->message = trans('terminal.app.cant_create');
+
+            return;
+        }
+
+        try {
+            $new = $this->writer->newInvoice($this->profile);
+            [, $answer] = $this->inForm(fn () => (new NewInvoiceForm($new))->run());
+        } catch (FormCancelled) {
+            return;
+        } catch (SessionEnded $ended) {
+            throw $ended;
+        } catch (TerminalException $exception) {
+            $this->message = trans('terminal.app.refused', ['message' => $exception->getMessage()]);
+
+            return;
+        }
+
+        if (!$answer->ok()) {
+            $this->message = trans('terminal.app.refused', ['message' => NewInvoice::refusalOf($answer)]);
+
+            return;
+        }
+
+        $data = (array) $answer->data();
+        $this->invoice = (int) $data['id'];
+        $this->filter = in_array('draft', InvoicesData::FILTERS[$this->filter], true) ? $this->filter : 'all';
+        $this->afterWrite();
+        $this->notice = trans('terminal.app.done.created', ['number' => trans('terminal.invoices.next', ['number' => $data['number_preview'] ?? trans('terminal.invoices.no_number')])]);
+    }
+
+    /**
+     * Leave the full screen for a form of Laravel Prompts on the normal screen, and take it back after, however the
+     * form ends (finished, cancelled, refused, the terminal gone): the tty in its mode before the app for the form,
+     * Ctrl+C a key there (cancelling the form only, never a signal that ends the app), the terminal's liveness not
+     * watched meanwhile and counted from the return; then the app's tty mode, the alternate screen, the cursor hidden,
+     * the line wrap off, the size measured anew (a resize meanwhile) and the whole frame drawn.
+     *
+     * @template TResult
+     *
+     * @param Closure(): TResult $form
+     *
+     * @return TResult
+     * @throws FormCancelled
+     */
+    protected function inForm(Closure $form): mixed
+    {
+        $terminal = $this->terminal instanceof AppTerminal ? $this->terminal : null;
+        $signals = $terminal !== null && function_exists('pcntl_signal');
+        $this->write("\e[0m\e[?2026l\e[?7h\e[?25h\e[?1049l");
+        $this->terminal->restoreTty();
+        $terminal?->pause();
+
+        if ($signals) {
+            pcntl_signal(SIGINT, SIG_IGN);
+        }
+
+        try {
+            return FormPrompts::run($form, $this->terminal, fn () => $this->quitting);
+        } finally {
+            // A prompt cancelled by an exception may still be held: its destructor restores the tty, so it goes first
+            gc_collect_cycles();
+
+            try {
+                $this->terminal->setTty('-icanon -isig -echo -ixon');
+            } catch (Throwable) {
+                // The terminal is gone: the loop ends the app
+            }
+
+            $terminal?->resume();
+
+            if ($signals) {
+                pcntl_signal(SIGINT, fn () => $this->quit(130));
+            }
+
+            $this->write("\e[?1049h\e[?25l\e[?7l\e[2J");
+            $this->measure();
+            $this->resized = false;
+        }
     }
 
     /**

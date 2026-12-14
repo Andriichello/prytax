@@ -5,9 +5,10 @@ namespace PryTax\Console\Terminal;
 /**
  * Class HelpScreen.
  *
- * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices, of an invoice, of the
- * ФОП picker (when there are several ФОП) and of every screen, each with what it does, as `TerminalApp` handles them;
- * scrolled where it is taller than the body.
+ * The body of the help (`?`): the keys of the overview, of a quarter, of the list of invoices (a new one too), of an
+ * invoice (its writes too), of the footer's question, of the ФОП picker (when there are several ФОП) and of every
+ * screen, each with what it does, as `TerminalApp` handles them, and, while the integration allows no changes, that
+ * they are off and where an owner allows them; scrolled where it is taller than the body.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Console\Terminal
@@ -34,8 +35,9 @@ final class HelpScreen
      * @param Style $style
      * @param bool $hasProfiles Whether several ФОП can be read, so `f` and the picker choose another.
      * @param int $offset The first line shown before.
+     * @param bool $writes Whether the integration allows changes.
      */
-    public function __construct(protected Style $style, protected bool $hasProfiles = true, int $offset = 0)
+    public function __construct(protected Style $style, protected bool $hasProfiles = true, int $offset = 0, protected bool $writes = true)
     {
         $this->offset = $offset;
     }
@@ -71,11 +73,21 @@ final class HelpScreen
                 ['Home/End  g/G', $help('invoice_ends')],
                 ['Tab  Shift+Tab', $help('filter')],
                 ["Enter  $glyphs->right  l", $help('invoice_open')],
+                ['n', $help('new')],
             ],
             'invoice' => [
                 ["$arrows  k/j  PgUp/PgDn  Space", $help('invoice_scroll')],
                 ['Home/End  g/G', $help('invoice_scroll_ends')],
                 ["Esc  $glyphs->left  h", $help('invoice_back')],
+                ['z', $help('freeze')],
+                ['Z', $help('unfreeze')],
+                ['s', $help('send')],
+                ['x', $help('cancel')],
+                ['Backspace  Delete', $help('delete')],
+            ],
+            'question' => [
+                ['Enter  y', $help('answer_yes')],
+                ['Esc  n', $help('answer_no')],
             ],
             'picker' => $this->hasProfiles ? [
                 ["$arrows  k/j  Home/End", $help('pick')],
@@ -105,6 +117,10 @@ final class HelpScreen
         $sections = $this->sections();
         $keyWidth = max(array_map(fn (array $key) => Cells::width($key[0]), array_merge(...array_values($sections))));
         $lines = [$this->style->bold(trans('terminal.app.help.title'))];
+
+        if (!$this->writes) {
+            array_push($lines, ...$this->style->flow([[trans('terminal.app.help.writes_off'), 'warning']], $width, 0));
+        }
 
         foreach ($sections as $name => $keys) {
             $lines[] = '';

@@ -8,7 +8,8 @@ namespace PryTax\Console\Terminal;
  * A whole screen of the full-screen app as lines: exactly `rows` lines of at most `cols` cells each, a header (the
  * title and, on the right where it fits beside it, when the data was loaded), a rule (with the tabs on it, once a ФОП
  * is open: each key and name, the one shown marked on the selection's background), the screen's body, and a footer of
- * keys, which drops the least needed keys where they don't fit. Under the smallest size it is one centred line asking for a larger
+ * keys, which drops the least needed keys where they don't fit (or lines of its own: a question, a message wrapped
+ * onto a few lines, which the body gives up). Under the smallest size it is one centred line asking for a larger
  * window instead.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -70,19 +71,20 @@ final class Frame
      * @param string $title
      * @param string $aside The header's right side, such as when the data was loaded.
      * @param list<string> $body
-     * @param list<array{0: string, 1: string, 2?: int}> $keys The footer's keys and what they do, each with its priority (the lowest goes first where they don't fit).
+     * @param list<array{0: string, 1: string, 2?: int}>|string $keys The footer's keys and what they do, each with its priority (the lowest goes first where they don't fit), or its lines as they are, joined by a newline.
      * @param Style $style
      * @param list<array{0: string, 1: string, 2: bool}> $tabs The tabs on the rule: each key, name and whether it is shown.
      *
      * @return list<string>
      */
-    public static function lines(int $cols, int $rows, string $title, string $aside, array $body, array $keys, Style $style, array $tabs = []): array
+    public static function lines(int $cols, int $rows, string $title, string $aside, array $body, array|string $keys, Style $style, array $tabs = []): array
     {
         if (self::isTooSmall($cols, $rows)) {
             return self::tooSmall($cols, $rows, $style);
         }
 
-        $height = self::bodyHeight($rows);
+        $footer = is_string($keys) ? array_map(fn (string $line) => ' ' . $style->truncate($line, $cols - 2), explode("\n", $keys)) : [' ' . self::footer($keys, $cols - 2, $style)];
+        $height = max(0, self::bodyHeight($rows) - count($footer) + 1);
         $body = array_slice($body, 0, $height);
 
         // The right side gives way before the title is cut
@@ -95,7 +97,7 @@ final class Frame
             $tabs === [] ? $style->rule($cols) : self::tabs($tabs, $cols, $style),
             ...$body,
             ...array_fill(0, $height - count($body), ''),
-            ' ' . self::footer($keys, $cols - 2, $style),
+            ...$footer,
         ], $cols, $rows, $style);
     }
 

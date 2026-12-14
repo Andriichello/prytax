@@ -189,6 +189,7 @@ fi
 # says `Saved: ./name` on stderr, and removes the outbox. The full-screen app can't end to save one, so it hands over:
 # it keeps where it is beside the outbox and exits 75; ./start then moves the files and starts it again, with the same
 # options and --resume, the names saved in PRYTAX_TERMINAL_SAVED, the same run id: the app comes back to the same place.
+# An exit 75, whose outbox held nothing, isn't started again (it would only hand over again): ./start says so and fails.
 if [ -n "$command" ]; then
     if [ ! -f "$file" ] || ! docker compose --env-file "$file" ps --status running --services 2>/dev/null | grep -qx app; then
         echo "The local app doesn't run: run ./start first, then ./start $(printf '%s' "$command" | sed -e 's/^prytax://' -e 's/:/ /g')." >&2
@@ -399,6 +400,13 @@ if [ -n "$command" ]; then
         fi
 
         if [ "$status" -eq 75 ] && [ "$command" = prytax:terminal ]; then
+            # A hand-over with nothing to move would only start the app again, and again: end with a failure instead
+            if [ -z "$saved" ]; then
+                echo "The terminal stopped to save a file, but its run saved nothing: start it again (./start terminal)." >&2
+                status=1
+                break
+            fi
+
             resume=1
             continue
         fi

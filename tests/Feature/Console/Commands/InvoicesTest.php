@@ -108,8 +108,8 @@ class InvoicesTest extends TestCase
         $this->assertMatchesRegularExpression('/^Номер\s+Клієнт\s+Період\s+Дата\s+Сума\s+Валюта\s+Статус\s+Сплатити до\s+Отримано\s+Залишок$/mu', $ukrainian);
         $this->assertMatchesRegularExpression('/^2026$/mu', $ukrainian);
         $this->assertMatchesRegularExpression('/^  наст\. \S+\s+Brightline Labs LLC\s+11\.2026\s+30\.11\.2026\s+450\.00\s+USD\s+чернетка/mu', $ukrainian);
-        $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+09\.2026\s+30\.09\.2026\s+3 892\.50\s+USD\s+прострочено з 15\.10\.2026\s+14\.10\.2026\s+0\.00\s+3 892\.50$/mu', $ukrainian);
-        $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+2026-09\s+2026-09-30\s+3 892\.50\s+USD\s+overdue since 2026-10-15/mu', $english);
+        $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+09\.2026\s+30\.09\.2026\s+3 892\.50\s+USD\s+прострочено з 14\.10\.2026\s+14\.10\.2026\s+0\.00\s+3 892\.50$/mu', $ukrainian);
+        $this->assertMatchesRegularExpression('/^  \S+\s+Brightline Labs LLC\s+2026-09\s+2026-09-30\s+3 892\.50\s+USD\s+overdue since 2026-10-14/mu', $english);
         $this->assertStringNotContainsString("\e", $ukrainian . $english);
     }
 

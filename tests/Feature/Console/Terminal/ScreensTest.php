@@ -530,14 +530,21 @@ class ScreensTest extends TestCase
     {
         $app = $this->app(120, 40);
         $app->screen = TerminalApp::Help;
-        $lines = implode("\n", $this->text($app->frame()));
+        $top = $this->text($app->frame());
+        $app->handle(Key::END[0]);
+        $lines = implode("\n", [...$top, ...$this->text($app->frame())]);
 
         foreach (['↑/↓  k/j  PgUp/PgDn', 'Home/End  g/G', 'J/K  Shift+↑/↓', 'Enter  →  l', '↑/↓  k/j  PgUp/PgDn  Space', 'Esc  ←  h  Backspace', 'Вибір ФОП', '↑/↓  k/j  Home/End', 'q  Ctrl+C  Ctrl+D'] as $key) {
             $this->assertStringContainsString($key, $lines);
         }
 
         $this->assertMatchesRegularExpression('/Home\/End  g\/G\s+на початок \/ кінець надходжень/u', $lines);
-        $this->assertStringNotContainsString('гортати', $this->text($app->frame())[39]);
+        $this->assertMatchesRegularExpression('/z\s+заморозити чернетку: номер і PDF/u', $lines);
+        $this->assertMatchesRegularExpression('/Backspace  Delete\s+видалити чернетку/u', $lines);
+        $this->assertMatchesRegularExpression('/Enter  y\s+так, зробити/u', $lines);
+        // Since the invoices' writes the help is taller than 120×40: it scrolls, and says so on its footer
+        $this->assertStringContainsString('гортати', $top[39]);
+        $app->handle(Key::HOME[0]);
 
         $app->size = [80, 15];
         $frame = $this->text($app->frame());

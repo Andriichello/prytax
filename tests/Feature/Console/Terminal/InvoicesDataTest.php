@@ -26,9 +26,9 @@ use Tests\TestCase;
  *
  * The terminal's invoices (`InvoicesData`, `InvoiceData`): the list's invoices, order, numbers, totals, what was
  * received and its counts per filter equal the API's list and facets; a draft shows the number its freeze would give;
- * an open invoice past its due date is overdue from the day after it, until it is covered; the virtual records of
- * payments without an invoice are left out; an invoice's items and receipts equal the API's page; the actions follow
- * its status and the user's role; nothing is kept after the read.
+ * an open invoice past its due date is overdue since it (as the overview names a missed deadline), until it is
+ * covered; the virtual records of payments without an invoice are left out; an invoice's items and receipts equal the
+ * API's page; the actions follow its status and the user's role; nothing is kept after the read.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Console\Terminal
@@ -108,10 +108,10 @@ class InvoicesDataTest extends TestCase
         $this->assertFalse($byId[$draft->id]['has_file']);
         $this->assertStringEndsWith('.pdf', (string) $byId[$draft->id]['file_name']);
 
-        // Paid in part, past its due date: overdue from the day after it, with what is left; a paid one owes nothing
+        // Paid in part, past its due date: overdue since it, with what is left; a paid one owes nothing
         $this->assertSame('1000.00', $byId[$open->id]['received']);
         $this->assertSame('2892.50', $byId[$open->id]['outstanding']);
-        $this->assertSame(CarbonImmutable::parse($open->due_at)->addDay()->toDateString(), $byId[$open->id]['overdue_since']);
+        $this->assertSame(CarbonImmutable::parse($open->due_at)->toDateString(), $byId[$open->id]['overdue_since']);
         $this->assertNull($byId[$paid->id]['outstanding']);
         $this->assertNull($byId[$paid->id]['overdue_since']);
         $this->assertNull($byId[$draft->id]['outstanding']);

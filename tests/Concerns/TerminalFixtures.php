@@ -3,8 +3,12 @@
 namespace Tests\Concerns;
 
 use Core\Models\User;
+use PryTax\Console\Terminal\ApiAnswer;
+use PryTax\Console\Terminal\NewInvoice;
+use PryTax\Console\Terminal\TerminalException;
 use PryTax\Console\Terminal\TerminalSession;
 use PryTax\Console\Terminal\TerminalSource;
+use PryTax\Console\Terminal\TerminalWriter;
 use PryTax\Models\Integration;
 
 /**
@@ -14,7 +18,8 @@ use PryTax\Models\Integration;
  * it: a ФОП with two whole years (2025 and 2026, today 5 December 2026), its quarters paid, due, overdue, in progress
  * or owing nothing, its invoices of every status (overdue ones, a draft's preview number, an uploaded one without a
  * number, long names, items and file names), amounts in the `space_dot` format (grouped by U+202F); a source of them
- * for the full-screen app; and the terminal's integration turned on for a user, with a session through it.
+ * for the full-screen app (and one that writes, recording its writes); and the terminal's integration turned on for a
+ * user, with a session through it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Concerns
@@ -226,7 +231,7 @@ trait TerminalFixtures
                 'total' => $total,
                 'received' => $received,
                 'outstanding' => $isOpen ? $left : null,
-                'overdue_since' => $isOpen && $due !== null && $due < '2026-12-05' && (float) $left > 0 ? date('Y-m-d', strtotime("$due +1 day")) : null,
+                'overdue_since' => $isOpen && $due !== null && $due < '2026-12-05' && (float) $left > 0 ? $due : null,
                 'items' => [
                     ['description' => 'IT services in accordance with the Service Agreement dated April 13, 2023, for the month', 'quantity' => '86.50', 'unit' => 'hour', 'unit_price' => '45.00', 'amount' => '3892.50'],
                     ['description' => 'Licence of the software', 'quantity' => '1.00', 'unit' => 'fixed', 'unit_price' => '100.00', 'amount' => '100.00'],
@@ -356,6 +361,87 @@ trait TerminalFixtures
                 $this->reads[] = "invoice:$profile:$invoice";
 
                 return (fn () => $this->invoiceFixture($invoice))->call($this->test);
+            }
+        };
+    }
+
+    /**
+     * Get a source of the fixtures, which writes: changes allowed, each write recorded (`writes`, such as
+     * `POST profiles/1/invoices/97/freeze`) and answered with the answer given (a 200 by default).
+     *
+     * @param int $profiles
+     * @param ApiAnswer|null $answer
+     *
+     * @return TerminalSource&TerminalWriter&object{reads: list<string>, writes: list<string>}
+     */
+    protected function writingSourceFixture(int $profiles = 1, ?ApiAnswer $answer = null): TerminalSource&TerminalWriter
+    {
+        return new class($this->sourceFixture($profiles), $answer ?? new ApiAnswer(200, ['data' => []])) implements TerminalSource, TerminalWriter
+        {
+            /**
+             * The writes, such as `POST profiles/1/invoices/97/freeze {"sent_at":"2026-12-05"}`.
+             *
+             * @var list<string>
+             */
+            public array $writes = [];
+
+            /**
+             * The reads of the fixed source.
+             *
+             * @var list<string>
+             */
+            public array $reads = [];
+
+            public function __construct(protected TerminalSource $source, protected ApiAnswer $answer) {}
+
+            public function profiles(): array
+            {
+                return $this->source->profiles();
+            }
+
+            public function overview(int $profile): array
+            {
+                $this->reads[] = "overview:$profile";
+
+                return $this->source->overview($profile);
+            }
+
+            public function quarter(int $profile, int $year, int $quarter): array
+            {
+                $this->reads[] = "quarter:$profile:$year:$quarter";
+
+                return $this->source->quarter($profile, $year, $quarter);
+            }
+
+            public function invoices(int $profile): array
+            {
+                $this->reads[] = "invoices:$profile";
+
+                return [...$this->source->invoices($profile), 'can_create' => true];
+            }
+
+            public function invoice(int $profile, int $invoice): array
+            {
+                $this->reads[] = "invoice:$profile:$invoice";
+
+                return [...$this->source->invoice($profile, $invoice), 'actions' => ['freeze', 'unfreeze', 'send', 'cancel', 'delete']];
+            }
+
+            public function allowsWrites(): bool
+            {
+                return true;
+            }
+
+            public function write(string $method, string $path, ?array $body = null): ApiAnswer
+            {
+                $this->writes[] = trim("$method $path " . ($body === null ? '' : json_encode($body)));
+
+                return $this->answer;
+            }
+
+            public function newInvoice(int $profile): NewInvoice
+            {
+                throw new TerminalException('No new invoice in the fixtures.');
             }
         };
     }

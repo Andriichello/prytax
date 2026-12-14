@@ -282,7 +282,7 @@ class TerminalAppTest extends TestCase
         $this->assertSame(['overview:1', 'invoices:1', 'invoice:1:99'], $source->reads);
         $this->assertSame([TerminalApp::Overview, 'overview'], [$app->screen, $app->tab]);
         $this->assertSame(['unpaid', 99], [$app->filter, $app->invoice]);
-        $this->assertStringContainsString('KS-2026-10-15-7 · ● готовий · прострочено з 20.10.2026', $output);
+        $this->assertStringContainsString('KS-2026-10-15-7 · ● готовий · прострочено з 19.10.2026', $output);
         $this->assertStringContainsString('Неоплачені 4', $output);
     }
 

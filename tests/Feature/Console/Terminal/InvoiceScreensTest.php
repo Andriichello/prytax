@@ -3,6 +3,7 @@
 namespace Tests\Feature\Console\Terminal;
 
 use Illuminate\Support\Facades\App;
+use Laravel\Prompts\Key;
 use Laravel\Prompts\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PryTax\Console\Terminal\Cells;
@@ -137,7 +138,7 @@ class InvoiceScreensTest extends TestCase
         $this->assertMatchesRegularExpression('/Номер\s+Клієнт\s+Період\s+Сума\s+Статус\s+Сплатити до$/u', $lines[3]);
         $this->assertStringContainsString('2026 · інвойсів: 10', $all);
         $this->assertStringContainsString('2025 · інвойсів: 4', $all);
-        $this->assertMatchesRegularExpression('/› LS-2026-10-15-11 .*01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 30\.10\.2026  29\.10\.2026/u', $all);
+        $this->assertMatchesRegularExpression('/› LS-2026-10-15-11 .*01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 29\.10\.2026  29\.10\.2026/u', $all);
         $this->assertMatchesRegularExpression('/BL-2026-11-30-14 .*11\.2026\s+3 460\.50 USD  ● чернетка\s+14\.12\.2026/u', $all);
         $this->assertMatchesRegularExpression('/без номера .*● чернетка/u', $all);
         $this->assertMatchesRegularExpression('/KS-2026-08-15-6 .*● скасовано/u', $all);
@@ -154,10 +155,10 @@ class InvoiceScreensTest extends TestCase
     {
         $line = fn (int $cols) => $this->text($this->app($cols, 24)->frame())[8];
 
-        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство з [^ ]*…\s+01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 30\.10\.2026  29\.10\.2026$/u', rtrim($line(120)));
-        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 30\.10\.2026$/u', rtrim($line(110)));
-        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+17 600\.00 EUR  ● прострочено з 30\.10\.2026$/u', rtrim($line(100)));
-        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+17 600\.00 EUR  ● прострочено з 30\.10\.2026$/u', rtrim($line(80)));
+        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство з [^ ]*…\s+01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 29\.10\.2026  29\.10\.2026$/u', rtrim($line(120)));
+        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+01\.10\.2026 – 15\.10\.2026\s+17 600\.00 EUR  ● прострочено з 29\.10\.2026$/u', rtrim($line(110)));
+        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+17 600\.00 EUR  ● прострочено з 29\.10\.2026$/u', rtrim($line(100)));
+        $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товариство[^…]*…\s+17 600\.00 EUR  ● прострочено з 29\.10\.2026$/u', rtrim($line(80)));
         $this->assertMatchesRegularExpression('/LS-2026-10-15-11  Товар[^…]*…\s+17 600\.00 EUR  ● прострочено$/u', rtrim($line(60)));
     }
 
@@ -232,7 +233,7 @@ class InvoiceScreensTest extends TestCase
         // At the smallest height the panel keeps the number and the totals, cutting the items with how many more
         $short = implode("\n", $this->text($this->app(160, 15)->frame()));
         $this->assertMatchesRegularExpression('/│ Разом\s+17 600\.00 EUR/u', $short);
-        $this->assertMatchesRegularExpression('/│ LS-2026-10-15-11\n.*│   ● прострочено з 30\.10\.2026/u', $short);
+        $this->assertMatchesRegularExpression('/│ LS-2026-10-15-11\n.*│   ● прострочено з 29\.10\.2026/u', $short);
     }
 
     /**
@@ -248,7 +249,7 @@ class InvoiceScreensTest extends TestCase
         $lines = $this->text($app->frame());
         $all = implode("\n", $lines);
 
-        $this->assertSame('LS-2026-10-15-11 · ● надіслано · прострочено з 30.10.2026', trim($lines[2]));
+        $this->assertSame('LS-2026-10-15-11 · ● надіслано · прострочено з 29.10.2026', trim($lines[2]));
         $this->assertMatchesRegularExpression('/Договір\s+Service Agreement dated April 13, 2023/u', $all);
         $this->assertMatchesRegularExpression('/Сплатити до\s+29\.10\.2026/u', $all);
         $this->assertMatchesRegularExpression('/Рахунок\s+Wise EUR · рахунок для надходжень від клієнтів/u', $all);
@@ -312,13 +313,19 @@ class InvoiceScreensTest extends TestCase
         $app = $this->app(120, 40);
         $app->under = TerminalApp::Invoices;
         $app->screen = TerminalApp::Help;
-        $all = implode("\n", $this->text($app->frame()));
+        $top = $this->text($app->frame());
+        $app->handle(Key::END[0]);
+        $all = implode("\n", [...$top, ...$this->text($app->frame())]);
 
         $this->assertMatchesRegularExpression('/Tab  Shift\+Tab\s+фільтр: усі, неоплачені, чернетки/u', $all);
         $this->assertMatchesRegularExpression('/Esc  ←  h\s+назад до інвойсів/u', $all);
+        $this->assertMatchesRegularExpression('/n\s+новий інвойс: клієнт, договір, місяць, години/u', $all);
+        $this->assertMatchesRegularExpression('/s\s+позначити надісланим, з датою/u', $all);
         $this->assertMatchesRegularExpression('/1  2\s+вкладки: огляд, інвойси/u', $all);
         $this->assertStringContainsString('Ctrl+D', $all);
-        $this->assertStringNotContainsString('гортати', $this->text($app->frame())[39]);
+        // Without changes allowed (a source that doesn't write), the help says they are off and where an owner allows them
+        $this->assertStringContainsString('Зміни вимкнено: власник дозволяє їх у Налаштування → Інтеграції → Термінал.', implode(' ', $top));
+        $this->assertStringContainsString('гортати', $top[39]);
     }
 
     /**

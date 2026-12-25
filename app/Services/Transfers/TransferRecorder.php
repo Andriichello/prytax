@@ -17,6 +17,7 @@ use PryTax\Models\Profile;
 use PryTax\Services\Alerts\AlertSync;
 use PryTax\Services\Payments\PaymentSnapshotter;
 use PryTax\Services\Taxes\PeriodLock;
+use PryTax\Services\Taxes\TaxPaymentRecorder;
 use Throwable;
 
 /**
@@ -40,12 +41,14 @@ class TransferRecorder
      * @param PaymentSnapshotter $snapshotter
      * @param PeriodLock $lock
      * @param AlertSync $alerts
+     * @param TaxPaymentRecorder $taxPayments
      */
     public function __construct(
         protected HoldingCalculator $holdings,
         protected PaymentSnapshotter $snapshotter,
         protected PeriodLock $lock,
-        protected AlertSync $alerts
+        protected AlertSync $alerts,
+        protected TaxPaymentRecorder $taxPayments
     ) {}
 
     /**
@@ -466,6 +469,7 @@ class TransferRecorder
             'source_transfer_id' => $transfer->getKey(),
             ...$snapshot,
         ])->save();
+        $this->taxPayments->followReceipt($payment);
     }
 
     /**

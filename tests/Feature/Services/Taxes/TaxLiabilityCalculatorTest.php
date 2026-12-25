@@ -4,11 +4,14 @@ namespace Tests\Feature\Services\Taxes;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PryTax\Helpers\Decimal;
+use PryTax\Models\EsvObligation;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use PryTax\Models\Refund;
+use PryTax\Models\TaxOpeningBalance;
 use PryTax\Models\TaxRule;
 use PryTax\Services\Taxes\TaxLiabilityCalculator;
+use PryTax\Services\Taxes\TaxPaymentRecorder;
 use Tests\Concerns\ActsInProfiles;
 use Tests\TestCase;
 
@@ -197,5 +200,32 @@ class TaxLiabilityCalculatorTest extends TestCase
             $this->assertTrue($hints->isLessThanOrEqualTo('0.15'), "$tax: the hints of 15 receipts differ by $hints");
             $this->assertTrue(Decimal::of($liability[$tax]['standalone_delta'])->abs()->isLessThanOrEqualTo('0.01'), "$tax: owed − standalone");
         }
+    }
+
+    /**
+     * Test that a year before the tracking starts owes the ЄСВ, which was paid for it (a failed payment aside), whether
+     * its months were ever created or not.
+     *
+     * @return void
+     */
+    public function testOwesThePaidEsvOfAYearBeforeTheTracking(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->inProfile($profile, function () use ($profile) {
+            TaxOpeningBalance::factory()->create(['profile_id' => $profile->id, 'tax_type' => 'social_contribution', 'as_of' => '2026-01-01', 'amount' => '0.00']);
+            EsvObligation::factory()->create(['profile_id' => $profile->id, 'year' => 2025, 'month' => 11, 'status' => 'due', 'amount_due' => '1760.00']);
+
+            foreach ([9 => 'paid', 10 => 'paid', 11 => 'sent', 12 => 'failed'] as $month => $status) {
+                app(TaxPaymentRecorder::class)->record($profile, [
+                    'tax_type' => 'social_contribution', 'allocation' => 'month', 'period_year' => 2025, 'period_month' => $month,
+                    'amount' => '1760.00', 'status' => $status, 'paid_at' => '2026-01-15',
+                ]);
+            }
+        });
+
+        $esv = $this->inProfile($profile, fn () => app(TaxLiabilityCalculator::class)->forQuarter($profile, 2025, 4))['esv'];
+
+        $this->assertSame(['3520.00', '5280.00'], [$esv['owed'], $esv['ytd']]);
     }
 }

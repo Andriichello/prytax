@@ -2,6 +2,7 @@
 
 namespace PryTax\Services\Taxes;
 
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -20,9 +21,10 @@ use PryTax\Services\Alerts\AlertSync;
  * Class TaxPaymentRecorder.
  *
  * Records payments of taxes (design.md §8.4) in one of three allocations: to a receipt, whose quarter and month it
- * takes, and whose own ЄП or ВЗ it pays when no amount is given; to a month, whose quarter it computes; or to a quarter
- * (left for imported history). The period columns are always filled. ЄСВ isn't a tax of a receipt, so it is allocated
- * to months or quarters only. A receipt has one ЄП and one ВЗ payment, which hasn't failed. A payment from a
+ * takes, and what is left of whose ЄП or ВЗ it pays when no amount is given; to a month, whose quarter it computes; or
+ * to a quarter, whose ЄП above the income cap it pays (and imported history). The period columns are always filled. ЄСВ
+ * isn't a tax of a receipt, so it is allocated to months or quarters only. A receipt's tax is paid once, and topped up
+ * only when the receipt was corrected since: a payment is refused, once nothing is left to pay. A payment from a
  * foreign-currency account keeps what left it, which the bank sold at its own rate.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -34,9 +36,11 @@ class TaxPaymentRecorder
      * TaxPaymentRecorder constructor.
      *
      * @param AlertSync $alerts
+     * @param TaxLiabilityCalculator $calculator
      */
     public function __construct(
-        protected AlertSync $alerts
+        protected AlertSync $alerts,
+        protected TaxLiabilityCalculator $calculator
     ) {}
 
     /**
@@ -90,6 +94,25 @@ class TaxPaymentRecorder
     }
 
     /**
+     * Move the tax payments of the receipt to its quarter and month, after its date changed: they pay its tax, which
+     * is owed there now.
+     *
+     * @param Payment $receipt
+     *
+     * @return void
+     */
+    public function followReceipt(Payment $receipt): void
+    {
+        foreach ($receipt->taxPayments()->get() as $payment) {
+            $payment->fill([
+                'period_year' => $receipt->received_at->year,
+                'period_quarter' => $receipt->received_at->quarter,
+                'period_month' => $receipt->received_at->month,
+            ])->save();
+        }
+    }
+
+    /**
      * Fill the tax payment with the data, with its period derived from the allocation, and save it.
      *
      * @param Profile $profile
@@ -107,13 +130,15 @@ class TaxPaymentRecorder
             : TaxAllocation::from($data['allocation']);
 
         $data = [...$data, ...$this->period($type, $allocation, $data)];
-        $data = [...$data, ...$this->amountOfReceipt($payment, $type, $data), ...$this->original($data)];
+        $data = [...$data, ...$this->original($data)];
         $this->assertDate($data);
 
-        $payment->fill(Arr::only($data, $payment->getFillable()));
-        $this->assertOnePerReceipt($payment);
+        DB::transaction(function () use ($profile, $payment, $data) {
+            $payment->fill(Arr::only($data, $payment->getFillable()));
+            $this->takeWhatIsLeft($profile, $payment, !empty($data['amount']));
 
-        DB::transaction(fn () => $payment->save());
+            $payment->save();
+        });
 
         $this->alerts->syncAfterCommit($profile);
 
@@ -148,32 +173,99 @@ class TaxPaymentRecorder
     }
 
     /**
-     * Get the amount of a payment of a receipt's ЄП or ВЗ: the receipt's own one, unless the code gives one (the API
-     * refuses a typed one), and again when the payment moves to another receipt or tax. A saved payment otherwise keeps
-     * its amount, when the receipt changes later; the difference shows in the reconciliation.
+     * Make sure something is left to pay of the obligation of the payment (a receipt's ЄП or ВЗ, or a quarter's ЄП above
+     * the income cap), and set the amount to it, unless the code gives one (the API refuses a typed one). A saved
+     * payment keeps its amount, when its obligation changes later, until it moves to another one. A failed payment pays
+     * nothing, so it is never refused.
+     *
+     * @param Profile $profile
+     * @param TaxPayment $payment The payment, filled with the data.
+     * @param bool $hasAmount Whether the code gives the amount (an import, the demo).
+     *
+     * @return void
+     * @throws ValidationException
+     */
+    protected function takeWhatIsLeft(Profile $profile, TaxPayment $payment, bool $hasAmount): void
+    {
+        $isOfReceipt = $payment->payment_id !== null;
+
+        if (!$isOfReceipt && !$payment->isOverCap()) {
+            return;
+        }
+
+        $moved = !$payment->exists || $payment->isDirty($isOfReceipt
+            ? ['payment_id', 'tax_type']
+            : ['payment_id', 'tax_type', 'period_year', 'period_quarter']);
+        $isFailed = $payment->status === TaxPaymentStatus::Failed;
+        $isRevived = !$isFailed && $payment->exists && $payment->getOriginal('status') === TaxPaymentStatus::Failed;
+
+        // An imported payment of a quarter may cover its receipts, not only what is above the cap
+        if ((!$moved && !$isRevived) || (!$isOfReceipt && $hasAmount)) {
+            return;
+        }
+
+        $accrued = $isOfReceipt ? $this->accruedOfReceipt($payment) : $this->accruedOverCap($profile, $payment);
+        $left = $accrued->minus($this->paidByOthers($payment));
+
+        if (!$isFailed && !$left->isPositive()) {
+            throw ValidationException::withMessages($isOfReceipt
+                ? ['payment_id' => [__('This tax of the receipt is paid already: change that payment instead.')]]
+                : ['period_quarter' => [__('The quarter owes no more ЄП above the income cap.')]]);
+        }
+
+        if ($moved && !$hasAmount) {
+            $payment->amount = Decimal::money($left->isPositive() ? $left : $accrued);
+        }
+    }
+
+    /**
+     * Get the ЄП or ВЗ, which the payment's receipt accrued, and lock the receipt, so two payments at once can't both
+     * take what is left of it.
      *
      * @param TaxPayment $payment
-     * @param TaxType $type
-     * @param array $data
      *
-     * @return array{amount?: string}
+     * @return BigDecimal
      */
-    protected function amountOfReceipt(TaxPayment $payment, TaxType $type, array $data): array
+    protected function accruedOfReceipt(TaxPayment $payment): BigDecimal
     {
-        if ($data['payment_id'] === null || $type === TaxType::SocialContribution) {
-            return [];
-        }
+        $receipt = Payment::query()->lockForUpdate()->findOrFail($payment->payment_id);
 
-        $moved = $payment->exists && ($payment->payment_id !== $data['payment_id'] || $payment->tax_type !== $type);
+        return Decimal::of($payment->tax_type === TaxType::SingleTax ? $receipt->single_tax_uah : $receipt->military_levy_uah);
+    }
 
-        // An amount given by the code (an import, the demo), or the one the payment keeps
-        if (!$moved && (!empty($data['amount']) || $payment->exists)) {
-            return [];
-        }
+    /**
+     * Get what the payment's quarter owes of ЄП above the income cap, and lock the profile, so two payments at once
+     * can't both take what is left of it.
+     *
+     * @param Profile $profile
+     * @param TaxPayment $payment
+     *
+     * @return BigDecimal
+     */
+    protected function accruedOverCap(Profile $profile, TaxPayment $payment): BigDecimal
+    {
+        Profile::query()->withoutGlobalScopes()->lockForUpdate()->find($profile->getKey());
 
-        $receipt = Payment::query()->findOrFail($data['payment_id']);
+        return $this->calculator->overCap($profile, $payment->period_year)[$payment->period_quarter] ?? Decimal::zero();
+    }
 
-        return ['amount' => $type === TaxType::SingleTax ? $receipt->single_tax_uah : $receipt->military_levy_uah];
+    /**
+     * Get the sum of the other payments of the payment's obligation, which didn't fail.
+     *
+     * @param TaxPayment $payment
+     *
+     * @return BigDecimal
+     */
+    protected function paidByOthers(TaxPayment $payment): BigDecimal
+    {
+        $query = $payment->payment_id === null
+            ? TaxPayment::query()->overCap($payment->period_year)->where('period_quarter', $payment->period_quarter)
+            : TaxPayment::query()
+                ->where('payment_id', $payment->payment_id)
+                ->where('tax_type', $payment->tax_type->value)
+                ->where('status', '!=', TaxPaymentStatus::Failed->value);
+
+        return Decimal::sum($query->when($payment->exists, fn ($query) => $query->whereKeyNot($payment->getKey()))->pluck('amount'));
     }
 
     /**
@@ -200,34 +292,6 @@ class TaxPaymentRecorder
         }
 
         return ['original_amount' => Decimal::money($data['original_amount']), 'original_currency' => $account->currency];
-    }
-
-    /**
-     * Make sure the payment is the only one of its receipt's tax, which hasn't failed.
-     *
-     * @param TaxPayment $payment
-     *
-     * @return void
-     * @throws ValidationException
-     */
-    protected function assertOnePerReceipt(TaxPayment $payment): void
-    {
-        if ($payment->payment_id === null || $payment->status === TaxPaymentStatus::Failed) {
-            return;
-        }
-
-        $other = TaxPayment::query()
-            ->where('payment_id', $payment->payment_id)
-            ->where('tax_type', $payment->tax_type->value)
-            ->where('status', '<>', TaxPaymentStatus::Failed->value)
-            ->when($payment->exists, fn ($query) => $query->whereKeyNot($payment->getKey()))
-            ->exists();
-
-        if ($other) {
-            throw ValidationException::withMessages([
-                'payment_id' => [__('This tax of the receipt is paid already: change that payment instead.')],
-            ]);
-        }
     }
 
     /**

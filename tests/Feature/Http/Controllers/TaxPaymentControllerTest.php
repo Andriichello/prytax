@@ -241,4 +241,79 @@ class TaxPaymentControllerTest extends TestCase
         $response->assertOk()->assertJsonPath('data.0.payment.invoice.client.id', $receipt->invoice->client_id);
         $this->assertSame([$ids['october'], $ids['september'], $ids['last year']], array_column($response->json('data'), 'id'));
     }
+
+    /**
+     * Test that a second payment of a receipt's ЄП, once the receipt was corrected upwards, pays what is left, and a
+     * third one is refused with 422, while the first one can still be changed at its own amount.
+     *
+     * @return void
+     */
+    public function testTopsUpACorrectedReceiptsTaxOnce(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->actAs($profile, 'accountant');
+        $receipt = $this->receipt($profile);
+        $payment = ['tax_type' => 'single_tax', 'payment_id' => $receipt->id, 'status' => 'paid', 'paid_at' => '2026-10-12'];
+        $first = $this->postJson($this->profilePath($profile, 'tax-payments'), $payment)->assertCreated()->json('data.id');
+        $this->inProfile($profile, fn () => $receipt->forceFill(['single_tax_uah' => '2600.00'])->save());
+
+        $this->postJson($this->profilePath($profile, 'tax-payments'), $payment)->assertCreated()->assertJsonPath('data.amount', '550.00');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), $payment)->assertUnprocessable()->assertJsonValidationErrors('payment_id');
+        $this->patchJson($this->profilePath($profile, "tax-payments/$first"), [...$payment, 'reference' => '77'])
+            ->assertOk()
+            ->assertJsonPath('data.amount', '2050.00');
+
+        $this->assertDatabaseCount('tax_payments', 2);
+    }
+
+    /**
+     * Test that a failed payment can't be marked paid (422), once another payment paid the receipt's tax.
+     *
+     * @return void
+     */
+    public function testReturns422WhenRevivingAFailedPaymentOfAPaidTax(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->actAs($profile, 'accountant');
+        $payment = ['tax_type' => 'single_tax', 'payment_id' => $this->receipt($profile)->id, 'paid_at' => '2026-10-12'];
+        $failed = $this->postJson($this->profilePath($profile, 'tax-payments'), [...$payment, 'status' => 'failed'])->json('data.id');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), [...$payment, 'status' => 'paid'])->assertCreated();
+
+        $this->patchJson($this->profilePath($profile, "tax-payments/$failed"), [...$payment, 'status' => 'paid'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_id');
+
+        $this->assertDatabaseHas('tax_payments', ['id' => $failed, 'status' => 'failed']);
+    }
+
+    /**
+     * Test that a quarter's ЄП above the income cap is paid at the amount it owes, once, and is refused with 422 when
+     * nothing is left, with a typed amount, or together with a receipt.
+     *
+     * @return void
+     */
+    public function testPaysTheTaxAboveTheIncomeCapForItsQuarterOnce(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->actAs($profile, 'accountant');
+        $receipt = $this->inProfile($profile, fn () => Payment::factory()->create(['profile_id' => $profile->id, 'currency' => 'UAH', 'amount' => '10191049.00']));
+        $payment = ['tax_type' => 'single_tax', 'period_year' => 2026, 'period_quarter' => 4, 'status' => 'paid', 'paid_at' => '2026-10-19'];
+
+        $this->postJson($this->profilePath($profile, 'tax-payments'), [...$payment, 'amount' => '5.00'])->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), [...$payment, 'payment_id' => $receipt->id])->assertUnprocessable()->assertJsonValidationErrors('period_quarter');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), [...$payment, 'tax_type' => 'military_levy'])->assertUnprocessable()->assertJsonValidationErrors('period_quarter');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), $payment)
+            ->assertCreated()
+            ->assertJsonPath('data.allocation', 'quarter')
+            ->assertJsonPath('data.period_month', null)
+            ->assertJsonPath('data.amount', '10000.00');
+        $this->postJson($this->profilePath($profile, 'tax-payments'), $payment)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['period_quarter' => 'The quarter owes no more ЄП above the income cap.']);
+
+        $this->assertDatabaseCount('tax_payments', 1);
+    }
 }

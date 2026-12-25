@@ -11,16 +11,20 @@ use Illuminate\Validation\ValidationException;
 use PryTax\Enums\AccountKind;
 use PryTax\Enums\InvoiceStatus;
 use PryTax\Enums\PaymentKind;
+use PryTax\Enums\TaxPaymentStatus;
+use PryTax\Enums\TaxType;
 use PryTax\Helpers\Decimal;
 use PryTax\Models\Account;
 use PryTax\Models\Invoice;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
+use PryTax\Models\TaxPayment;
 use PryTax\Models\TaxPeriod;
 use PryTax\Services\Alerts\AlertSync;
 use PryTax\Services\Invoices\InvoiceLifecycle;
 use PryTax\Services\Invoices\VirtualInvoices;
 use PryTax\Services\Taxes\PeriodLock;
+use PryTax\Services\Taxes\TaxPaymentRecorder;
 
 /**
  * Class PaymentRecorder.
@@ -30,8 +34,9 @@ use PryTax\Services\Taxes\PeriodLock;
  * isn't locked, and computes the snapshot. A payment without an invoice is recorded with its virtual invoice, which
  * follows the receipt, and goes when the receipt is deleted or attached to an issued invoice. Editing the amount,
  * the currency or the date recomputes the snapshot, subject to the lock of both the old and the new quarter, and so
- * does any update of a receipt saved at a manual rate, once the NBU's rate of its day is available. A paid invoice,
- * which a deleted, reduced or moved receipt leaves uncovered, returns to unpaid.
+ * does any update of a receipt saved at a manual rate, once the NBU's rate of its day is available. The receipt's tax
+ * payments keep their amounts and follow it to its new quarter; the preview names the ones, whose tax changes. A paid
+ * invoice, which a deleted, reduced or moved receipt leaves uncovered, returns to unpaid.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Services\Payments
@@ -46,13 +51,15 @@ class PaymentRecorder
      * @param AlertSync $alerts
      * @param InvoiceLifecycle $invoices
      * @param VirtualInvoices $virtualInvoices
+     * @param TaxPaymentRecorder $taxPayments
      */
     public function __construct(
         protected PaymentSnapshotter $snapshotter,
         protected PeriodLock $lock,
         protected AlertSync $alerts,
         protected InvoiceLifecycle $invoices,
-        protected VirtualInvoices $virtualInvoices
+        protected VirtualInvoices $virtualInvoices,
+        protected TaxPaymentRecorder $taxPayments
     ) {}
 
     /**
@@ -194,7 +201,8 @@ class PaymentRecorder
      * `payment_id`, it previews an update of that receipt, as `update()` would apply it: the receipt's own amount
      * isn't counted twice in its invoice's coverage, the account it already landed on may be inactive since, and
      * the quarters of both its old and new date are checked for a declaration, only when the update changes income,
-     * and the paid invoice, which the update would leave uncovered, is named in `reopens_invoice`.
+     * the paid invoice, which the update would leave uncovered, is named in `reopens_invoice`, and the taxes, which
+     * would differ from what is recorded as paid, are listed in `tax_differences`.
      *
      * @param Profile $profile
      * @param array $data
@@ -232,6 +240,8 @@ class PaymentRecorder
             'invoice' => $coverage,
             // The paid invoice, which saving would return to unpaid, so the form warns first
             'reopens_invoice' => $this->reopens($existing, $invoice, $coverage),
+            // The recorded ЄП and ВЗ, which saving would leave short or overpaid, so the form warns first
+            'tax_differences' => $this->taxDifferences($existing, $attributes),
             // The declared quarter, which saving would correct, so the form asks for a correction note first
             'locked_quarter' => ($locked = $this->lockedBy($profile, $existing, $attributes)) ? ['year' => $locked->year, 'quarter' => $locked->quarter] : null,
         ];
@@ -287,6 +297,44 @@ class PaymentRecorder
                 ->isGreaterThanOrEqualTo(Decimal::of($previous->total));
 
         return $covered ? null : ['id' => $previous->getKey(), 'number' => $previous->number];
+    }
+
+    /**
+     * Get the ЄП and ВЗ, which an update of the receipt would make differ from what is recorded as paid or sent: the
+     * recorded amount, the new one, and their difference, above zero when a top-up is left to pay.
+     *
+     * @param Payment|null $existing
+     * @param array<string, mixed> $attributes
+     *
+     * @return array<int, array{tax_type: string, recorded: string, accrued: string, difference: string}>
+     */
+    protected function taxDifferences(?Payment $existing, array $attributes): array
+    {
+        if ($existing === null || !$this->changesIncome($existing, $attributes)) {
+            return [];
+        }
+
+        $payments = $existing->taxPayments()->where('status', '!=', TaxPaymentStatus::Failed->value)->get();
+        $differences = [];
+
+        foreach ([[TaxType::SingleTax, 'single_tax_uah'], [TaxType::MilitaryLevy, 'military_levy_uah']] as [$type, $field]) {
+            $own = $payments->filter(fn (TaxPayment $payment) => $payment->tax_type === $type);
+            $recorded = Decimal::sum($own->pluck('amount'));
+            $difference = Decimal::of($attributes[$field])->minus($recorded);
+
+            if ($own->isEmpty() || $difference->isZero()) {
+                continue;
+            }
+
+            $differences[] = [
+                'tax_type' => $type->value,
+                'recorded' => Decimal::money($recorded),
+                'accrued' => Decimal::money($attributes[$field]),
+                'difference' => Decimal::money($difference),
+            ];
+        }
+
+        return $differences;
     }
 
     /**
@@ -402,6 +450,7 @@ class PaymentRecorder
             $previous = $payment->invoice;
 
             $payment->forceFill($attributes)->save();
+            $this->taxPayments->followReceipt($payment);
 
             if (!$previous?->isVirtual()) {
                 $this->invoices->reopenIfUncovered($previous?->getKey());

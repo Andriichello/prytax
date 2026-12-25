@@ -15,6 +15,7 @@ use PryTax\Models\Profile;
 use PryTax\Services\Invoices\InvoiceLifecycle;
 use PryTax\Services\Payments\PaymentRecorder;
 use PryTax\Services\Payments\RefundRecorder;
+use PryTax\Services\Taxes\TaxPaymentRecorder;
 use Tests\Concerns\ActsInProfiles;
 use Tests\TestCase;
 
@@ -339,5 +340,36 @@ class PaymentRecorderTest extends TestCase
         $this->assertSame(['id' => $invoice->id, 'number' => $invoice->number], $preview['reopens_invoice']);
         $this->assertSame('sent', $invoice->fresh()->status->value);
         $this->assertSame('ready', $other->fresh()->status->value);
+    }
+
+    /**
+     * Test that moving a receipt to another quarter previews how its recorded ЄП will differ, and takes the payment
+     * along at its own amount, while an edit, which keeps the income, warns of nothing.
+     *
+     * @return void
+     */
+    public function testMovesTheTaxPaymentsOfAReceiptToItsNewQuarter(): void
+    {
+        Storage::fake('local');
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $account = $this->createAccount($profile);
+        $this->cacheRates(['USD' => ['2026-09-30' => '40.0000', '2026-10-05' => '42.0000']]);
+        $receipt = $this->recordReceipt($profile, $this->createFrozenInvoice($profile, $account), $account, ['received_at' => '2026-09-30']);
+
+        $this->inProfile($profile, function () use ($profile, $receipt) {
+            $recorder = app(PaymentRecorder::class);
+            $tax = app(TaxPaymentRecorder::class)->record($profile, ['tax_type' => 'single_tax', 'allocation' => 'payment', 'payment_id' => $receipt->id, 'status' => 'paid', 'paid_at' => '2026-10-12']);
+
+            $this->assertSame([], $recorder->preview($profile, ['payment_id' => $receipt->id, 'client_fee_amount' => '5.00'])['tax_differences']);
+            $this->assertSame(
+                [['tax_type' => 'single_tax', 'recorded' => '7785.00', 'accrued' => '8174.25', 'difference' => '389.25']],
+                $recorder->preview($profile, ['payment_id' => $receipt->id, 'received_at' => '2026-10-05'])['tax_differences']
+            );
+
+            $recorder->update($profile, $receipt, ['received_at' => '2026-10-05']);
+
+            $this->assertSame([4, 10, '7785.00'], [$tax->refresh()->period_quarter, $tax->period_month, $tax->amount]);
+        });
     }
 }

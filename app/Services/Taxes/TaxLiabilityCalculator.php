@@ -6,11 +6,14 @@ use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use PryTax\Enums\EsvStatus;
+use PryTax\Enums\TaxPaymentStatus;
+use PryTax\Enums\TaxType;
 use PryTax\Helpers\Decimal;
 use PryTax\Models\EsvObligation;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use PryTax\Models\Refund;
+use PryTax\Models\TaxPayment;
 use PryTax\Models\TaxRule;
 
 /**
@@ -23,7 +26,9 @@ use PryTax\Models\TaxRule;
  * the sum of the per-receipt hints are cross-checks, shown with their kopeck deltas. A rate, which changes during a
  * year, splits the income into segments by the receipts' tax rules. Year-to-date income above the cap is taxed at the
  * excess rate (15 %) instead of the single tax's (п. 293.4), so the ЄП figures, the standalone check included, carry
- * the difference on the excess, while the per-receipt hints stay at 5 % and their delta shows it.
+ * the difference on the excess, while the per-receipt hints stay at 5 % and their delta shows it: `overCap()` gives it
+ * for each quarter. A month of ЄСВ, which has no obligation, such as one before the tracking starts, owes what was paid
+ * for it, as nothing else is known about it.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Services\Taxes
@@ -34,9 +39,11 @@ class TaxLiabilityCalculator
      * TaxLiabilityCalculator constructor.
      *
      * @param TaxRuleResolver $rules
+     * @param EsvObligationScheduler $esv
      */
     public function __construct(
-        protected TaxRuleResolver $rules
+        protected TaxRuleResolver $rules,
+        protected EsvObligationScheduler $esv
     ) {}
 
     /**
@@ -62,14 +69,13 @@ class TaxLiabilityCalculator
     public function forQuarter(Profile $profile, int $year, int $quarter): array
     {
         $segments = $this->segmentsByQuarter($profile, $year, $quarter);
-        $rules = TaxRule::query()->whereKey(array_keys($this->ruleIds($segments)))->get()->keyBy('id');
+        $rules = $this->rulesOf($segments);
 
         $ytd = $this->mergeSegments($segments, fn (int $q) => $q <= $quarter);
         $previous = $this->mergeSegments($segments, fn (int $q) => $q < $quarter);
         $current = $this->mergeSegments($segments, fn (int $q) => $q === $quarter);
 
-        $rule = $this->rules->find(CarbonImmutable::create($year, $quarter * 3)->endOfMonth())
-            ?? TaxRule::query()->orderByDesc('effective_from')->first();
+        $rule = $this->ruleOf($year, $quarter);
 
         $ytdIncome = $this->income($ytd);
         $cap = Decimal::of($rule?->income_cap_uah);
@@ -94,6 +100,46 @@ class TaxLiabilityCalculator
                 'excess_tax' => Decimal::money(Decimal::times($excess, $rule?->excess_rate)),
             ],
         ];
+    }
+
+    /**
+     * Get what each quarter of the profile's year owes of ЄП above the income cap, beyond the 5 % of its receipts:
+     * the quarter's owed ЄП less the sum of its hints, so the kopecks of the rounding are in it as well. Only the
+     * quarters, whose income is above the cap at least in part, are listed.
+     *
+     * @param Profile $profile
+     * @param int $year
+     *
+     * @return array<int, BigDecimal> Keyed by the quarter, 1 to 4.
+     */
+    public function overCap(Profile $profile, int $year): array
+    {
+        $segments = $this->segmentsByQuarter($profile, $year, 4);
+        $rules = $this->rulesOf($segments);
+        $overCap = [];
+
+        foreach (array_keys($segments) as $quarter) {
+            $ytd = $this->mergeSegments($segments, fn (int $q) => $q <= $quarter);
+            $previous = $this->mergeSegments($segments, fn (int $q) => $q < $quarter);
+            $current = $this->mergeSegments($segments, fn (int $q) => $q === $quarter);
+
+            $rule = $this->ruleOf($year, $quarter);
+            $cap = Decimal::of($rule?->income_cap_uah);
+            $surcharge = $this->excessSurcharge($this->income($ytd), $cap, $rule)
+                ->minus($this->excessSurcharge($this->income($previous), $cap, $rule));
+
+            if (!$surcharge->isPositive()) {
+                continue;
+            }
+
+            $owed = Decimal::of($this->tax($ytd, $previous, $current, $rules, 'single_tax_rate', 'ep_hints', $rule, $cap)['hints_delta']);
+
+            if ($owed->isPositive()) {
+                $overCap[$quarter] = $owed;
+            }
+        }
+
+        return $overCap;
     }
 
     /**
@@ -212,13 +258,13 @@ class TaxLiabilityCalculator
     }
 
     /**
-     * Get ids of the tax rules of the segments, as keys.
+     * Get the tax rules of the segments.
      *
      * @param array<int, array<int, array>> $segments
      *
-     * @return array<int, true>
+     * @return Collection<int, TaxRule> Keyed by the id.
      */
-    protected function ruleIds(array $segments): array
+    protected function rulesOf(array $segments): Collection
     {
         $ids = [];
 
@@ -228,7 +274,21 @@ class TaxLiabilityCalculator
             }
         }
 
-        return $ids;
+        return TaxRule::query()->whereKey(array_keys($ids))->get()->keyBy('id');
+    }
+
+    /**
+     * Get the tax rule in effect at the end of the quarter, or the latest one.
+     *
+     * @param int $year
+     * @param int $quarter
+     *
+     * @return TaxRule|null
+     */
+    protected function ruleOf(int $year, int $quarter): ?TaxRule
+    {
+        return $this->rules->find(CarbonImmutable::create($year, $quarter * 3)->endOfMonth())
+            ?? TaxRule::query()->orderByDesc('effective_from')->first();
     }
 
     /**
@@ -365,7 +425,8 @@ class TaxLiabilityCalculator
     }
 
     /**
-     * Get the ЄСВ of the quarter and of the year up to it: the sums of its due months.
+     * Get the ЄСВ of the quarter and of the year up to it: the sums of its due months, and of what was paid (sent
+     * included) for the months without an obligation, such as the ones before the tracking starts.
      *
      * @param Profile $profile
      * @param int $year
@@ -376,20 +437,29 @@ class TaxLiabilityCalculator
      */
     protected function esv(Profile $profile, int $year, int $quarter, ?TaxRule $rule): array
     {
-        $due = EsvObligation::query()
-            ->where('profile_id', $profile->getKey())
-            ->where('year', $year)
-            ->where('month', '<=', $quarter * 3)
-            ->where('status', EsvStatus::Due->value)
-            ->get(['month', 'amount_due']);
+        // Creates the missing months and removes the untracked ones, so the figure doesn't depend on who did it first
+        $months = $this->esv->ensureYear($profile, $year);
 
+        $due = $months->filter(fn (EsvObligation $month) => $month->month <= $quarter * 3 && $month->status === EsvStatus::Due);
         $inQuarter = $due->filter(fn (EsvObligation $month) => $month->month > ($quarter - 1) * 3);
+
+        $untracked = TaxPayment::query()
+            ->where('profile_id', $profile->getKey())
+            ->where('tax_type', TaxType::SocialContribution->value)
+            ->where('period_year', $year)
+            ->where('period_month', '<=', $quarter * 3)
+            ->whereNotIn('period_month', $months->keys())
+            ->where('status', '!=', TaxPaymentStatus::Failed->value)
+            ->get(['period_quarter', 'amount']);
 
         return [
             'monthly' => Decimal::money($rule?->esv_monthly),
             'months' => $inQuarter->count(),
-            'owed' => Decimal::money(Decimal::sum($inQuarter->pluck('amount_due'))),
-            'ytd' => Decimal::money(Decimal::sum($due->pluck('amount_due'))),
+            'owed' => Decimal::money(Decimal::sum([
+                ...$inQuarter->pluck('amount_due'),
+                ...$untracked->where('period_quarter', $quarter)->pluck('amount'),
+            ])),
+            'ytd' => Decimal::money(Decimal::sum([...$due->pluck('amount_due'), ...$untracked->pluck('amount')])),
         ];
     }
 }

@@ -20,8 +20,9 @@ use PryTax\Queries\TenantQuery;
  * Class TaxPayment.
  *
  * A payment of ЄП, ВЗ or ЄСВ, allocated to a receipt, a month or a quarter (design.md §8.2, §8.4): ЄП and ВЗ are paid
- * from a receipt, ЄСВ by month; a quarter's allocation is left for imported history. The period columns are always
- * filled, so a quarter reconciles with one query; for a receipt, they are copied from its `received_at`. A sent
+ * from a receipt, ЄСВ by month, and the ЄП, which a quarter owes above the income cap, by quarter (as imported history
+ * may be). The period columns are always filled, so a quarter reconciles with one query; for a receipt, they are
+ * copied from its `received_at`, and follow it. A sent
  * payment is pending (shown, not counted), a failed one is ignored. Paid from a foreign-currency account, it keeps
  * what left that account (`original_amount` in `original_currency`).
  *
@@ -122,6 +123,32 @@ class TaxPayment extends BaseModel
     public function paidFromAccount(): BelongsTo
     {
         return $this->belongsTo(Account::class, 'paid_from_account_id');
+    }
+
+    /**
+     * Determine if the payment pays a quarter's ЄП above the income cap, which no receipt has (design.md §8.4).
+     *
+     * @return bool
+     */
+    public function isOverCap(): bool
+    {
+        return $this->tax_type === TaxType::SingleTax && $this->allocation === TaxAllocation::Quarter;
+    }
+
+    /**
+     * Limit the query to the payments of ЄП above the income cap for the year's quarters, which didn't fail.
+     *
+     * @param TenantQuery $query
+     * @param int $year
+     *
+     * @return void
+     */
+    public function scopeOverCap(TenantQuery $query, int $year): void
+    {
+        $query->where('tax_type', TaxType::SingleTax->value)
+            ->where('allocation', TaxAllocation::Quarter->value)
+            ->where('period_year', $year)
+            ->where('status', '!=', TaxPaymentStatus::Failed->value);
     }
 
     /**

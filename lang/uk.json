@@ -192,6 +192,7 @@
     "The primary document of a frozen invoice can't change.": "Основний документ зафіксованого інвойсу не можна замінити.",
     "The project isn't one of the client's.": "Цей проєкт належить іншому клієнту.",
     "The quarter is required.": "Оберіть квартал.",
+    "The quarter owes no more ЄП above the income cap.": "За цей квартал більше немає ЄП понад ліміт доходу.",
     "The rate is 1 :currency = :manual ₴, while the NBU published :nbu ₴. Update the record to take the NBU’s rate.": "Курс 1 :currency = :manual ₴, а НБУ опублікував :nbu ₴. Оновіть запис, щоб він узяв курс НБУ.",
     "The receipt for invoice :invoice was saved at a manually entered rate": "Надходження за інвойсом :invoice записано за курсом, введеним вручну",
     "The receipt holds only :holding :currency on :account.": "На рахунку :account від цього надходження лишилося лише :holding :currency.",

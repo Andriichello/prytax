@@ -3,7 +3,7 @@ import type { Me } from '@/api/types';
 
 /**
  * Who is signed in, as the menus show it: with a made-up e-mail, nothing until the installation tells whether this is
- * its only user, then nothing for them, or the roles while others may sign in too. The session keeps its user, so each
+ * its only user, then nothing for them, or the e-mail and the roles while others may sign in too. The session keeps its user, so each
  * test imports it afresh, signed in with the e-mail.
  */
 async function signedInAsFor(email: string, passwordOnly: boolean) {
@@ -34,11 +34,11 @@ describe('useSignedInAs', () => {
         expect(signedInAs.value).toBeNull();
     });
 
-    it('shows the roles once others may sign in too', async () => {
+    it('shows the e-mail and the roles once others may sign in too', async () => {
         const signedInAs = await signedInAsFor('4jl-cud-0ca@prytax.invalid', false);
 
         await new Promise((resolve) => setTimeout(resolve));
 
-        expect(signedInAs.value).toBe('власник');
+        expect(signedInAs.value).toBe('4jl-cud-0ca@prytax.invalid · власник');
     });
 });

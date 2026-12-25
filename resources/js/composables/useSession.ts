@@ -103,6 +103,16 @@ async function resetWithRecovery(secret: string, password: string, confirmation:
 }
 
 /**
+ * Set the e-mail, which the owner of one person's installation signs in with (`PATCH single/email`), needed once
+ * someone else works there too. A 422 carries the message of `email`.
+ */
+async function changeEmail(email: string): Promise<Me> {
+    const { data } = await api.patch<ApiResponse<Me>>('single/email', { email });
+
+    return remember(data);
+}
+
+/**
  * Keep the user, who signed in, and the language they chose on the sign-in screen, as their own.
  */
 async function signedIn(signed: Me): Promise<Me> {
@@ -226,6 +236,7 @@ export function useSession() {
         signIn,
         signInWithPassword,
         resetWithRecovery,
+        changeEmail,
         registrationStatus,
         register,
         signOut,

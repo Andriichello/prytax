@@ -1,6 +1,7 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { api } from '@/api/client';
 import type { ApiResponse, AppEnvironment, RecoveryKit, RestoreChoice, SavedRecoveryKit } from '@/api/types';
+import { useSession } from '@/composables/useSession';
 
 /**
  * The desktop app (builds.md §4.2): whether the SPA runs in its window, and the installation's recovery
@@ -9,9 +10,12 @@ import type { ApiResponse, AppEnvironment, RecoveryKit, RestoreChoice, SavedReco
 let environment: Promise<AppEnvironment> | null = null;
 
 /**
- * Whether the owner saved or copied the kit, once it's known.
+ * Whether the signed-in owner saved or copied their kit, once it's known; another one, who signs in on the same page, has
+ * their own to keep.
  */
 const kitSaved = ref<boolean | null>(null);
+
+watch(() => useSession().user.value?.id, () => (kitSaved.value = null), { flush: 'sync' });
 
 /**
  * The installation's environment (`GET environment`, asked once), or null when it can't be read.
@@ -127,5 +131,5 @@ async function restore(kit: string, database: string): Promise<void> {
 }
 
 export function useDesktopApp() {
-    return { isDesktopApp, isSingleOrganization, needsRecoveryKit, recoveryKit, saveRecoveryKit, confirmRecoveryKit, chooseRestoreFile, restore };
+    return { environment: environmentOf, isDesktopApp, isSingleOrganization, needsRecoveryKit, recoveryKit, saveRecoveryKit, confirmRecoveryKit, chooseRestoreFile, restore };
 }

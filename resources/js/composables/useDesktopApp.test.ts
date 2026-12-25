@@ -8,8 +8,9 @@ async function freshDesktopApp() {
     vi.resetModules();
     const { api: freshApi } = await import('@/api/client');
     const { useDesktopApp } = await import('@/composables/useDesktopApp');
+    const { useSession } = await import('@/composables/useSession');
 
-    return { api: freshApi, ...useDesktopApp() };
+    return { api: freshApi, session: useSession(), ...useDesktopApp() };
 }
 
 const kit = (savedAt: string | null) => ({ data: { text: 'PryTax recovery kit', filename: 'kit.txt', saved_at: savedAt }, message: 'OK' });
@@ -42,6 +43,25 @@ describe('useDesktopApp', () => {
         await app.confirmRecoveryKit();
 
         expect(await app.needsRecoveryKit()).toBe(false);
+    });
+
+    it('asks another owner, who signs in on the same page, to keep their own kit', async () => {
+        const app = await freshDesktopApp();
+        let owner = 1;
+        vi.spyOn(app.api, 'get').mockImplementation(async (path: string) => {
+            if (path === 'environment') {
+                return { data: { desktop: false, single_organization: true }, message: 'OK' };
+            }
+
+            return path === 'auth/me' ? { data: { id: owner }, message: 'OK' } : kit(owner === 1 ? '2026-12-25T21:00:00+02:00' : null);
+        });
+
+        await app.session.load(true);
+        expect(await app.needsRecoveryKit()).toBe(false);
+
+        owner = 2;
+        await app.session.load(true);
+        expect(await app.needsRecoveryKit()).toBe(true);
     });
 
     it('asks nothing when the kit can’t be loaded', async () => {

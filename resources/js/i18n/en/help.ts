@@ -287,7 +287,7 @@ export default {
         },
         invite: {
             title: 'Invite someone',
-            text: 'Owners: «{settings} → Users and roles» → «Invite» — the name, the e-mail and the role. The person gets an e-mail and sets a password. An invitation can be sent again, and a role changed.',
+            text: 'Owners: «{settings} → Users and roles» → «Invite» — the name, the e-mail and the role. The person gets an e-mail and sets a password; where e-mail isn’t set up, you hand them a link. An invitation can be sent again, and a role changed.',
         },
         password: {
             title: 'Change your password',

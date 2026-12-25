@@ -6,8 +6,8 @@ describe('signedInAs', () => {
         expect(signedInAs({ email: 'olena@example.com', roles: ['owner'] }, false)).toBe('olena@example.com · власник');
     });
 
-    it('shows the roles alone with a made-up e-mail, while others may sign in too', () => {
-        expect(signedInAs({ email: '4jl-cud-0ca@prytax.invalid', roles: ['owner'] }, false)).toBe('власник');
+    it('shows a made-up e-mail too, while others may sign in, as signing in asks for it', () => {
+        expect(signedInAs({ email: '4jl-cud-0ca@prytax.invalid', roles: ['owner'] }, false)).toBe('4jl-cud-0ca@prytax.invalid · власник');
     });
 
     it('shows nothing for the only user of one person\'s installation, whose e-mail is made up', () => {

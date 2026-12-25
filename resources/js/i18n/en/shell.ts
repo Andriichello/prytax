@@ -48,6 +48,10 @@ export default {
         secretHint: 'Such as K7Q2M-9XTRA-4HWPE-LD3VN',
         setPassword: 'Set the password and sign in',
         sendLink: 'Send link',
+        ownerRecoveryHint: 'For the owner: enter the recovery code from your kit (or the installation’s key), and set a new password.',
+        byEmail: 'Not the owner? Get a link by email',
+        byCode: 'I have a recovery code',
+        notOwner: 'Not the owner? Ask the owner to delete you on “Users” and invite you again.',
     },
 
     resetPassword: {
@@ -69,6 +73,8 @@ export default {
         title: 'You’re invited',
         hint: 'Set a password to join the organization.',
         join: 'Join',
+        acceptedHereHint: 'This person now signs in with their email and the password they’ve just set. You are the one signed in now.',
+        backToApp: 'Back to PryTax',
     },
 
     restore: {

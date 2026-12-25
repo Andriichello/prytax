@@ -348,6 +348,10 @@ export interface AppEnvironment {
     desktop: boolean;
     /** One person's installation (builds.md §1.4), whose owner keeps a recovery kit with a recovery code. */
     single_organization: boolean;
+    /** The installation's e-mails reach people, rather than its log. */
+    sends_mail: boolean;
+    /** An owner hands the invitations over themselves (`GET single/invitations/{id}`), as no e-mail brings them. */
+    hands_invitations_over: boolean;
 }
 
 /** The desktop installation's recovery kit (`GET desktop/recovery-kit`): its key, for another computer. */

@@ -1947,6 +1947,8 @@ columns and a flexible first one, numbers right-aligned in mono tabular figures)
   the amount under 1020 px, and the status under the amount under 600 px, Головна's under 690 px; Облік's receipts put
   the date under the invoice and the income ₴ and the NBU rate under the amount under 920 px; Податки's summary narrows
   its columns under 760 px and drops its bar under 600 px; Книги's cards by tax are three, two or one a row.
+- **Bars:** the track is round at both ends and clips what fills it, so a fill's right end is flat until 100 % (the
+  PDFs of Книги too).
 - **Panels:** a record's route (`meta.panel`: `of`, `wide`, `dialog`) renders in `RecordPanel` over a background
   route — the page it was opened from (`panelBackground` in the router), kept while one record leads to another, or
   `meta.panel.of` for a deep link —, which a `RouterView :route` keeps mounted under the scrim (`loadRouteLocation`

@@ -28,8 +28,10 @@ const share = computed(() => Number(limit?.percent ?? 0));
             </span>
         </div>
         <span class="num text-26 font-bold">{{ formatMoney(ytd, 'UAH') }}</span>
-        <div v-if="limit" class="relative h-2 rounded-[4px] bg-divider-ink" role="progressbar" :aria-valuenow="Math.round(share)" aria-valuemin="0" aria-valuemax="100">
-            <div class="h-2 rounded-[4px]" :class="share >= 80 ? 'bg-warning-bar' : 'bg-bar-on-panel'" :style="{ width: `${Math.min(100, share)}%` }" />
+        <div v-if="limit" class="relative h-2" role="progressbar" :aria-valuenow="Math.round(share)" aria-valuemin="0" aria-valuemax="100">
+            <div class="flex h-full overflow-hidden rounded-full bg-divider-ink">
+                <span :class="share >= 80 ? 'bg-warning-bar' : 'bg-bar-on-panel'" :style="{ width: `${Math.min(100, share)}%` }" />
+            </div>
             <span class="absolute -top-0.75 left-[80%] h-3.5 w-0.5 bg-tick-on-ink" aria-hidden="true" />
             <span class="absolute -top-0.75 left-[90%] h-3.5 w-0.5 bg-tick-on-ink" aria-hidden="true" />
         </div>

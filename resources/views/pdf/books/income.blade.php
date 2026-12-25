@@ -46,7 +46,7 @@
         <div class="big num">{{ $money->money($book['ytd'], 'UAH') }}</div>
         @if ($limit)
         <div class="bar">
-            <div class="part" style="left: 0; width: {{ min(100, $share) }}%; border-radius: 3pt; background: {{ $near ? '#c27a12' : '#ffffff' }}"></div>
+            <div class="part" style="left: 0; width: {{ min(100, $share) }}%; border-radius: {{ $share >= 100 ? '3pt' : '3pt 0 0 3pt' }}; background: {{ $near ? '#c27a12' : '#ffffff' }}"></div>
             <div class="tick" style="left: 80%"></div>
             <div class="tick" style="left: 90%"></div>
         </div>

@@ -130,7 +130,7 @@ const progress = computed(() => (total.value ? Math.round((doneCount.value / tot
             </span>
         </div>
         <div v-if="state === 'running'" class="-mt-1 mb-3 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100">
-            <div class="h-full rounded-full bg-accent transition-[width]" :style="{ width: `${progress}%` }" />
+            <div class="h-full bg-accent transition-[width]" :style="{ width: `${progress}%` }" />
         </div>
         <div class="flex items-center justify-between gap-3 border-t border-divider py-3 text-14">
             <span class="text-ink-2">{{ t('settings.backups.next') }}</span>

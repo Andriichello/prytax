@@ -13,6 +13,10 @@
     $accrued = (float) $totals['accrued'];
     $paidWidth = $accrued > 0 ? min(100, (float) $totals['paid'] / $accrued * 100) : 0;
     $sentWidth = $accrued > 0 ? min(100 - $paidWidth, (float) $totals['sent'] / $accrued * 100) : 0;
+    // The bar's ends are round, so what fills it is round only where it reaches them
+    $sentEnd = $paidWidth + $sentWidth >= 100 ? '3pt' : '0';
+    $sentStart = $paidWidth > 0 ? '0' : '3pt';
+    $sentRadius = "{$sentStart} {$sentEnd} {$sentEnd} {$sentStart}";
     $above = fn ($amount): bool => (float) $amount > 0;
 @endphp
 
@@ -49,8 +53,8 @@
             </tr>
         </table>
         <div class="bar" style="margin-top: 8pt; margin-bottom: 9pt">
-            <div class="part" style="left: 0; width: {{ $paidWidth }}%; border-radius: 3pt 0 0 3pt; background: #7fd3a0"></div>
-            <div class="part" style="left: {{ $paidWidth }}%; width: {{ $sentWidth }}%; background: #e9b44c"></div>
+            <div class="part" style="left: 0; width: {{ $paidWidth }}%; border-radius: {{ $paidWidth >= 100 ? '3pt' : '3pt 0 0 3pt' }}; background: #7fd3a0"></div>
+            <div class="part" style="left: {{ $paidWidth }}%; width: {{ $sentWidth }}%; border-radius: {{ $sentRadius }}; background: #e9b44c"></div>
         </div>
         <table class="figures">
             <tr>

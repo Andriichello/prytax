@@ -26,6 +26,6 @@ const warns = computed(() => warnFrom !== null && percent >= warnFrom);
         aria-valuemin="0"
         aria-valuemax="100"
     >
-        <span class="rounded-full" :class="warns ? 'bg-warning-bar' : 'bg-accent'" :style="{ width }" />
+        <span :class="warns ? 'bg-warning-bar' : 'bg-accent'" :style="{ width }" />
     </span>
 </template>

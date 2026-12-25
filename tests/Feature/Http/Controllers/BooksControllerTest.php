@@ -49,4 +49,20 @@ class BooksControllerTest extends TestCase
             $this->assertStringStartsWith('%PDF', $response->getContent());
         }
     }
+
+    /**
+     * Test that the books of a year without tax rules are still served as PDFs, without the limit and the ЄСВ.
+     *
+     * @return void
+     */
+    public function testServesThePdfsOfAYearWithoutTaxRules(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->actAs($profile, 'viewer');
+
+        foreach (['income', 'taxes'] as $book) {
+            $this->get($this->profilePath($profile, "books/2024/$book/export?format=pdf"))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        }
+    }
 }

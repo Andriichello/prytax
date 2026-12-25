@@ -113,5 +113,9 @@
         @endforeach
     </table>
 
-    <p class="note">{{ __('ЄП and ВЗ as in the declaration: cumulative since the start of the year, and for a quarter = cumulative − the previous period. ЄСВ is :esv ₴ for each month of a quarter. «+ amount» under the paid one is sent, not yet confirmed by the bank.', ['esv' => $money->amount($book['esv_monthly'] ?? '0')]) }}</p>
+    <p class="note">
+        {{ __('ЄП and ВЗ are cumulative since the start of the year, as in the declaration, and for a quarter = cumulative − the previous period. They are summed by receipt, so they can differ from the declaration by a few kopecks.') }}
+        @if ($book['esv_monthly'] !== null){{ __('ЄСВ is :esv ₴ for each month of a quarter.', ['esv' => $money->amount($book['esv_monthly'])]) }}@endif
+        {{ __('«+ amount» under the paid one is sent, not yet confirmed by the bank.') }}
+    </p>
 @endsection

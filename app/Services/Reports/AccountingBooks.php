@@ -50,7 +50,7 @@ class AccountingBooks
 
     /**
      * Get the income book of the profile's year, newest first: the started quarters with their started months and the
-     * receipts (and refunds) of each, and the income limit.
+     * receipts (and refunds) of each, and the income limit, which is null for a year without tax rules.
      *
      * @param Profile $profile
      * @param int $year
@@ -60,7 +60,7 @@ class AccountingBooks
      *     year: int,
      *     ytd: string,
      *     has_receipts: bool,
-     *     limit: array{cap: string, percent: string, left: string},
+     *     limit: array{cap: string, percent: string, left: string}|null,
      *     quarters: array<int, array<string, mixed>>,
      * }
      */
@@ -102,17 +102,16 @@ class AccountingBooks
             ];
         }
 
-        $rule = $this->ruleOf($year, $lastMonth);
-        $cap = Decimal::of($rule?->income_cap_uah);
+        $cap = $this->ruleOf($year, $lastMonth)?->income_cap_uah;
 
         return [
             'year' => $year,
             'ytd' => Decimal::money($ytd),
             'has_receipts' => $entries->isNotEmpty(),
-            'limit' => [
+            'limit' => $cap === null ? null : [
                 'cap' => Decimal::money($cap),
                 'percent' => Decimal::percent($ytd, $cap),
-                'left' => Decimal::money(Decimal::max($cap->minus($ytd), 0)),
+                'left' => Decimal::money(Decimal::max(Decimal::of($cap)->minus($ytd), 0)),
             ],
             'quarters' => array_values(array_reverse(array_map(fn (array $quarter) => [
                 ...$quarter,
@@ -147,11 +146,7 @@ class AccountingBooks
         $items = $this->ledger->items($profile, $year, [1, 2, 3, 4], $today)
             ->filter(fn (array $item) => $item['quarter']['year'] === $year && $item['status'] !== TaxPaymentStatus::Failed->value);
 
-        $sums = fn (Collection $own) => [
-            'accrued' => Decimal::sum($own->pluck('amount')),
-            'sent' => Decimal::sum($own->where('status', TaxPaymentStatus::Sent->value)->pluck('amount')),
-            'paid' => Decimal::sum($own->where('status', TaxPaymentStatus::Paid->value)->pluck('amount')),
-        ];
+        $sums = fn (Collection $own) => $this->ledger->sums($own);
         $ofTax = fn (TaxType $type) => $items->where('tax_type', $type->value);
         $ofQuarter = fn (Collection $own, int $quarter) => $own->filter(fn (array $item) => $item['quarter']['quarter'] === $quarter);
         $upTo = fn (Collection $own, int $quarter) => $own->filter(fn (array $item) => $item['quarter']['quarter'] <= $quarter);
@@ -183,8 +178,8 @@ class AccountingBooks
             $own = $ofTax($type);
             $totals = $sums($own);
             $segments = $type === TaxType::SocialContribution
-                ? array_map(fn (int $month) => ['period' => $month, ...$this->segmentOf($sums($own->where('period_month', $month)))], range(1, 12))
-                : array_map(fn (int $quarter) => ['period' => $quarter, ...$this->segmentOf($sums($ofQuarter($own, $quarter)))], range(1, 4));
+                ? array_map(fn (int $month) => ['period' => $month, ...$this->segmentOf($own->where('period_month', $month))], range(1, 12))
+                : array_map(fn (int $quarter) => ['period' => $quarter, ...$this->segmentOf($ofQuarter($own, $quarter))], range(1, 4));
             $due = $own->where('status', '!=', TaxPaymentStatus::Paid->value)->sortBy('due_at')->first();
 
             return [
@@ -212,7 +207,7 @@ class AccountingBooks
                 'accrued' => Decimal::money($totals['accrued']),
                 'sent' => Decimal::money($totals['sent']),
                 'paid' => Decimal::money($totals['paid']),
-                'percent' => Decimal::percent($totals['paid'], $totals['accrued']),
+                'percent' => Decimal::percent($totals['paid']->minus($totals['surplus']), $totals['accrued']),
             ],
             'cumulative' => $cumulative,
             'by_tax' => $byTax,
@@ -287,7 +282,7 @@ class AccountingBooks
     }
 
     /**
-     * Get the tax rule in effect at the end of the month of the year, or the latest one.
+     * Get the tax rule in effect at the end of the month of the year, or null: a book doesn't print another year's.
      *
      * @param int $year
      * @param int $month
@@ -296,25 +291,27 @@ class AccountingBooks
      */
     protected function ruleOf(int $year, int $month): ?TaxRule
     {
-        return $this->rules->find(CarbonImmutable::create($year, max($month, 1))->endOfMonth())
-            ?? TaxRule::query()->orderByDesc('effective_from')->first();
+        return $this->rules->find(CarbonImmutable::create($year, max($month, 1))->endOfMonth());
     }
 
     /**
-     * Get a segment of a tax's bar: its sums and its state, which is paid once its payments cover what is accrued,
-     * sent once sent and paid ones do, and unpaid otherwise (or none, when nothing is accrued).
+     * Get a segment of a tax's bar: its sums and its state, which is unpaid while anything of it is, sent while a
+     * payment waits for the bank, and paid otherwise (or none, when nothing is accrued or paid). A surplus of one receipt or
+     * month doesn't cover another one.
      *
-     * @param array{accrued: BigDecimal, sent: BigDecimal, paid: BigDecimal} $sums
+     * @param Collection<int, array<string, mixed>> $items
      *
      * @return array{accrued: string, sent: string, paid: string, state: string}
      */
-    protected function segmentOf(array $sums): array
+    protected function segmentOf(Collection $items): array
     {
+        $sums = $this->ledger->sums($items);
+
         $state = match (true) {
-            $sums['accrued']->isZero() => 'none',
-            $sums['paid']->isGreaterThanOrEqualTo($sums['accrued']) => 'paid',
-            $sums['paid']->plus($sums['sent'])->isGreaterThanOrEqualTo($sums['accrued']) => 'sent',
-            default => 'unpaid',
+            $sums['accrued']->isZero() && $sums['sent']->isZero() && $sums['paid']->isZero() => 'none',
+            $items->contains('status', TaxLedger::UNPAID) => 'unpaid',
+            $items->contains('status', TaxPaymentStatus::Sent->value) => 'sent',
+            default => 'paid',
         };
 
         return [

@@ -173,4 +173,42 @@ class AccountingBooksTest extends TestCase
         $this->assertSame(['2050.00', '2050.00', '0.00'], array_values(array_intersect_key($byTax['single_tax']['segments'][3], array_flip(['accrued', 'sent', 'paid']))));
         $this->assertSame([1, '2026-05-20'], [$byTax['single_tax']['due_period'], $byTax['single_tax']['due_at']]);
     }
+
+    /**
+     * Test that a year without tax rules has no income limit and no monthly ЄСВ, rather than another year's.
+     *
+     * @return void
+     */
+    public function testLeavesOutTheLimitAndTheEsvOfAYearWithoutTaxRules(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+
+        $this->assertNull($this->book($profile, 'income', 2024)['limit']);
+        $this->assertNull($this->book($profile, 'taxes', 2024)['esv_monthly']);
+        $this->assertSame('1902.34', $this->book($profile, 'taxes')['esv_monthly']);
+    }
+
+    /**
+     * Test that a surplus of one receipt doesn't make the quarter paid while another receipt owes its ЄП, and isn't
+     * accrued.
+     *
+     * @return void
+     */
+    public function testKeepsAQuarterUnpaidWhenASurplusCoversAnotherReceipt(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $paid = $this->receipt($profile, '2026-10-05');
+        $unpaid = $this->receipt($profile, '2026-10-06');
+        $this->inProfile($profile, function () use ($profile, $paid, $unpaid) {
+            app(TaxPaymentRecorder::class)->record($profile, ['tax_type' => 'single_tax', 'allocation' => 'payment', 'payment_id' => $paid->id, 'status' => 'paid', 'paid_at' => '2026-10-12']);
+            $paid->forceFill(['single_tax_uah' => '50.00'])->save();
+            $unpaid->forceFill(['single_tax_uah' => '100.00'])->save();
+        });
+
+        $singleTax = collect($this->book($profile, 'taxes')['by_tax'])->firstWhere('tax_type', 'single_tax');
+
+        $this->assertSame(['period' => 4, 'accrued' => '150.00', 'sent' => '0.00', 'paid' => '2050.00', 'state' => 'unpaid'], $singleTax['segments'][3]);
+    }
 }

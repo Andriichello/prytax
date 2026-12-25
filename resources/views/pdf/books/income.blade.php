@@ -8,10 +8,12 @@
 
 @php
     $roman = [1 => 'I', 2 => 'II', 3 => 'III', 4 => 'IV'];
-    $share = (float) $book['limit']['percent'];
+    // A year without tax rules has no limit to compare with
+    $limit = $book['limit'];
+    $share = (float) ($limit['percent'] ?? 0);
     $near = $share >= 80;
     // The limit is whole hryvnias, as the screen shows it: «10 091 049 ₴»
-    $cap = $book['limit']['cap'];
+    $cap = $limit['cap'] ?? null;
     $cap = str_ends_with((string) $cap, '.00') ? $money->amount($cap, 0) . ' ₴' : $money->money($cap, 'UAH');
 @endphp
 
@@ -38,10 +40,11 @@
         <table>
             <tr>
                 <td class="eyebrow">{{ __('Income since the start of the year') }}</td>
-                <td class="share" @if ($near) style="color: #f2b66b" @endif>{{ __(':percent % of the limit', ['percent' => $book['limit']['percent']]) }}</td>
+                <td class="share" @if ($near) style="color: #f2b66b" @endif>{{ $limit ? __(':percent % of the limit', ['percent' => $limit['percent']]) : '' }}</td>
             </tr>
         </table>
         <div class="big num">{{ $money->money($book['ytd'], 'UAH') }}</div>
+        @if ($limit)
         <div class="bar">
             <div class="part" style="left: 0; width: {{ min(100, $share) }}%; border-radius: 3pt; background: {{ $near ? '#c27a12' : '#ffffff' }}"></div>
             <div class="tick" style="left: 80%"></div>
@@ -50,9 +53,10 @@
         <table class="foot">
             <tr>
                 <td>{{ __('group :group limit', ['group' => $profile->tax_group]) }} <span class="num">{{ $cap }}</span></td>
-                <td style="text-align: right">{{ __('left') }} <span class="num">{{ $money->money($book['limit']['left'], 'UAH') }}</span></td>
+                <td style="text-align: right">{{ __('left') }} <span class="num">{{ $money->money($limit['left'], 'UAH') }}</span></td>
             </tr>
         </table>
+        @endif
     </div>
 
     <table class="section">

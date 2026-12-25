@@ -26,6 +26,8 @@
     --color-ink-2: #4f5461;
     --color-ink-3: #5a5f6b;
     --color-ink-4: #8e929c;
+    /* What an empty field shows: lighter than a typed text, and still readable (4.5:1) */
+    --color-placeholder: #6f7380;
     --color-on-ink: #f4f3ee;
     --color-on-ink-2: #b9bcc6;
     --color-on-ink-3: #c9cbd3;
@@ -35,6 +37,9 @@
     --color-inverse: #17191f;
     --color-on-inverse: #ffffff;
     --color-bar-on-panel: #ffffff;
+    /* The chosen part of a segmented control, and the knob of a switch */
+    --color-segment: #ffffff;
+    --color-knob: #ffffff;
 
     /* Lines */
     --color-line: #e3e1da;
@@ -89,6 +94,9 @@
     --border-color-accent-soft: var(--color-accent-soft);
     --border-color-negative-soft: var(--color-negative-soft);
     --background-color-line-input: var(--color-line-input);
+    --background-color-handle: var(--color-handle);
+    --background-color-switch-off: var(--color-switch-off);
+    --background-color-negative: var(--color-negative);
     --accent-color-accent: var(--color-accent);
     --accent-color-positive: var(--color-positive);
 
@@ -146,6 +154,12 @@
 
     a {
         @apply text-accent hover:text-accent-hover;
+    }
+
+    input::placeholder,
+    textarea::placeholder {
+        color: var(--color-placeholder);
+        opacity: 1;
     }
 
     button:not(:disabled),

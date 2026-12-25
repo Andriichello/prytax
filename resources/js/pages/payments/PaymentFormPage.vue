@@ -698,7 +698,7 @@ const generalError = computed(() => {
                 v-model="form.nbu_rate"
                 :label="t('money.paymentForm.rateUahPer', { currency })"
                 numeric
-                placeholder="41.8710"
+                :placeholder="t('core.common.example', { value: '41.8710' })"
                 :hint="t('money.paymentForm.manualRateHint')"
                 :error="fieldError(shownError, 'nbu_rate')"
             />

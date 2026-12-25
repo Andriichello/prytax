@@ -28,6 +28,7 @@ export default {
         asOf: 'As of',
         asOfDate: 'as of {date}',
         optional: 'Optional',
+        example: 'E.g. {value}',
         plusAdd: '+ Add',
         add: 'Add',
         edit: 'Edit',

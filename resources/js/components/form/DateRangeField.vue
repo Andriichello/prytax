@@ -160,7 +160,7 @@ const inputClass = (end: 'from' | 'to'): string => (pickerOpen.value
                     :aria-expanded="pickerOpen ? 'true' : 'false'"
                     :aria-invalid="errors[end] ? 'true' : undefined"
                     :aria-describedby="note ? `${id}-note` : undefined"
-                    class="num h-13 w-full min-w-0 rounded-control bg-surface px-3.5 text-16 placeholder:text-ink-4 disabled:bg-muted"
+                    class="num h-13 w-full min-w-0 rounded-control bg-surface px-3.5 text-16 disabled:bg-muted"
                     :class="inputClass(end)"
                     @input="typed(end, $event)"
                     @blur="left(end)"

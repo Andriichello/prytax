@@ -464,7 +464,7 @@ async function saveRequisite(): Promise<void> {
                 :options="taxOptions"
                 @update:model-value="!requisiteDraft.id && (requisiteDraft.purpose_template = PURPOSES[$event as TaxType])"
             />
-            <TextField v-model="requisiteDraft.recipient_name" :label="t('core.common.recipient')" :placeholder="RECIPIENT_EXAMPLE" :error="fieldError(requisiteError, 'recipient_name')" />
+            <TextField v-model="requisiteDraft.recipient_name" :label="t('core.common.recipient')" :placeholder="t('core.common.example', { value: RECIPIENT_EXAMPLE })" :error="fieldError(requisiteError, 'recipient_name')" />
             <TextField v-model="requisiteDraft.iban" label="IBAN" class="num" placeholder="UA…" :error="fieldError(requisiteError, 'iban')" />
             <div class="grid grid-cols-2 gap-2.5">
                 <TextField v-model="requisiteDraft.recipient_code" :label="t('settings.taxes.recipientCode')" class="num" :placeholder="t('settings.taxes.edrpou')" :error="fieldError(requisiteError, 'recipient_code')" />

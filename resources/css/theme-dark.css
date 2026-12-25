@@ -21,22 +21,25 @@
         --color-ink-2: #b4b8bf;
         --color-ink-3: #9fa2a8;
         --color-ink-4: #6f737a;
+        --color-placeholder: #8a8e95;
         --color-on-ink: #dfe1e5;
-        --color-on-ink-2: #9fa2a8;
+        --color-on-ink-2: #b4b8bf;
         --color-on-ink-3: #b4b8bf;
         --color-panel: #2e3034;
         --color-strong: #393b40;
         --color-inverse: #dfe1e5;
         --color-on-inverse: #1e1f22;
         --color-bar-on-panel: #dfe1e5;
+        --color-segment: #43454a;
+        --color-knob: #dfe1e5;
 
         /* Lines */
         --color-line: #2d2f33;
         --color-line-input: #43454a;
         --color-divider: #2b2d30;
         --color-divider-ink: #393b40;
-        --color-tick: #4e5157;
-        --color-tick-on-ink: #393b40;
+        --color-tick: #7d8188;
+        --color-tick-on-ink: #9a9da4;
 
         /* Action */
         --color-accent: #2f6be4;
@@ -80,6 +83,9 @@
         --border-color-accent-soft: #3d5a99;
         --border-color-negative-soft: #db5c5c;
         --background-color-line-input: #393b40;
+        --background-color-handle: #73767c;
+        --background-color-switch-off: #73767c;
+        --background-color-negative: #c44747;
         --accent-color-accent: #548af7;
         --accent-color-positive: #6aab73;
 
@@ -91,11 +97,5 @@
         --shade-25: rgb(0 0 0 / 0.6);
         --shade-28: rgb(0 0 0 / 0.6);
         --shade-accent: rgb(53 116 240 / 0.12);
-    }
-
-    :root[data-theme='dark'] input::placeholder,
-    :root[data-theme='dark'] textarea::placeholder {
-        color: #73767c;
-        opacity: 1;
     }
 }

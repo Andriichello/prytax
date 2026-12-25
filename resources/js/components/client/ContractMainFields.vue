@@ -15,12 +15,12 @@ const form = defineModel<ContractForm>({ required: true });
 </script>
 
 <template>
-    <TextField v-model="form.name" :label="t('core.common.name')" placeholder="Service Agreement" :error="errors.name" />
+    <TextField v-model="form.name" :label="t('core.common.name')" :placeholder="t('core.common.example', { value: 'Service Agreement' })" :error="errors.name" />
     <TextField v-model="form.number" :label="t('core.common.number')" :placeholder="t('core.common.optional')" :error="errors.number" />
     <TextField
         v-model="form.subject"
         :label="t('clients.contract.subject')"
-        placeholder="IT services"
+        :placeholder="t('core.common.example', { value: 'IT services' })"
         :hint="t('clients.contract.subjectHint', { placeholder: '{services}' })"
         :error="errors.subject"
     />

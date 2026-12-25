@@ -110,7 +110,7 @@ onBeforeUnmount(() => observer?.disconnect());
             :maxlength="maxlength"
             :aria-invalid="error ? 'true' : undefined"
             :aria-describedby="error || hint ? `${id}-note` : undefined"
-            class="resize-none rounded-control border bg-surface px-3.5 py-3 text-16 leading-[1.45] placeholder:text-ink-3 disabled:bg-muted"
+            class="resize-none rounded-control border bg-surface px-3.5 py-3 text-16 leading-[1.45] disabled:bg-muted"
             :class="error ? 'border-negative' : 'border-line-input'"
         />
         <p v-if="error || hint" :id="`${id}-note`" class="m-0 text-12" :class="error ? 'text-negative' : 'text-ink-3'">{{ error ?? hint }}</p>

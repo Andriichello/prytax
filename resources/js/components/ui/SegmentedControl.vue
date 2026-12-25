@@ -28,7 +28,7 @@ const model = defineModel<T>({ required: true });
             :class="[
                 size === 'lg' ? 'h-11 text-15' : 'h-10 text-12 min-[360px]:text-14',
                 model === option.value
-                    ? (tone === 'ink' ? 'bg-white/20 font-semibold text-on-ink' : 'bg-surface font-semibold text-ink shadow-seg')
+                    ? (tone === 'ink' ? 'bg-white/20 font-semibold text-on-ink' : 'bg-segment font-semibold text-ink shadow-seg')
                     : (tone === 'ink' ? 'text-on-ink-2' : 'text-ink-2'),
             ]"
             @click="model = option.value"

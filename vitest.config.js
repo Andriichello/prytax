@@ -14,5 +14,7 @@ export default defineConfig({
     test: {
         include: ['resources/js/**/*.test.ts'],
         environment: 'node',
+        // The stylesheets as they are, for the test of the themes' colours, not emptied
+        css: true,
     },
 });

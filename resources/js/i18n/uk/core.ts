@@ -29,6 +29,7 @@ export default {
         asOf: 'На дату',
         asOfDate: 'на {date}',
         optional: "Необов'язково",
+        example: 'Напр. {value}',
         plusAdd: '+ Додати',
         add: 'Додати',
         edit: 'Змінити',

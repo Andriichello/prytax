@@ -47,7 +47,7 @@ const topics = computed(() => searchTopics(helpTopics({
                 v-model="query"
                 type="search"
                 :placeholder="t('help.searchPlaceholder')"
-                class="h-12 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16 placeholder:text-ink-3"
+                class="h-12 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16"
             >
         </div>
 

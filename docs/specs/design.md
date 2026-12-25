@@ -1952,6 +1952,8 @@ columns and a flexible first one, numbers right-aligned in mono tabular figures)
 - **Bars:** the track is round at both ends and clips what fills it, so a fill's right end is flat until 100 % (the
   PDFs of Книги too).
 - **Long numbers and file names** are cut in the middle (`MiddleTruncate`), since their ends tell them apart.
+- **Colours** of both themes keep 4.5:1 for texts, placeholders too, and the dark theme's marks and switches 3:1
+  (`themeContrast.test.ts`).
 - **Panels:** a record's route (`meta.panel`: `of`, `wide`, `dialog`) renders in `RecordPanel` over a background
   route — the page it was opened from (`panelBackground` in the router), kept while one record leads to another, or
   `meta.panel.of` for a deep link —, which a `RouterView :route` keeps mounted under the scrim (`loadRouteLocation`

@@ -38,11 +38,11 @@ const countries = computed(() => {
 </script>
 
 <template>
-    <TextField v-model="form.name" :label="t('core.common.name')" placeholder="Brightline Labs LLC" :hint="t('clients.form.nameHint')" :error="errors.name" />
+    <TextField v-model="form.name" :label="t('core.common.name')" :placeholder="t('core.common.example', { value: 'Brightline Labs LLC' })" :hint="t('clients.form.nameHint')" :error="errors.name" />
     <TextField
         v-model="abbreviation"
         :label="t('clients.form.abbreviation')"
-        placeholder="BL"
+        :placeholder="t('core.common.example', { value: 'BL' })"
         class="num"
         autocapitalize="characters"
         autocomplete="off"
@@ -51,7 +51,7 @@ const countries = computed(() => {
         :hint="t('clients.form.abbreviationHint', { abbreviation: form.abbreviation.trim() || 'BL' })"
         :error="errors.abbreviation"
     />
-    <TextField v-model="form.legal_name" :label="t('clients.form.legalName')" placeholder="Brightline Labs, LLC" :error="errors.legal_name" />
+    <TextField v-model="form.legal_name" :label="t('clients.form.legalName')" :placeholder="t('core.common.example', { value: 'Brightline Labs, LLC' })" :error="errors.legal_name" />
     <TextField
         v-model="form.legal_name_uk"
         :label="t('clients.form.legalNameUk')"

@@ -88,7 +88,7 @@ defineExpose({ meta });
                 type="search"
                 autocomplete="off"
                 :placeholder="t('shell.profiles.search')"
-                class="h-13 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16 placeholder:text-ink-3"
+                class="h-13 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16"
             >
         </div>
 

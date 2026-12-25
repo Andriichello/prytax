@@ -61,7 +61,7 @@ const country = computed({
             :rows="4"
             autogrow
             :maxlength="1000"
-            :placeholder="'1 Canada Square\nLondon E14 5AB\nUnited Kingdom'"
+            :placeholder="t('core.common.example', { value: '1 Canada Square\nLondon E14 5AB\nUnited Kingdom' })"
             :hint="t('clients.form.addressHint')"
         />
         <div class="grid grid-cols-2 gap-2.5">

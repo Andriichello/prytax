@@ -74,7 +74,7 @@ async function save(): Promise<void> {
             v-if="kind === 'project'"
             v-model="code"
             :label="t('clients.item.code')"
-            placeholder="PROTO"
+            :placeholder="t('core.common.example', { value: 'PROTO' })"
             class="num uppercase"
             :hint="t('clients.item.codeHint')"
             :error="fieldError(error, 'code')"
@@ -82,7 +82,7 @@ async function save(): Promise<void> {
         <TextField
             v-model="name"
             :label="kind === 'project' ? t('core.common.name') : t('core.common.workType')"
-            :placeholder="kind === 'project' ? 'Prototype platform' : 'Billable'"
+            :placeholder="t('core.common.example', { value: kind === 'project' ? 'Prototype platform' : 'Billable' })"
             :error="fieldError(error, 'name')"
         />
         <label class="flex min-h-13 items-center justify-between rounded-control border border-line bg-surface px-4 text-15">

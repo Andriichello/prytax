@@ -16,7 +16,7 @@ const form = defineModel<ClientForm>({ required: true });
         :rows="4"
         autogrow
         :maxlength="1000"
-        :placeholder="'500 Market St, Suite 200\nSan Francisco, CA 94105\nUnited States'"
+        :placeholder="t('core.common.example', { value: '500 Market St, Suite 200\nSan Francisco, CA 94105\nUnited States' })"
         :hint="t('clients.form.addressHint')"
     />
 </template>

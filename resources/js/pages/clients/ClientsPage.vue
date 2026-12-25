@@ -94,7 +94,7 @@ const overdue = (client: Client) => (client.outstanding ?? []).some((entry) => c
                 v-model="search"
                 type="search"
                 :placeholder="t('clients.list.nameAbbreviation')"
-                class="h-12 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16 placeholder:text-ink-3"
+                class="h-12 w-full rounded-control border border-line-input bg-surface pr-3.5 pl-11 text-16"
             >
         </div>
 

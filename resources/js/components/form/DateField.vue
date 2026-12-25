@@ -134,7 +134,7 @@ const shownError = computed(() => error ?? ownError.value);
             :aria-expanded="pickerOpen ? 'true' : 'false'"
             :aria-invalid="shownError ? 'true' : undefined"
             :aria-describedby="shownError || hint ? `${id}-note` : undefined"
-            class="num h-13 w-full min-w-0 rounded-control bg-surface px-3.5 text-16 placeholder:text-ink-4 disabled:bg-muted"
+            class="num h-13 w-full min-w-0 rounded-control bg-surface px-3.5 text-16 disabled:bg-muted"
             :class="pickerOpen ? 'border-2 border-accent px-[13px]' : shownError ? 'border border-negative' : 'border border-line-input'"
             data-popover-keep
             @input="typed"

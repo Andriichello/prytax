@@ -115,4 +115,25 @@ class TaxBreakdownTest extends TestCase
         $this->assertSame(['owed' => '0.00', 'paid' => '0.00', 'pending' => '400.00', 'from_quarter' => '400.00'], $taxes(12));
         $this->assertSame('0.00', $months[9]['military_levy']['from_quarter']);
     }
+
+    /**
+     * Test that a quarter's payment of the ЄП above the income cap doesn't cover the quarter's receipts, which still
+     * owe their own.
+     *
+     * @return void
+     */
+    public function testLeavesTheReceiptsUnpaidByThePaymentAboveTheIncomeCap(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $this->inProfile($profile, function () use ($profile) {
+            Payment::factory()->create(['profile_id' => $profile->id, 'currency' => 'UAH', 'amount' => '10191049.00', 'received_at' => '2026-10-05']);
+            app(TaxPaymentRecorder::class)->record($profile, ['tax_type' => 'single_tax', 'allocation' => 'quarter', 'period_year' => 2026, 'period_quarter' => 4, 'status' => 'paid', 'paid_at' => '2026-10-19']);
+        });
+
+        $breakdown = $this->inProfile($profile, fn () => app(TaxBreakdown::class)->byPayment($profile, 2026, 4));
+
+        $this->assertSame('unpaid', $breakdown['rows'][0]['single_tax']['status']);
+        $this->assertSame(['10000.00', 0], [$breakdown['covering'][0]['amount'], $breakdown['covering'][0]['covers']]);
+    }
 }

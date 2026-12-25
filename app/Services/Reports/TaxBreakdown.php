@@ -71,14 +71,18 @@ class TaxBreakdown
             ->orderBy('paid_at')
             ->get();
 
+        // Above the income cap, the quarter's own ЄП payment pays the rest of its ЄП, not its receipts' (design.md §8.4)
+        $isOverCap = isset($this->liabilities->overCap($profile, $year)[$quarter]);
+        $coversReceipts = fn (TaxPayment $tax) => !$isOverCap || !$tax->isOverCap();
+
         $rows = Payment::query()
             ->inQuarter($year, $quarter)
             ->chronologically()
             ->with('invoice.client')
             ->get()
-            ->map(function (Payment $payment) use ($taxPayments) {
+            ->map(function (Payment $payment) use ($taxPayments, $coversReceipts) {
                 $own = $taxPayments->where('allocation', TaxAllocation::Payment)->where('payment_id', $payment->id);
-                $covering = $taxPayments->filter(fn (TaxPayment $tax) => $tax->allocation === TaxAllocation::Quarter
+                $covering = $taxPayments->filter(fn (TaxPayment $tax) => ($tax->allocation === TaxAllocation::Quarter && $coversReceipts($tax))
                     || ($tax->allocation === TaxAllocation::Month && $tax->period_month === $payment->period_month));
 
                 return [
@@ -150,7 +154,7 @@ class TaxBreakdown
                     'status' => $payment->status->value,
                     'paid_at' => $payment->paid_at?->toDateString(),
                     'covers' => $payment->allocation === TaxAllocation::Quarter
-                        ? $count
+                        ? ($coversReceipts($payment) ? $count : 0)
                         : $rows->filter(fn (array $row) => (int) substr($row['received_at'], 5, 2) === $payment->period_month)->count(),
                 ])
                 ->values()

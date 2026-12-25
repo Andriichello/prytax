@@ -7,6 +7,7 @@ use PryTax\Enums\TaxType;
 use PryTax\Models\Payment;
 use PryTax\Models\Profile;
 use PryTax\Services\Taxes\TaxLedger;
+use PryTax\Services\Taxes\TaxLiabilityCalculator;
 use PryTax\Services\Taxes\TaxPaymentRecorder;
 use Tests\Concerns\ActsInProfiles;
 use Tests\TestCase;
@@ -203,5 +204,119 @@ class TaxLedgerTest extends TestCase
         $this->assertSame(['military_levy'], array_column($ledger['summary']['rows'], 'tax_type'));
         $this->assertSame(['2026-10'], array_column($ledger['months'], 'month'));
         $this->assertSame(['military_levy'], array_column($ledger['months'][0]['items'], 'tax_type'));
+    }
+
+    /**
+     * Get the ledger's items of a tax, as pairs of the status and the amount with the surplus, from every month.
+     *
+     * @param array<string, mixed> $ledger
+     * @param string $type
+     *
+     * @return array<int, array{0: string, 1: string, 2: string}>
+     */
+    private function items(array $ledger, string $type): array
+    {
+        return collect($ledger['months'])->pluck('items')->flatten(1)->where('tax_type', $type)
+            ->map(fn (array $item) => [$item['status'], $item['amount'], $item['surplus']])->values()->all();
+    }
+
+    /**
+     * Test that a receipt corrected upwards after its ЄП was paid owes the difference as a top-up, whose payment
+     * closes it, so what is accrued is the receipt's own ЄП throughout.
+     *
+     * @return void
+     */
+    public function testOwesATopUpOnceAPaidReceiptIsCorrectedUpwards(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $receipt = $this->receipt($profile, '2026-10-05');
+        $payment = ['tax_type' => 'single_tax', 'allocation' => 'payment', 'payment_id' => $receipt->id, 'status' => 'paid'];
+        $this->pay($profile, [...$payment, 'paid_at' => '2026-10-12']);
+        $this->inProfile($profile, fn () => $receipt->forceFill(['single_tax_uah' => '2600.00'])->save());
+
+        $corrected = $this->ledger($profile, [4]);
+        $this->pay($profile, [...$payment, 'paid_at' => '2026-10-19']);
+        $toppedUp = $this->ledger($profile, [4]);
+
+        $this->assertSame([['unpaid', '550.00', '0.00'], ['paid', '2050.00', '0.00']], $this->items($corrected, 'single_tax'));
+        $this->assertTrue(collect($corrected['months'][2]['items'])->firstWhere('tax_type', 'single_tax')['top_up']);
+        $this->assertSame(['accrued' => '2600.00', 'sent' => '0.00', 'paid' => '2050.00', 'failed' => '0.00'], $this->row($corrected, 'single_tax'));
+        $this->assertSame([['paid', '550.00', '0.00'], ['paid', '2050.00', '0.00']], $this->items($toppedUp, 'single_tax'));
+        $this->assertSame(['accrued' => '2600.00', 'sent' => '0.00', 'paid' => '2600.00', 'failed' => '0.00'], $this->row($toppedUp, 'single_tax'));
+    }
+
+    /**
+     * Test that a receipt corrected downwards after its ЄП was paid shows the rest of the payment as a surplus, which
+     * isn't accrued and doesn't pay another receipt.
+     *
+     * @return void
+     */
+    public function testCountsWhatIsPaidBeyondACorrectedReceiptAsASurplus(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $receipt = $this->receipt($profile, '2026-10-05');
+        $this->receipt($profile, '2026-10-06');
+        $this->pay($profile, ['tax_type' => 'single_tax', 'allocation' => 'payment', 'payment_id' => $receipt->id, 'status' => 'paid', 'paid_at' => '2026-10-12']);
+        $this->inProfile($profile, fn () => $receipt->forceFill(['single_tax_uah' => '2000.00'])->save());
+
+        $ledger = $this->ledger($profile, [4]);
+
+        $this->assertSame([['unpaid', '2050.00', '0.00'], ['paid', '2050.00', '50.00']], $this->items($ledger, 'single_tax'));
+        $this->assertSame(['accrued' => '4050.00', 'sent' => '0.00', 'paid' => '2050.00', 'failed' => '0.00'], $this->row($ledger, 'single_tax'));
+    }
+
+    /**
+     * Test that ЄСВ paid above the month's minimum in two payments accrues the minimum, and the rest is the surplus of
+     * the later payment.
+     *
+     * @return void
+     */
+    public function testAccruesTheMinimumOfAMonthOfEsvPaidAboveIt(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $esv = ['tax_type' => 'social_contribution', 'allocation' => 'month', 'period_year' => 2026, 'period_month' => 10, 'status' => 'paid'];
+        $this->pay($profile, [...$esv, 'amount' => '1500.00', 'paid_at' => '2026-10-19']);
+        $this->pay($profile, [...$esv, 'amount' => '1000.00', 'paid_at' => '2026-10-12']);
+
+        $ledger = $this->ledger($profile, [4], [TaxType::SocialContribution], ['paid']);
+
+        $this->assertSame([['paid', '1500.00', '597.66'], ['paid', '1000.00', '0.00']], $this->items($ledger, 'social_contribution'));
+        $this->assertSame('5707.02', $this->row($this->ledger($profile, [4]), 'social_contribution')['accrued']);
+    }
+
+    /**
+     * Test that a quarter with income above the cap owes the 10 % its receipts don't have as a row of its own, so the
+     * accrued ЄП is the quarter's owed one, until a payment of the quarter pays it.
+     *
+     * @return void
+     */
+    public function testOwesTheTaxAboveTheIncomeCapInTheQuarterItIsExceeded(): void
+    {
+        $this->travelTo('2026-10-20 10:00:00');
+        $profile = $this->createProfile();
+        $account = $this->createAccount($profile, ['currency' => 'UAH']);
+
+        foreach (['2026-05-10' => '10000000.00', '2026-10-05' => '191049.00'] as $date => $amount) {
+            $this->inProfile($profile, fn () => Payment::factory()->create([
+                'profile_id' => $profile->id, 'currency' => 'UAH', 'amount' => $amount, 'received_at' => $date, 'received_to_account_id' => $account->id,
+            ]));
+        }
+
+        $fourth = $this->ledger($profile, [4], [TaxType::SingleTax]);
+        $december = $fourth['months'][0];
+        $owed = $this->inProfile($profile, fn () => app(TaxLiabilityCalculator::class)->forQuarter($profile, 2026, 4))['single_tax']['owed'];
+
+        $this->assertSame(['2026-12', '10000.00', true, null], [$december['month'], $december['items'][0]['amount'], $december['items'][0]['over_cap'], $december['items'][0]['receipt']]);
+        $this->assertSame(['19552.45', '19552.45'], [$owed, $this->row($fourth, 'single_tax')['accrued']]);
+        $this->assertSame('500000.00', $this->row($this->ledger($profile, [2]), 'single_tax')['accrued']);
+
+        $this->pay($profile, ['tax_type' => 'single_tax', 'allocation' => 'quarter', 'period_year' => 2026, 'period_quarter' => 4, 'status' => 'paid', 'paid_at' => '2026-10-19']);
+
+        $paid = $this->ledger($profile, [4], [TaxType::SingleTax]);
+        $this->assertSame([['unpaid', '9552.45', '0.00'], ['paid', '10000.00', '0.00']], $this->items($paid, 'single_tax'));
+        $this->assertSame(['accrued' => '19552.45', 'sent' => '0.00', 'paid' => '10000.00', 'failed' => '0.00'], $this->row($paid, 'single_tax'));
     }
 }

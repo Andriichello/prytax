@@ -18,9 +18,14 @@ use PryTax\Models\TaxPayment;
  * Class TaxLedger.
  *
  * Податки as one ledger (design.md §8.5): the obligations, which are computed and never stored, merged with the tax
- * payments. A receipt owes its ЄП and ВЗ (its hints) while it has no payment of that tax, which didn't fail; a due
- * month of ЄСВ owes what its payments, which didn't fail, leave of the minimum, for every month of a quarter, which
- * has started. `unpaid` is the status of an obligation; `failed`, `sent` and `paid` are the payments' own.
+ * payments. A receipt owes what its payments, which didn't fail, leave of its ЄП and ВЗ (its hints): all of it, or a
+ * top-up, when the receipt was corrected after it was paid. A due month of ЄСВ owes what its payments leave of the
+ * minimum, for every month of a quarter, which has started. A quarter with income above the cap owes the rest of its
+ * ЄП, which no receipt has (TaxLiabilityCalculator's `overCap()`). `unpaid` is the status of an obligation; `failed`,
+ * `sent` and `paid` are the payments' own.
+ *
+ * What a payment pays beyond its obligation is its `surplus`: a receipt's tax, which was reduced after it was paid, or
+ * ЄСВ above the minimum. It is paid, but not accrued, so «Нараховано» is the same here, in the books and on Облік.
  *
  * Each item belongs to the quarter of its tax (a receipt's, or ЄСВ's month's), by which the summary counts it, and is
  * listed in a month: an obligation in the receipt's month or ЄСВ's own month, a payment in the month of its date (or
@@ -65,10 +70,12 @@ class TaxLedger
      *
      * @param DeadlineScheduler $scheduler
      * @param EsvObligationScheduler $esv
+     * @param TaxLiabilityCalculator $calculator
      */
     public function __construct(
         protected DeadlineScheduler $scheduler,
-        protected EsvObligationScheduler $esv
+        protected EsvObligationScheduler $esv,
+        protected TaxLiabilityCalculator $calculator
     ) {}
 
     /**
@@ -122,8 +129,8 @@ class TaxLedger
     }
 
     /**
-     * Get every item of the period's quarters, each with its deadline: the obligations, which nothing paid yet, and the
-     * payments of every status. Книги обліку sum them by quarter and by month (design.md §16.7).
+     * Get every item of the period's quarters, each with its deadline: the obligations, which aren't paid yet, and the
+     * payments of every status, with what each pays beyond its obligation (`surplus`). Книги обліку sum them by quarter and by month (design.md §16.7).
      *
      * @param Profile $profile
      * @param int $year
@@ -139,13 +146,15 @@ class TaxLedger
 
         return collect([
             ...$this->receiptObligations($profile, $year, $quarters),
+            ...$this->overCapObligations($profile, $year, $quarters),
             ...$this->esvObligations($profile, $year, $quarters, $today),
             ...$this->payments($profile, $year, $quarters),
         ])->map(fn (array $item) => [...$item, 'due_at' => $this->dueAt($profile, $item)]);
     }
 
     /**
-     * Get the ЄП and ВЗ, which the receipts of the period's quarters owe and no payment, which didn't fail, pays.
+     * Get what the payments, which didn't fail, leave of the ЄП and ВЗ of the receipts of the period's quarters: the
+     * whole tax, or a top-up, once a part of it is paid.
      *
      * @param Profile $profile
      * @param int $year
@@ -169,16 +178,20 @@ class TaxLedger
 
         foreach ($receipts as $receipt) {
             foreach ([TaxType::SingleTax, TaxType::MilitaryLevy] as $type) {
-                $amount = Decimal::of($type === TaxType::SingleTax ? $receipt->single_tax_uah : $receipt->military_levy_uah);
+                $paid = $receipt->taxPayments->where('tax_type', $type);
+                $left = $this->accruedOf($receipt, $type)->minus(Decimal::sum($paid->pluck('amount')));
 
-                if ($amount->isZero() || $receipt->taxPayments->contains(fn (TaxPayment $payment) => $payment->tax_type === $type)) {
+                if (!$left->isPositive()) {
                     continue;
                 }
 
                 $items[] = [
                     'kind' => 'obligation',
                     'tax_type' => $type->value,
-                    'amount' => Decimal::money($amount),
+                    'amount' => Decimal::money($left),
+                    'surplus' => Decimal::money(null),
+                    'top_up' => $paid->isNotEmpty(),
+                    'over_cap' => false,
                     'status' => self::UNPAID,
                     'tax_payment_id' => null,
                     'receipt' => $this->receiptOf($receipt),
@@ -189,6 +202,56 @@ class TaxLedger
                     'month' => $receipt->received_at->format('Y-m'),
                 ];
             }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Get what the quarters owe of ЄП above the income cap, less their own payments, which didn't fail. No receipt has
+     * it, so it is listed in the last month of its quarter.
+     *
+     * @param Profile $profile
+     * @param int $year
+     * @param array<int, int> $quarters
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function overCapObligations(Profile $profile, int $year, array $quarters): array
+    {
+        $overCap = array_intersect_key($this->calculator->overCap($profile, $year), array_flip($quarters));
+
+        if ($overCap === []) {
+            return [];
+        }
+
+        $paid = TaxPayment::query()->overCap($year)->where('profile_id', $profile->getKey())->get()->groupBy('period_quarter');
+        $items = [];
+
+        foreach ($overCap as $quarter => $owed) {
+            $own = $paid->get($quarter, collect());
+            $left = $owed->minus(Decimal::sum($own->pluck('amount')));
+
+            if (!$left->isPositive()) {
+                continue;
+            }
+
+            $items[] = [
+                'kind' => 'obligation',
+                'tax_type' => TaxType::SingleTax->value,
+                'amount' => Decimal::money($left),
+                'surplus' => Decimal::money(null),
+                'top_up' => $own->isNotEmpty(),
+                'over_cap' => true,
+                'status' => self::UNPAID,
+                'tax_payment_id' => null,
+                'receipt' => null,
+                'period_month' => null,
+                'paid_at' => null,
+                'account' => null,
+                'quarter' => ['year' => $year, 'quarter' => $quarter],
+                'month' => sprintf('%d-%02d', $year, $quarter * 3),
+            ];
         }
 
         return $items;
@@ -228,7 +291,8 @@ class TaxLedger
         $items = [];
 
         foreach ($this->esv->ensureYear($profile, $year)->only($months) as $month => $obligation) {
-            $left = Decimal::of($obligation->amount_due)->minus(Decimal::of((string) ($paid[$month] ?? '0')));
+            $own = Decimal::of((string) ($paid[$month] ?? '0'));
+            $left = Decimal::of($obligation->amount_due)->minus($own);
 
             if ($obligation->status !== EsvStatus::Due || !$left->isPositive()) {
                 continue;
@@ -238,6 +302,9 @@ class TaxLedger
                 'kind' => 'obligation',
                 'tax_type' => TaxType::SocialContribution->value,
                 'amount' => Decimal::money($left),
+                'surplus' => Decimal::money(null),
+                'top_up' => $own->isPositive(),
+                'over_cap' => false,
                 'status' => self::UNPAID,
                 'tax_payment_id' => null,
                 'receipt' => null,
@@ -253,7 +320,7 @@ class TaxLedger
     }
 
     /**
-     * Get the tax payments, which belong to the period's quarters or were made in them.
+     * Get the tax payments, which belong to the period's quarters or were made in them, each with its surplus.
      *
      * @param Profile $profile
      * @param int $year
@@ -263,7 +330,7 @@ class TaxLedger
      */
     protected function payments(Profile $profile, int $year, array $quarters): array
     {
-        return TaxPayment::query()
+        $payments = TaxPayment::query()
             ->where('profile_id', $profile->getKey())
             ->where(function ($query) use ($year, $quarters) {
                 $query->where(fn ($query) => $query->where('period_year', $year)->whereIn('period_quarter', $quarters));
@@ -273,12 +340,23 @@ class TaxLedger
                     $query->orWhereBetween('paid_at', [$first->toDateString(), $first->endOfQuarter()->toDateString()]);
                 }
             })
-            ->with(['payment.invoice.client', 'paidFromAccount'])
-            ->get()
+            ->with([
+                'payment.invoice.client',
+                'payment.taxPayments' => fn ($query) => $query->where('status', '!=', TaxPaymentStatus::Failed->value),
+                'paidFromAccount',
+            ])
+            ->get();
+
+        $surpluses = $this->surpluses($profile, $payments);
+
+        return $payments
             ->map(fn (TaxPayment $payment) => [
                 'kind' => 'payment',
                 'tax_type' => $payment->tax_type->value,
                 'amount' => Decimal::money($payment->amount),
+                'surplus' => Decimal::money($surpluses[$payment->id] ?? null),
+                'top_up' => false,
+                'over_cap' => $payment->isOverCap(),
                 'status' => $payment->status->value,
                 'tax_payment_id' => $payment->id,
                 'receipt' => $payment->payment ? $this->receiptOf($payment->payment) : null,
@@ -293,6 +371,93 @@ class TaxLedger
                 'month' => $this->monthOf($payment),
             ])
             ->all();
+    }
+
+    /**
+     * Get what the payments, which didn't fail, pay beyond their obligations: a receipt's tax, the minimum of a month
+     * of ЄСВ, or a quarter's ЄП above the income cap. A month of ЄСВ without an obligation, such as one before the
+     * tracking starts, owes what was paid for it, so it has no surplus.
+     *
+     * @param Profile $profile
+     * @param Collection<int, TaxPayment> $payments
+     *
+     * @return array<int, BigDecimal> Keyed by the payment's id.
+     */
+    protected function surpluses(Profile $profile, Collection $payments): array
+    {
+        $surpluses = [];
+
+        foreach ($payments->whereNotNull('payment_id')->pluck('payment')->filter()->unique('id') as $receipt) {
+            foreach ([TaxType::SingleTax, TaxType::MilitaryLevy] as $type) {
+                $surpluses += $this->beyond($this->accruedOf($receipt, $type), $receipt->taxPayments->where('tax_type', $type));
+            }
+        }
+
+        $esv = $payments->filter(fn (TaxPayment $payment) => $payment->tax_type === TaxType::SocialContribution && $payment->period_month !== null);
+
+        foreach ($esv->pluck('period_year')->unique() as $year) {
+            $months = $this->esv->ensureYear($profile, $year);
+
+            $paid = TaxPayment::query()
+                ->where('profile_id', $profile->getKey())
+                ->where('tax_type', TaxType::SocialContribution->value)
+                ->where('period_year', $year)
+                ->whereIn('period_month', $months->keys())
+                ->where('status', '!=', TaxPaymentStatus::Failed->value)
+                ->get();
+
+            foreach ($paid->groupBy('period_month') as $month => $own) {
+                $obligation = $months->get($month);
+                $surpluses += $this->beyond(Decimal::of($obligation->status === EsvStatus::Due ? $obligation->amount_due : null), $own);
+            }
+        }
+
+        foreach ($payments->filter(fn (TaxPayment $payment) => $payment->isOverCap())->pluck('period_year')->unique() as $year) {
+            $overCap = $this->calculator->overCap($profile, $year);
+
+            foreach (TaxPayment::query()->overCap($year)->where('profile_id', $profile->getKey())->get()->groupBy('period_quarter') as $quarter => $own) {
+                $surpluses += $this->beyond($overCap[$quarter] ?? Decimal::zero(), $own);
+            }
+        }
+
+        return $surpluses;
+    }
+
+    /**
+     * Get what each payment of an obligation pays beyond it, when they cover it one after another, the earliest first.
+     *
+     * @param BigDecimal $owed
+     * @param Collection<int, TaxPayment> $payments
+     *
+     * @return array<int, BigDecimal> Keyed by the payment's id.
+     */
+    protected function beyond(BigDecimal $owed, Collection $payments): array
+    {
+        $left = $owed;
+        $beyond = [];
+
+        foreach ($payments->sortBy([['paid_at', 'asc'], ['id', 'asc']]) as $payment) {
+            $amount = Decimal::of($payment->amount);
+            $covers = Decimal::max(Decimal::min($amount, $left), 0);
+
+            $left = $left->minus($covers);
+            $beyond[$payment->id] = $amount->minus($covers);
+        }
+
+        return $beyond;
+    }
+
+    /**
+     * Get what the receipt accrued of the tax.
+     *
+     * @param Payment $receipt
+     * @param TaxType $type
+     *
+     * @return BigDecimal
+     */
+    protected function accruedOf(Payment $receipt, TaxType $type): BigDecimal
+    {
+        return Decimal::of($type === TaxType::SingleTax ? $receipt->single_tax_uah : $receipt->military_levy_uah);
     }
 
     /**
@@ -375,7 +540,8 @@ class TaxLedger
             $sums = $this->sums($own);
             $failed = Decimal::sum($own->where('status', TaxPaymentStatus::Failed->value)->pluck('amount'));
 
-            if ($sums['accrued']->isZero() && $failed->isZero()) {
+            // Voluntary ЄСВ of an exempt month is paid, but not accrued
+            if ($sums['accrued']->isZero() && $sums['sent']->isZero() && $sums['paid']->isZero() && $failed->isZero()) {
                 continue;
             }
 
@@ -384,6 +550,7 @@ class TaxLedger
                 'accrued' => Decimal::money($sums['accrued']),
                 'sent' => Decimal::money($sums['sent']),
                 'paid' => Decimal::money($sums['paid']),
+                'surplus' => Decimal::money($sums['surplus']),
                 'failed' => Decimal::money($failed),
                 'due_at' => $own->whereIn('status', [self::UNPAID, TaxPaymentStatus::Sent->value])->min('due_at'),
             ];
@@ -425,18 +592,22 @@ class TaxLedger
     }
 
     /**
-     * Sum what the items accrue (all but the failed payments), what is sent and what is paid.
+     * Sum what the items accrue (all but the failed payments, each without its surplus), what is sent, what is paid, and
+     * the surplus of what is paid.
      *
      * @param Collection<int, array<string, mixed>> $items
      *
-     * @return array{accrued: BigDecimal, sent: BigDecimal, paid: BigDecimal}
+     * @return array{accrued: BigDecimal, sent: BigDecimal, paid: BigDecimal, surplus: BigDecimal}
      */
-    protected function sums(Collection $items): array
+    public function sums(Collection $items): array
     {
+        $counted = $items->where('status', '!=', TaxPaymentStatus::Failed->value);
+
         return [
-            'accrued' => Decimal::sum($items->where('status', '!=', TaxPaymentStatus::Failed->value)->pluck('amount')),
+            'accrued' => Decimal::sum($counted->pluck('amount'))->minus(Decimal::sum($counted->pluck('surplus'))),
             'sent' => Decimal::sum($items->where('status', TaxPaymentStatus::Sent->value)->pluck('amount')),
             'paid' => Decimal::sum($items->where('status', TaxPaymentStatus::Paid->value)->pluck('amount')),
+            'surplus' => Decimal::sum($items->where('status', TaxPaymentStatus::Paid->value)->pluck('surplus')),
         ];
     }
 

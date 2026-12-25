@@ -215,6 +215,7 @@ export function helpTopics(context: HelpContext): HelpTopic[] {
             questions: [
                 { key: 'roles', title: t('help.users.roles.title'), text: t('help.users.roles.text', params) },
                 { key: 'invite', title: t('help.users.invite.title'), text: t('help.users.invite.text', params) },
+                { key: 'password', title: t('help.users.password.title'), text: t('help.users.password.text', params) },
             ],
             page: { name: t('shell.more.usersRoles'), to: { name: 'users' } },
         },

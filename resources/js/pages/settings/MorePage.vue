@@ -25,7 +25,7 @@ import { styleName } from '@/utils/invoiceStyles';
  * Налаштування (Ще on a phone; M-More, design.md §16.5, §17.2), one column: the current ФОП with switching to another
  * ФОП of the organization; the ФОП's settings (its profile, its taxes and notifications); the money (accounts,
  * transfers and fees); the clients and invoices (clients and contracts, the numbering, the document); the management
- * (users and backups, shown only to those who see either). On desktop the sidebar's Налаштування opens it; on a
+ * (users and backups, shown only to those who see either); the user's own password. On desktop the sidebar's Налаштування opens it; on a
  * phone Довідка, the app's language and signing out end it (the sidebar's foot has them on desktop). Комісії opens
  * from Перекази.
  */
@@ -118,6 +118,11 @@ const sections = computed<MoreSection[]>(() => {
                     visible: can('viewAny', 'integrations'),
                 },
             ],
+        },
+        {
+            key: 'account',
+            title: t('shell.more.yourAccount'),
+            items: [{ label: t('shell.changePassword.change'), icon: 'lock', to: '/settings/password' }],
         },
     ];
 

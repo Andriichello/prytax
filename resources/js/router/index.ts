@@ -135,6 +135,7 @@ const routes: RouteRecordRaw[] = [
     { path: '/settings/numbering', name: 'settings-numbering', component: () => import('@/pages/settings/NumberingSettingsPage.vue') },
     { path: '/settings/invoice-document', name: 'settings-invoice-document', component: () => import('@/pages/settings/InvoiceDocumentSettingsPage.vue') },
     { path: '/settings/taxes', name: 'settings-taxes', component: () => import('@/pages/settings/TaxSettingsPage.vue') },
+    { path: '/settings/password', name: 'password', component: () => import('@/pages/settings/PasswordPage.vue') },
     { path: '/users', name: 'users', component: () => import('@/pages/settings/UsersPage.vue') },
     { path: '/integrations', name: 'integrations', component: () => import('@/pages/settings/IntegrationsPage.vue'), meta: { can: ['viewAny', 'integrations'], denied: 'more' } },
     { path: '/backups', name: 'backups', component: () => import('@/pages/backups/BackupsPage.vue'), meta: { can: ['viewAny', 'backup-runs'], denied: 'more' } },
@@ -264,8 +265,9 @@ router.beforeEach(async (to, from) => {
             return to.name === 'change-password' ? true : { name: 'change-password', query: { redirect: to.fullPath } };
         }
 
+        // A password someone else didn't set is changed on the page of Ще
         if (to.name === 'change-password') {
-            return { name: 'home' };
+            return { name: 'password' };
         }
 
         // In the desktop app, the owner keeps the installation's recovery kit before working (builds.md §4.5)

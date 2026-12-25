@@ -289,6 +289,10 @@ export default {
             title: 'Invite someone',
             text: 'Owners: «{settings} → Users and roles» → «Invite» — the name, the e-mail and the role. The person gets an e-mail and sets a password. An invitation can be sent again, and a role changed.',
         },
+        password: {
+            title: 'Change your password',
+            text: '«{settings} → Change password»: it asks for the current one. Other devices will have to sign in again.',
+        },
     },
 
     backups: {

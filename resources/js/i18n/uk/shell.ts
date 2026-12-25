@@ -114,6 +114,9 @@ export default {
         explained: 'Пароль для {email} задав не ви, тож перед роботою його треба змінити.',
         currentPassword: 'Поточний пароль',
         confirmNewPassword: 'Повторіть новий пароль',
+        change: 'Змінити пароль',
+        hint: 'На інших пристроях і в інших браузерах потрібно буде увійти знову.',
+        changed: 'Пароль змінено. На інших пристроях увійдіть з новим.',
     },
 
     /** No ФОП yet, and a page that doesn't exist */
@@ -183,6 +186,7 @@ export default {
         clientsContracts: 'Клієнти й договори',
         clientsInvoices: 'Клієнти й інвойси',
         usersRoles: 'Користувачі й ролі',
+        yourAccount: 'Ваш обліковий запис',
         signOut: 'Вийти',
         signOutQuestion: 'Вийти з PryTax?',
         signOutExplained: 'Щоб продовжити роботу, потрібно буде увійти знову.',

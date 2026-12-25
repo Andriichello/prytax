@@ -105,6 +105,9 @@ export default {
         explained: 'The password for {email} was set by someone else, so change it before you start.',
         currentPassword: 'Current password',
         confirmNewPassword: 'Confirm new password',
+        change: 'Change password',
+        hint: 'Other devices and browsers will have to sign in again.',
+        changed: 'Password changed. Sign in with the new one on your other devices.',
     },
 
     noProfile: {
@@ -167,6 +170,7 @@ export default {
         money: 'Money',
         transfersFees: 'Transfers and fees',
         feesNetIncome: 'Fees and net income',
+        yourAccount: 'Your account',
         clientsContracts: 'Clients and contracts',
         clientsInvoices: 'Clients and invoices',
         usersRoles: 'Users and roles',

@@ -199,6 +199,7 @@ export default {
         swap: 'Поміняти місцями',
         to: 'Куди',
         sentIn: 'Відправлено, {currency}',
+        dateSent: 'Дата відправлення',
         feeSentReceived: 'Комісія (відправлено − отримано)',
         nbuRate: 'НБУ {rate}',
         separateBankFee: 'Комісія банку окремо, {currency}',

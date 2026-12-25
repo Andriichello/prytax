@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AccountKind } from '@/api/types';
 import type { AccountForm } from '@/components/account/AccountFormModel';
+import SelectField from '@/components/form/SelectField.vue';
 import TextField from '@/components/form/TextField.vue';
 import { t } from '@/i18n';
 import { ACCOUNT_KINDS } from '@/utils/accounts';
@@ -39,16 +40,11 @@ const tile = 'flex min-h-12 items-center justify-center rounded-control px-2 tex
         <span class="text-12 text-ink-3">{{ t('money.accountForm.fopBankHint') }}</span>
     </div>
 
-    <div class="flex flex-col gap-1.5">
-        <label for="account-currency" class="text-13 font-medium text-ink-2">{{ t('core.common.currency') }}</label>
-        <select
-            id="account-currency"
-            v-model="form.currency"
-            :disabled="!isNew"
-            class="num h-13 w-full appearance-none rounded-control border border-line-input bg-surface px-3.5 text-16 disabled:bg-muted disabled:text-ink-3"
-        >
-            <option v-for="currency in CURRENCIES" :key="currency" :value="currency">{{ currency }}</option>
-        </select>
-        <span class="text-12 text-ink-3">{{ t('money.accountForm.currencyHint') }}</span>
-    </div>
+    <SelectField
+        v-model="form.currency"
+        :label="t('core.common.currency')"
+        :options="CURRENCIES.map((currency) => ({ value: currency, label: currency }))"
+        :disabled="!isNew"
+        :hint="t('money.accountForm.currencyHint')"
+    />
 </template>

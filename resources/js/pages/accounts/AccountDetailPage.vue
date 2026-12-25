@@ -21,7 +21,7 @@ import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
-import { ACCOUNT_KINDS, isMaskedRequisite, maskNumber, MOVEMENT_CATEGORIES, type MovementDraft, orderedRequisites, REQUISITE_FIELDS, requisiteSetName } from '@/utils/accounts';
+import { ACCOUNT_KINDS, accountLabel, isMaskedRequisite, maskNumber, MOVEMENT_CATEGORIES, type MovementDraft, orderedRequisites, REQUISITE_FIELDS, requisiteSetName } from '@/utils/accounts';
 import { currentQuarter, formatDate, formatDayMonth, quarterOf, quarterLabel } from '@/utils/dates';
 import { formatAmount, formatMoney } from '@/utils/money';
 import { TAX_TYPES } from '@/utils/statuses';
@@ -84,9 +84,9 @@ function entryTitle(entry: StatementEntry): string {
         case 'receipt':
             return t('money.account.receiptTitle', { title: entry.title ?? entry.invoice_number ?? '' });
         case 'transfer_in':
-            return t('money.account.transferIn', { account: entry.title });
+            return t('money.account.transferIn', { account: accountLabel(entry.title, entry.currency) });
         case 'transfer_out':
-            return t('money.account.transferOut', { account: entry.title });
+            return t('money.account.transferOut', { account: accountLabel(entry.title, entry.currency) });
         case 'tax':
             return t('money.account.taxPayment', { tax: TAX_TYPES[entry.title] });
         case 'refund':

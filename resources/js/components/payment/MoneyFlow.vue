@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { PaymentFlow } from '@/api/types';
 import Translated from '@/components/ui/Translated.vue';
 import { t } from '@/i18n';
+import { accountLabel } from '@/utils/accounts';
 import { formatDayMonth } from '@/utils/dates';
 import { compareAmounts, formatAmount, formatMoney } from '@/utils/money';
 
@@ -26,7 +27,7 @@ const now = computed(() => flow.holdings.filter((holding) => compareAmounts(hold
 
             <span v-if="step.type === 'receipt'" class="flex flex-1 flex-col gap-[3px] pb-4.5">
                 <span class="text-12 text-ink-3">{{ t('money.flow.receiptOn', { date: formatDayMonth(step.date) }) }}</span>
-                <span class="text-15 font-medium">{{ step.account.account_name }}</span>
+                <span class="text-15 font-medium">{{ accountLabel(step.account.account_name, step.currency) }}</span>
                 <span class="text-13 text-ink-2">
                     <Translated :text="t('money.flow.receivedAmount')">
                         <template #amount><span class="num font-semibold text-ink">{{ formatMoney(step.amount, step.currency) }}</span></template>
@@ -43,7 +44,7 @@ const now = computed(() => flow.holdings.filter((holding) => compareAmounts(hold
                 class="flex flex-1 flex-col gap-[3px] pb-4.5 text-ink no-underline hover:text-ink"
             >
                 <span class="text-12 text-ink-3">{{ t('money.flow.transferOn', { date: formatDayMonth(step.date) }) }}</span>
-                <span class="text-15 font-medium">→ {{ step.to.account_name }}</span>
+                <span class="text-15 font-medium">→ {{ accountLabel(step.to.account_name, step.currency_received) }}</span>
                 <span class="text-13 text-ink-2">
                     <Translated :text="t('money.flow.allocatedArrived')">
                         <template #allocated><span class="num font-semibold text-ink">{{ formatMoney(step.allocated, step.currency_sent) }}</span></template>
@@ -59,7 +60,7 @@ const now = computed(() => flow.holdings.filter((holding) => compareAmounts(hold
 
             <span v-else class="flex flex-1 flex-col gap-[3px] pb-4.5">
                 <span class="text-12 text-ink-3">{{ t('money.flow.refundOn', { date: formatDayMonth(step.date) }) }}</span>
-                <span class="text-15 font-medium">{{ t('money.flow.fromAccount', { account: step.from.account_name }) }}</span>
+                <span class="text-15 font-medium">{{ t('money.flow.fromAccount', { account: accountLabel(step.from.account_name, step.currency) }) }}</span>
                 <span class="num text-13 font-semibold text-negative">{{ formatMoney(`-${step.amount}`, step.currency) }}</span>
                 <button
                     v-if="canRemoveRefunds"
@@ -79,7 +80,7 @@ const now = computed(() => flow.holdings.filter((holding) => compareAmounts(hold
             </span>
             <span class="flex flex-1 flex-col gap-[3px]" :class="index < now.length - 1 ? 'pb-4.5' : ''">
                 <span class="text-12 text-ink-3">{{ t('money.flow.now') }}</span>
-                <span class="text-15 font-medium">{{ holding.kind === 'fop_bank' ? t('money.flow.onAccount', { account: holding.account_name }) : t('money.flow.leftOn', { account: holding.account_name }) }}</span>
+                <span class="text-15 font-medium">{{ holding.kind === 'fop_bank' ? t('money.flow.onAccount', { account: accountLabel(holding.account_name, holding.currency ?? flow.currency) }) : t('money.flow.leftOn', { account: accountLabel(holding.account_name, holding.currency ?? flow.currency) }) }}</span>
                 <span class="num text-13 font-semibold" :class="holding.kind === 'fop_bank' ? 'text-positive' : 'text-warning-text'">
                     {{ formatMoney(holding.amount, holding.currency ?? flow.currency) }}<template v-if="holding.kind !== 'fop_bank'">{{ ` ${t('money.flow.notAllocated')}` }}</template>
                 </span>

@@ -192,6 +192,7 @@ export default {
         swap: 'Swap',
         to: 'To',
         sentIn: 'Sent, {currency}',
+        dateSent: 'Date sent',
         feeSentReceived: 'Fee (sent − received)',
         nbuRate: 'NBU {rate}',
         separateBankFee: 'Separate bank fee, {currency}',

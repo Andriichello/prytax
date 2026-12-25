@@ -3,6 +3,7 @@
 namespace Tests\Feature\Services\Accounts;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PryTax\Models\AccountTransfer;
 use PryTax\Models\Payment;
 use PryTax\Services\Accounts\AccountStatement;
 use PryTax\Services\Transfers\TransferRecorder;
@@ -13,7 +14,8 @@ use Tests\TestCase;
  * Class AccountStatementTest.
  *
  * The account page (design.md §16, Рахунок): money of receipts, which a foreign bank still holds past the
- * repatriation rule, is noted as late, as its notification is; and a transfer leaves on the day it was sent.
+ * repatriation rule, is noted as late, as its notification is; a transfer leaves on the day it was sent, and names the
+ * other account's currency.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package Tests\Feature\Services\Accounts
@@ -98,5 +100,29 @@ class AccountStatementTest extends TestCase
             'type' => $out[0]['type'], 'date' => $out[0]['date'],
         ]);
         $this->assertSame('2026-10-10', $in[0]['date']);
+    }
+
+    /**
+     * Test that a transfer names the other account's currency, which tells apart accounts of one name.
+     *
+     * @return void
+     */
+    public function testNamesTheOtherAccountsCurrencyOnATransfer(): void
+    {
+        $profile = $this->createProfile();
+        $dollars = $this->createAccount($profile, ['kind' => 'fop_bank', 'name' => 'ПриватБанк ФОП', 'currency' => 'USD']);
+        $hryvnias = $this->createAccount($profile, ['kind' => 'fop_bank', 'name' => 'ПриватБанк ФОП', 'currency' => 'UAH']);
+        $this->inProfile($profile, fn () => AccountTransfer::factory()->create([
+            'profile_id' => $profile->id, 'from_account_id' => $dollars->id, 'to_account_id' => $hryvnias->id,
+            'amount_received' => '41950.00', 'currency_received' => 'UAH', 'fee_amount' => null, 'fee_currency' => null,
+        ]));
+
+        [$out, $in] = $this->inProfile($profile, fn () => [
+            app(AccountStatement::class)->forYear($profile, $dollars, 2026)['history'],
+            app(AccountStatement::class)->forYear($profile, $hryvnias, 2026)['history'],
+        ]);
+
+        $this->assertSame('UAH', $out[0]['currency']);
+        $this->assertSame('USD', $in[0]['currency']);
     }
 }

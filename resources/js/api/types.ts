@@ -804,8 +804,9 @@ export interface StatementTransferEntry extends StatementEntryBase {
     /** The transfer's fee, in the currency sent. */
     fee: Amount | null;
     transfer_id: number;
-    /** Name of the other account. */
+    /** Name of the other account, and its side's currency. */
     title: string;
+    currency: CurrencyCode;
 }
 
 /** A tax payment from the account (failed ones are left out). */

@@ -340,10 +340,10 @@ const addressLines = computed(() => clientAddressText(client.value?.address).spl
 
                 <p v-if="toggleError" class="m-0 text-14 text-negative" role="alert">{{ errorMessage(toggleError) }}</p>
                 <template v-if="can('update', 'clients')">
-                    <SecondaryButton :tone="client.is_active ? 'negative' : 'default'" :busy="toggling" class="bg-muted" @click="toggleActive">
+                    <SecondaryButton :busy="toggling" class="bg-muted" @click="toggleActive">
                         {{ client.is_active ? t('clients.detail.deactivateClient') : t('clients.detail.activateClient') }}
                     </SecondaryButton>
-                    <p class="-mt-2 m-0 text-center text-13 text-ink-3">{{ t('clients.detail.notDeletedNote') }}</p>
+                    <p class="-mt-2 m-0 text-center text-13 text-ink-3">{{ client.is_active ? t('clients.detail.deactivateNote') : t('clients.detail.notDeletedNote') }}</p>
                 </template>
             </template>
         </LoadState>

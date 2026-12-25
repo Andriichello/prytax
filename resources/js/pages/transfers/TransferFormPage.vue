@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError, api, newIdempotencyKey } from '@/api/client';
-import type { Account, AccountTransfer, ApiResponse, ExchangeRate, TransferProposal } from '@/api/types';
+import type { Account, AccountTransfer, ApiResponse, ExchangeRate, TransferCandidate, TransferProposal } from '@/api/types';
 import DateField from '@/components/form/DateField.vue';
 import SelectField from '@/components/form/SelectField.vue';
 import TextAreaField from '@/components/form/TextAreaField.vue';
@@ -291,6 +291,13 @@ const modeOptions = computed<{ value: 'fifo' | 'exact'; label: string }[]>(() =>
     { value: 'exact', label: proposal.value?.exact ? t('money.transferForm.exactMatch') : t('money.transferForm.exactMatchNone') },
 ]);
 
+/** What a receipt's field says to a screen reader: its number, client and what is still there to transfer. */
+function nameOf(candidate: TransferCandidate): string {
+    return [candidate.invoice_number ?? candidate.description, candidate.client_name, formatMoney(candidate.holding, from.value?.currency ?? '')]
+        .filter(Boolean)
+        .join(', ');
+}
+
 /**
  * The allocations as the API takes them: the receipts with an amount.
  */
@@ -419,14 +426,14 @@ const generalError = computed(() => {
                     :error="fieldError(saveError, 'amount_received')"
                     @update:model-value="touchedReceived = true"
                 />
-                <DateField v-model="form.sent_at" :label="t('money.transfer.sent')" :max="form.received_at || undefined" :error="fieldError(saveError, 'sent_at')" />
-                <DateField v-model="form.received_at" :label="t('money.transfer.credited')" :max="today()" :error="fieldError(saveError, 'received_at')" />
+                <DateField v-model="form.sent_at" :label="t('money.transferForm.dateSent')" :max="form.received_at || undefined" :error="fieldError(saveError, 'sent_at')" />
+                <DateField v-model="form.received_at" :label="t('money.paymentForm.dateCredited')" :max="today()" :error="fieldError(saveError, 'received_at')" />
             </div>
 
             <div v-if="fee !== null" class="flex items-center justify-between gap-3 rounded-control bg-muted px-3.5 py-3 text-13 text-ink-2">
                 <span>{{ t('money.transferForm.feeSentReceived') }}</span>
                 <span class="num font-semibold" :class="compareAmounts(fee, '0') < 0 ? 'text-negative' : 'text-ink'">
-                    {{ formatMoney(fee, from?.currency ?? '') }}<template v-if="feePercent"> · {{ feePercent }} %</template>
+                    {{ formatMoney(fee, from?.currency ?? '') }}<template v-if="feePercent"> · {{ formatAmount(feePercent) }} %</template>
                 </span>
             </div>
             <template v-if="isSale">
@@ -481,7 +488,7 @@ const generalError = computed(() => {
                         <input
                             v-model="allocations[candidate.payment_id]"
                             inputmode="decimal"
-                            :aria-label="t('money.transferForm.amountReceipt', { receipt: candidate.invoice_number ?? candidate.payment_id })"
+                            :aria-label="t('money.transferForm.amountReceipt', { receipt: nameOf(candidate) })"
                             placeholder="0.00"
                             class="num h-11 w-28 min-[360px]:w-32 rounded-control border border-line-input bg-surface px-3 text-right text-16"
                             :class="allocations[candidate.payment_id] ? '' : 'bg-muted'"

@@ -176,6 +176,7 @@ class AccountStatement
                     'fee' => $transfer->fee_amount,
                     'transfer_id' => $transfer->getKey(),
                     'title' => $inbound ? $transfer->fromAccount->name : $transfer->toAccount->name,
+                    'currency' => $inbound ? $transfer->currency_sent : $transfer->currency_received,
                 ]);
             });
 

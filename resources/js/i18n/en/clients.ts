@@ -45,6 +45,7 @@ export default {
         invoiceEmail: 'Email for invoices',
         deactivateClient: 'Deactivate client',
         activateClient: 'Activate client',
+        deactivateNote: 'The client won’t be offered for new invoices; the data stays',
         notDeletedNote: 'Clients aren’t deleted — their invoice history is kept',
     },
 

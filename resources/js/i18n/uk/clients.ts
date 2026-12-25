@@ -46,6 +46,7 @@ export default {
         invoiceEmail: 'Email для інвойсів',
         deactivateClient: 'Деактивувати клієнта',
         activateClient: 'Активувати клієнта',
+        deactivateNote: 'Клієнта не буде в нових інвойсах; дані лишаються',
         notDeletedNote: 'Клієнтів не видаляють — історія інвойсів зберігається',
     },
 

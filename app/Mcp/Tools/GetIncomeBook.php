@@ -20,7 +20,7 @@ use PryTax\Services\Reports\AccountingBooks;
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Mcp\Tools
  */
-#[Description('Get a ФОП\'s income book (Книга обліку доходів) for a year: the receipts by quarter and month (UAH), the year-to-date income, and the income cap with how much of it is left. This year by default.')]
+#[Description('Get a ФОП\'s income book (Книга обліку доходів) for a year: the receipts by quarter and month (UAH), the year-to-date income, and the income cap with how much of it is left (null for a year without tax rules). This year by default.')]
 class GetIncomeBook extends ReadTool
 {
     /**

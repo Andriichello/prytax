@@ -21,7 +21,7 @@ use PryTax\Services\Taxes\TaxLedger;
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Mcp\Tools
  */
-#[Description('Get a ФОП\'s tax ledger (Податки) for a year: ЄП (single_tax), ВЗ (military_levy) and ЄСВ (social_contribution) accrued, sent and paid (UAH), by month, with the payments\' statuses (unpaid, failed, sent, paid) and a summary. Filters: quarters, tax types, statuses. This year by default.')]
+#[Description('Get a ФОП\'s tax ledger (Податки) for a year: ЄП (single_tax), ВЗ (military_levy) and ЄСВ (social_contribution) accrued, sent and paid (UAH), by month, with the payments\' statuses (unpaid, failed, sent, paid) and a summary. An item\'s surplus is what was paid beyond what is accrued (not part of accrued), top_up marks what a receipt still owes after a correction, over_cap marks ЄП at 15 % above the income cap, owed by the quarter. Filters: quarters, tax types, statuses. This year by default.')]
 class GetTaxLedger extends ReadTool
 {
     /**

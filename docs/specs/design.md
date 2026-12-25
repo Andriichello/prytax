@@ -287,8 +287,8 @@ All numbers live in `tax_rules`; `profiles.tax_group` supports `3` only in v1.
 9. **Accounts are one table**, `kind ∈ {platform, fop_bank, foreign_bank, personal}`, one row per currency; receipt
    destinations, transfer endpoints and tax-payment sources; derived balance from opening balance + flows.
 10. **Tax payments follow the receipt.** ЄП and ВЗ are paid per receipt, at the amounts computed for it
-    (`allocation = payment`); ЄСВ is paid per month (`allocation = month`); `period_year/quarter` are always filled
-    (§8.4).
+    (`allocation = payment`), ЄП above the income cap by the quarter (`allocation = quarter`); ЄСВ is paid per month
+    (`allocation = month`); `period_year/quarter` are always filled (§8.4).
 11. **Every client receipt belongs to an invoice.** A payment the client made without one gets a virtual invoice (§4.2);
     the only receipts without an invoice are the synthetic `fx_gain` rows (§6.5). Passive income is not income and goes
     to `account_movements`; refunds are `refunds` rows (negative in reports).
@@ -498,7 +498,7 @@ tax_payments        [P] tax_type(enum single_tax|military_levy|social_contributi
                     original_amount DECIMAL(15,2) NULL, original_currency CHAR(3) NULL,   -- what left a non-UAH account (§8.4)
                     receipt_tax_key VARCHAR(40) GENERATED ALWAYS AS
                         (CASE WHEN status <> 'failed' AND payment_id IS NOT NULL THEN CONCAT(payment_id, ':', tax_type) END) STORED
-                    UNIQUE(receipt_tax_key)                    -- one non-failed ЄП and one ВЗ per receipt (§8.4)
+                    -- receipt_tax_key isn't unique since 2026-12-25: a corrected receipt takes a top-up (§8.4)
                     CHECK (allocation <> 'payment' OR payment_id IS NOT NULL)
                     CHECK (allocation <> 'month'   OR period_month IS NOT NULL)
                     CHECK (allocation <> 'quarter' OR period_month IS NULL)
@@ -508,7 +508,7 @@ tax_payments        [P] tax_type(enum single_tax|military_levy|social_contributi
                     CHECK (original_amount IS NULL OR original_amount > 0)
                     INDEX(profile_id, tax_type, period_year, period_quarter, status), INDEX(paid_from_account_id, paid_at)
                     -- new rows (§8.4): ЄП/ВЗ → allocation = payment, amount computed from the receipt, period_* copied from
-                    --   its received_at; ЄСВ → allocation = month, amount typed; quarter: no new rows
+                    --   its received_at; ЄСВ → allocation = month, amount typed; quarter: ЄП above the cap only
                     -- paid_from_account: active; UAH, or a fop_bank in another currency (Form Request); the form preselects
                     --   taxes.default_account_id; original_* required when its currency isn't UAH, NULL otherwise
 tax_opening_balances [P] tax_type, as_of DATE, amount DECIMAL(15,2)      UNIQUE(profile_id, tax_type, as_of)
@@ -969,7 +969,8 @@ pending_q = Σ … WHERE status = sent
 balance_q = opening_balance(t) + Σ_{k ≤ q} (paid_k − owed_k)       -- across year boundaries
 ```
 
-`failed` excluded. `balance > 0` overpaid / carried forward; `< 0` outstanding. Phase 1 shows the reconciliation on
+An ЄСВ payment of a month without an obligation counts as paid too, as it does in the ledger. `failed` excluded.
+`balance > 0` overpaid / carried forward; `< 0` outstanding. Phase 1 shows the reconciliation on
 Облік's quarter summary (each tax owed, with what is paid, §7), and the deadline notifications read it (§9). Податки
 shows the ledger instead (§8.5). The ledger's figures are sums of the receipts' and the months' own amounts, so its
 Нараховано for ЄП and ВЗ can differ from `owed` by the kopecks of §8.1. The views by month and by quarter, the first
@@ -1001,11 +1002,17 @@ handoff's quarter card (Нараховано · Сплачено · До спл�
   (the API sets the allocation by the tax; `TaxPaymentRecorder` still takes month and quarter allocations from code,
   such as the demo and a future import).
   The period is copied from the receipt's `received_at`. The amount is the receipt's own `single_tax_uah` /
-  `military_levy_uah`, set by the server; a typed `amount` is a 422. A saved tax payment keeps its amount when the
-  receipt is edited later, and the difference shows in the reconciliation. A kopeck remainder between Σ hints and the
-  quarter's owed amount is left as it is for now (`suggestions.md` §1).
-- **At most one non-failed ЄП and one non-failed ВЗ per receipt** (`UNIQUE(receipt_tax_key)`, §3). A failed attempt
-  and a later paid one coexist (the history's 11 → 12 серпня).
+  `military_levy_uah` less its other non-failed payments of that tax, set by the server; a typed `amount` is a 422. A
+  kopeck remainder between Σ hints and the quarter's owed amount is left as it is for now (`suggestions.md` §1).
+- **A receipt corrected after its tax was recorded.** The recorded payment keeps its amount: it is what left the
+  account. When more is accrued now, the rest is an unpaid row of the receipt («доплата»), paid as a second payment;
+  when less is, the payment shows what is overpaid. So a receipt can have several non-failed payments of a tax, but
+  none once nothing is left to pay (422). The receipt form warns before saving (`tax_differences` of the preview:
+  recorded, accrued, difference). A receipt moved to another quarter takes its tax payments' `period_*` with it.
+  A failed attempt and a later paid one coexist (the history's 11 → 12 серпня).
+- **ЄП above the income cap** (§8.1). The receipts carry only their 5 %, so the rest of what a quarter owes at 15 % is
+  paid by the quarter: `period_year` and `period_quarter` without `payment_id`, `allocation = quarter`, the amount
+  computed (what the quarter owes less its receipts' ЄП and its earlier payments of this kind). ВЗ has none.
 - **ЄСВ is paid per month.** `period_year` and `period_month` are required and `allocation = month`. The amount is typed
   (> 0), prefilled with the month's `esv_monthly` («Мінімальний внесок за місяць — 1 902.34 ₴ … Можна більше»). More
   than one payment per month is allowed, as a top-up. Each month is due with its quarter (`tax_periods.esv_due_at`;
@@ -1035,27 +1042,29 @@ handoff's quarter card (Нараховано · Сплачено · До спл�
   - A user who can't record tax payments gets no link to a new one.
 - **Податки** lists the payments together with what is still owed, in one ledger (§8.5). The first handoff's «Історія
   сплат» mode is folded into it.
-- ЄП/ВЗ rows by month or by quarter are no longer created. There is no real data, so the demo data is reseeded
-  without them.
+- ЄП/ВЗ rows by month are no longer created, and by quarter only for ЄП above the cap. There is no real data, so the
+  demo data is reseeded without them.
 
 ### 8.5 Tax ledger (`TaxLedger`, Податки)
 
 Податки is one ledger, month by month. It merges the **obligations** (what is to be paid) with the **tax payments**
 (what was sent, paid or failed), under a summary of the chosen period (§16.5). One service, `TaxLedger`, builds it
 for the endpoint below. The receipt page, the receipt cards and the tax payment form follow its rule for a receipt's
-tax (the SPA's `receiptTaxPayment`): the payment that didn't fail, else unpaid, however many attempts failed. So a
-receipt's ЄП and ВЗ read the same everywhere, and an unpaid row records a new payment.
+tax (the SPA's `receiptTaxLines`): the payments that didn't fail, then what is left unpaid, however many attempts
+failed. So a receipt's ЄП and ВЗ read the same everywhere, and an unpaid row records a new payment.
 
 **Obligations** are computed, never stored:
 - **ЄП and ВЗ per receipt:** a receipt's `single_tax_uah` / `military_levy_uah` (when not zero) is an obligation of the
   receipt's quarter.
-  - It is listed as **unpaid** while the receipt has no non-failed payment of that tax.
-  - Once there is one, that payment stands for it, at the payment's own amount. A later edit of the receipt shows on
-    Облік's reconciliation (§8.2), not as a ledger row, like the kopecks of `suggestions.md` §1.
+  - What its non-failed payments of that tax leave is listed as **unpaid** (`top_up` when there is such a payment).
+  - What they paid beyond it is their `surplus` («переплата»), taken from the latest payment first.
+- **ЄП above the income cap per quarter** (`over_cap`): what the quarter owes at 15 % less its receipts' 5 % (§8.4),
+  listed in the quarter's last month, due with the quarter.
 - **ЄСВ per month:** every `due` month of every quarter that has started, including the quarter's months still ahead.
   Only months the app tracks count (from the tax opening balances, within the ФОП's registration).
   - The unpaid amount is `amount_due` minus the month's non-failed ЄСВ payments, listed as **unpaid** while above zero.
-  - A month paid in part shows its payment and the unpaid rest. A month paid above the minimum shows only its payments.
+  - A month paid in part shows its payment and the unpaid rest. A month paid above the minimum shows only its payments,
+    with the part above it as their `surplus` («понад мінімум»).
   - Exempt months owe nothing.
 
 **Statuses:** `unpaid` is the virtual status of an obligation; `failed`, `sent` and `paid` are the payments' own.
@@ -1079,9 +1088,11 @@ sits in Жовтень's card.
 
 **Summary** («Підсумок за період»). Per tax, it counts the items whose quarter is in the period and whose tax and
 status are selected:
-- the sums: `accrued = Σ unpaid + Σ sent + Σ paid`, `sent = Σ sent`, `paid = Σ paid`;
+- the sums: `accrued = Σ unpaid + Σ sent + Σ paid − Σ surplus`, `sent = Σ sent`, `paid = Σ paid`, and `surplus`, that
+  of the paid items. Paying more than is owed doesn't raise what is accrued, and the paid share leaves it out;
 - failed payments are in no sum. Their total is reported apart (`failed`), for the screen's red line;
-- a tax is left out when it isn't selected, or when it has nothing in the period (no accrued, no failed);
+- a tax is left out when it isn't selected, or when it has nothing in the period (nothing accrued,
+  paid or failed);
 - `due_at`, while some counted item isn't paid yet (unpaid or sent): the earliest deadline among them. That is the
   quarter's `tax_due_at` for ЄП and ВЗ, and the quarter's `esv_due_at` for ЄСВ (§1);
 - when all of `accrued` is paid, the screen shows «✓ закрито» instead;
@@ -1104,9 +1115,9 @@ status are selected:
 
 ```
 { summary: { total: {accrued, sent, paid},
-             rows:  [{tax_type, accrued, sent, paid, failed, due_at}] },
+             rows:  [{tax_type, accrued, sent, paid, surplus, failed, due_at}] },
   months:  [{ month: '2026-12', accrued, sent, paid,
-              items: [{ kind: obligation | payment, tax_type, amount, status, tax_payment_id,
+              items: [{ kind: obligation | payment, tax_type, amount, surplus, top_up, over_cap, status, tax_payment_id,
                         receipt: {id, invoice_number, client, received_at}, period_month,
                         paid_at, account, due_at, quarter: {year, quarter} }] }] }
 ```
@@ -1247,8 +1258,9 @@ Added by v4 («Minimal»):
   the act and the other note.
 - **Numbering:** every prefix × format × date × counter × reset combination; the back-to-draft rules; a typed number
   kept; a virtual invoice takes no number.
-- **Tax payments:** ЄП/ВЗ require `payment_id` and reject a typed amount; ЄСВ requires the month; one non-failed
-  ЄП and ВЗ per receipt, a failed one beside a paid one allowed; `sent` doesn't reduce the debt and `failed` is
+- **Tax payments:** ЄП/ВЗ require `payment_id` and reject a typed amount; ЄСВ requires the month; a
+  second ЄП or ВЗ of a receipt only for what is left after a correction, a failed one beside a paid one allowed; the
+  payments follow the receipt's quarter; ЄП above the cap by the quarter, at the computed amount; `sent` doesn't reduce the debt and `failed` is
   excluded; an account in a foreign currency accepted only when it is a `fop_bank` one, and only with the original
   amount, which lowers its balance; ЄСВ months due with their quarter; marking a month exempt is gone.
 - **Tax ledger** (§8.5):
@@ -1258,7 +1270,8 @@ Added by v4 («Minimal»):
   - every month of a started quarter listed, the months ahead included;
   - the order inside a month: unpaid, failed, sent, paid;
   - the month headers summed from their own rows;
-  - the receipt page and the ledger agree.
+  - a corrected receipt's top-up and overpayment, ЄСВ above the minimum and ЄП above the cap;
+  - the receipt page, the ledger, Облік's quarter and Книги agree.
 - **Virtual invoices:** created with the receipt and deleted with it; an update 403, the PDF and the preview 404;
   left out of overdue notifications and «до оплати», included in taxes, Облік and the client's totals; `issue` →
   numbered, issued on the payment date, one `fixed` item from the contract's template, PDF, still paid; `attach` →
@@ -1600,11 +1613,11 @@ Board numbers are in brackets.
 | Нове надходження (019) | No type switch: a receipt always has an invoice. It opens from an invoice («Додати надходження», with that invoice) or from Облік through «Інвойс для надходження». |
 | Інвойс для надходження (041) | The search «Номер або клієнт»; «Відкриті інвойси», each with its remainder or «прострочено · {amount}»; «або»; the dashed «Без інвойсу — Оплата за договором, інвойсу немає» with «Створимо запис лише для обліку…». An open invoice → Нове надходження; «Без інвойсу» → the form without an invoice; ✕ back to Облік. |
 | Нове надходження без інвойсу (042) | §4.2. The invoice field shows the dashed marker («Оплата за договором · лише для обліку»). Then Клієнт; Договір («обов’язково, якщо інвойсу немає», whose currency and rates it takes); «Сума від клієнта» (the tax base, typed); «За що (необов’язково)»; «Період з / по», required (the board's «Період необов’язковий» is overruled). Then the usual crediting block (account, received amount, date, fee), «Буде збережено» with ЄП and ВЗ, and an info box: no PDF, number or due date; the counter untouched; counted like any receipt; can be issued or attached later. |
-| Надходження (020) | As built, without the refund action. **«Сплата податків»** always lists ЄП and ВЗ. A paid one shows the amount, the badge and «12.10.2026 · ПриватБанк ФОП · UAH». An unpaid one shows the computed amount, a dashed «Не сплачено» and the faded placeholder line «дд.мм.рррр · Рахунок · № платіжки» (opacity .4). Each row opens its tax payment; there is no «+ Додати». The caption reads «ЄП і ВЗ з цього надходження завжди тут. Натисніть, щоб записати чи змінити сплату. ЄСВ — окремо, у «Податки».» |
+| Надходження (020) | As built, without the refund action. **«Сплата податків»** always lists ЄП and ВЗ. A paid one shows the amount, the badge and «12.10.2026 · ПриватБанк ФОП · UAH». An unpaid one shows the computed amount, a dashed «Не сплачено» and the faded placeholder line «дд.мм.рррр · Рахунок · № платіжки» (opacity .4). A receipt corrected after its tax was recorded has a further unpaid row, «доплата», or «переплата» on the payment. Each row opens its tax payment; there is no «+ Додати». The caption reads «ЄП і ВЗ з цього надходження завжди тут. Натисніть, щоб записати чи змінити сплату. ЄСВ — окремо, у «Податки».» |
 | Запис «Без інвойсу» (043, 044; v5 `M-VInvoiceDetail`) | §4.2. **The header's label** is the object's type, «Запис» (rule 8; it read «Інвойси»). **Header:** the marker with «Оплачено {дд.мм}», «Оплата за договором», the client. **Body:** the amount card («Сума від клієнта = сума надходжень»); Договір, Дата оплати, Рахунок отримання, Період послуг, За що; «Надходження» with the receipt card, without a pay row (the second handoff's `M-VInvoiceDetail`); the info box «Це запис лише для обліку». **Actions,** under «Якщо клієнт попросить інвойс»: «Оформити як інвойс» and «Прив’язати до виставленого інвойсу». |
 | Перекази (021) | As built; the losses card leads to Комісії. |
 | Новий переказ (022) | The source account's balance («8 217.50 USD») is bold accent. Tapping it sets Відправлено to the whole balance and clears Отримано. |
-| Сплата ЄП / ВЗ (023) | §8.4. From top to bottom: the receipt card's header, read-only; Податок, ЄП \| ВЗ; Сума, locked, with «5 % від 130 246.50 ₴ · нараховано з надходження»; Дата сплати; Статус (Надіслано \| Сплачено \| Не пройшов); «Сплачено з рахунку», with the primary account's hint and the foreign-currency hint; from a foreign-currency account, the amount that left it, typed by hand («Списано, USD»), with the bank's rate it implies; the requisites with copy buttons and the purpose; Номер платіжки; «Зберегти сплату». |
+| Сплата ЄП / ВЗ (023) | §8.4. From top to bottom: the receipt card's header, read-only; Податок, ЄП \| ВЗ; Сума, locked, with «5 % від 130 246.50 ₴ · нараховано з надходження», or, once the receipt was corrected, what is accrued, recorded and the difference (an existing payment shows its own amount); Дата сплати; Статус (Надіслано \| Сплачено \| Не пройшов); «Сплачено з рахунку», with the primary account's hint and the foreign-currency hint; from a foreign-currency account, the amount that left it, typed by hand («Списано, USD»), with the bank's rate it implies; the requisites with copy buttons and the purpose; Номер платіжки; «Зберегти сплату». **ЄП above the income cap** (`/taxes/payments/new?year=&quarter=`): «ЄП понад ліміт доходу» with the quarter instead of the receipt and the tax switch. |
 | Сплата ЄСВ (024) | §8.4. Місяць (`‹ Жовтень 2026 ›`, its quarter's deadline «сплатити до 19.01.2027» rather than the board's 19.11, and what is already paid for the month before); Сума, editable, with the minimum's hint; then the date, the status, the account (with the original amount from a foreign-currency one), the requisites (purpose «ЄСВ за жовтень 2026») and the payment-order number. |
 | Рахунки (025) | As built. A limit's caption reads «Надходження за місяць / квартал / рік» (the board's «Усі зарахування за місяць» is a leftover). |
 | Рахунок, Рахунок (форма), Реквізити (026, 027, 080–082) | The page as built. **Реквізити для інвойсів** (2026-11-02) lists the account's sets of requisites (SEPA and SWIFT of one EUR account), the default first, each a card with its name («Без назви» without one), «За замовчуванням» / «Вимкнено» and «Змінити», and its requisites in the order invoices print them, under their labels, a switched-off one marked «Не друкується в інвойсах»; «+ Додати» adds a set. **A set's page** (`/accounts/:id/requisite-sets/new`, `…/:setId`): Назва (printed in parentheses: «Payment details (SEPA)»), then one row per requisite in the order invoices print them: the fields Отримувач, Банк, IBAN, Account number, SWIFT / BIC (one code; the field's name above, kept, so the app knows the receiver) and own fields, each with its label (a field's empty one: «Підпис — за мовою інвойсу»; «Beneficiary name», «BIC code»), its value, a grip to drag it into its place (mouse or finger, the list scrolling near its edges; ↑ ↓ on the focused grip move it too), an own field's ✕ before the switch whether it prints, so every switch stands in one place; «+ Додати поле». «За замовчуванням» (another set made the default takes it over; the default can't be made none) and «Активні» (the default can't be switched off); Видалити (not the default of an account with other sets, not a set invoices print). **The form's groups:** Основне (name, kind, currency) · Ліміт (a switch, the amount, Місяць / Квартал / Рік), plus an «Активний» switch card; a new account's form takes its first set, the same rows (saved with it, or neither). |
@@ -1701,7 +1714,8 @@ only controls.
 
 **Доходи** (`M-Books-Income`), the income book of п. 296.1:
 1. The black band (`IncomeLimitBand`; Облік showed it too until v5.1): «Дохід з початку року» and «{x} % ліміту»,
-   the amount, the bar with the 80/90 % ticks, «ліміт 3 групи 10 091 049 ₴ · залишилось …».
+   the amount, the bar with the 80/90 % ticks, «ліміт 3 групи 10 091 049 ₴ · залишилось …». A year without tax rules (2024) has the
+   amount only: no other year's limit or ЄСВ minimum stands in for its own.
 2. The heading «Книга доходів», «нові вгорі».
 3. The table, newest first; columns (month, its header invisible but kept) · «Дохід, ₴» · «З початку року».
    - **Quarter rows:** black, «IV кв.» with «разом · поточний» or «разом» under it, the quarter's total and the running
@@ -1724,15 +1738,16 @@ receipts included; a refund reduces the income of its own date; the running tota
    - **Квартал:** «Наростаючим підсумком», newest first, one card per cumulative period («I–IV кв. 2026» with a
      «поточний» chip, then «I–III кв.» …). The title has the period and the total accrued to its end; the columns «За
      {q} кв.» · «Наростаючим» · «Сплачено»; rows ЄСВ, ЄП, ВЗ. «Сплачено» is green above zero, a sent amount a small
-     amber «+8 122.67» under it. Footnote: «ЄП і ВЗ — як у декларації: наростаючим підсумком з початку року, а за
-     квартал = наростаючим − попередній період. ЄСВ — {minimum} ₴ за кожен місяць кварталу. «+ сума» під сплаченим —
+     amber «+8 122.67» under it. Footnote: «ЄП і ВЗ — наростаючим підсумком з початку року, як у декларації, а
+     за квартал = наростаючим − попередній період. Вони підсумовані за надходженнями, тож можуть відрізнятися від
+     декларації на кілька копійок. ЄСВ — {minimum} ₴ за кожен місяць кварталу. «+ сума» під сплаченим —
      надіслано, банк ще не підтвердив.»
    - **Податок:** «По податках · 2026» with the legend (сплачено, надіслано, не сплачено); one card per tax (ЄСВ, ЄП,
      ВЗ) with the nearest due label, a segmented bar (ЄСВ by month, ЄП and ВЗ by quarter; each segment paid, sent or
      grey), the three columns and a small table «За квартал» · «Наростаючим», newest first.
    - The tax cards don't navigate; payments are made on Податки.
 
-ЄП and ВЗ of a quarter are the sums over the receipts credited in it; ЄСВ is accrued for every month of every started
+ЄП and ВЗ of a quarter are the sums over the receipts credited in it, with ЄП above the income cap; ЄСВ is accrued for every month of every started
 quarter, with or without income. Sent and paid come from the tax payments, by the period the obligation belongs to,
 not by the payment's date; failed payments count nowhere.
 

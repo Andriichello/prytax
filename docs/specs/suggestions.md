@@ -15,16 +15,15 @@ that day; the answers are written into `design.md`, `backups.md` and `accounting
   rounded amount, while the quarter owes the year-to-date figure. The two can differ by a kopeck or so (the demo's
   III кв.: Δ −0.01). An underpaid kopeck can't be paid without a free amount, and it raises the tax-debt notification.
   One way: «Доплатити 0.01» on the quarter's row, a payment with `allocation = quarter` for exactly the remainder,
-  computed and not typed. An overpaid kopeck carries forward as now. Податки's «Нараховано» sums the receipts'
+  computed and not typed, as ЄП above the income cap is paid now. An overpaid kopeck carries forward as now. Податки's «Нараховано» sums the receipts'
   amounts (`design.md` §8.5), so it can differ from Облік's quarter figure by the same kopeck.
 - **A — the period of a refund.** Today a refund reduces income in its own period (п. 292.11, `design.md` §6.6). The
   alternative is to reduce the **original** receipt's period at the original rate, with a reason enum. The refund UI
   is hidden in phase 1, so this can wait.
 - **B2 — fee currency and net income.** `fee_currency` already follows `currency_sent` (`TransferRecorder` sets it
   from the source account). Left: UAH as the canonical currency of net income.
-- **B5 — a receipt's date moving to another quarter.** Cascade `tax_payments.period_*` of its tax payments, and the
-  dates of a virtual invoice. It matters more now that every ЄП/ВЗ payment hangs on a receipt and copies its period
-  (`design.md` §8.4).
+- **B5 — a virtual invoice's dates when its receipt moves to another quarter.** The tax payments follow the receipt
+  since 2026-12-25 (`design.md` §8.4); the virtual invoice's own dates are left.
 - **Golden PDF files** per schema version, money format and language (`invoice.md` §9).
 - **Restoring into the same organization** (`backups.md` §5.3). The archive of a ФОП the organization still has, a
   deleted one in its 30 days' grace included, can't be imported beside it while `UNIQUE(organization_id,

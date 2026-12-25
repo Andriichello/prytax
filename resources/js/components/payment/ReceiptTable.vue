@@ -18,8 +18,8 @@ import { RECEIPT_TAXES, receiptTaxLines, receiptTaxRoute } from '@/utils/taxes';
  * under the amount (in its currency) and under Дохід (in hryvnias, at the receipt's NBU rate, at which its taxes count
  * too; once for a hryvnia receipt), and the fees under ЄП. The row with its line is one block, which a solid divider
  * parts from the next, with one hover, and opens the receipt wherever it is clicked. The columns follow the table's
- * own width (a container query): under 920 px the date goes under the invoice, and the income in hryvnias and the NBU
- * rate under the amount (and the net in hryvnias under the net); under 560 px the columns narrow.
+ * own width (a container query): under 850 px the date goes under the invoice, and the income in hryvnias and the NBU
+ * rate under the amount (and the net in hryvnias under the net); under 560 px the columns narrow, and the invoice takes a line of its own over them.
  */
 const { receipts, title = undefined, count = undefined, total = undefined, taxes: showTaxes = true, feesOf = null } = defineProps<{
     receipts: Payment[];
@@ -33,7 +33,7 @@ const { receipts, title = undefined, count = undefined, total = undefined, taxes
 
 const { can } = useSession();
 
-const columns = 'grid-cols-[minmax(0,1fr)_116px_88px_88px] gap-3 @min-[560px]:grid-cols-[minmax(0,1fr)_132px_116px_116px] @min-[560px]:gap-4 @min-[920px]:grid-cols-[minmax(0,1fr)_72px_124px_72px_124px_116px_116px]';
+const columns = 'grid-cols-[minmax(0,1fr)_116px_104px_104px] gap-x-3 gap-y-1.5 @min-[560px]:grid-cols-[minmax(0,1fr)_132px_116px_116px] @min-[560px]:gap-4 @min-[850px]:grid-cols-[minmax(0,1fr)_84px_112px_68px_118px_112px_112px] @min-[850px]:gap-3';
 
 /** A receipt's net income in hryvnias: its own for a hryvnia receipt, else at its NBU rate; null when unknown. */
 function netUah(receipt: Payment, net: string | null | undefined): string | null {
@@ -64,10 +64,10 @@ const linesOf = (receipt: Payment, type: ReceiptTaxType) => receiptTaxLines(rece
         </div>
         <div class="grid border-b border-line px-5 py-2.5 text-12 text-ink-3" :class="columns">
             <span>{{ t('money.receiptTable.invoice') }}</span>
-            <span class="hidden @min-[920px]:block">{{ t('core.common.date') }}</span>
+            <span class="hidden @min-[850px]:block">{{ t('core.common.date') }}</span>
             <span class="text-right">{{ t('invoices.table.amount') }}</span>
-            <span class="hidden text-right @min-[920px]:block">{{ t('money.receiptTable.nbuRate') }}</span>
-            <span class="hidden text-right @min-[920px]:block">{{ t('money.receiptTable.income') }}</span>
+            <span class="hidden text-right @min-[850px]:block">{{ t('money.receiptTable.nbuRate') }}</span>
+            <span class="hidden text-right @min-[850px]:block">{{ t('money.receiptTable.income') }}</span>
             <span class="text-right">{{ showTaxes ? t('money.receiptTable.singleTax') : '' }}</span>
             <span class="text-right">{{ showTaxes ? t('money.receiptTable.militaryLevy') : '' }}</span>
         </div>
@@ -80,23 +80,23 @@ const linesOf = (receipt: Payment, type: ReceiptTaxType) => receiptTaxLines(rece
             <div class="grid items-center px-5 py-3.5" :class="columns">
                 <RouterLink
                     :to="{ name: 'payment', params: { id: receipt.id } }"
-                    class="flex min-w-0 flex-col gap-0.5 text-ink no-underline after:absolute after:inset-0 hover:text-ink"
+                    class="flex min-w-0 flex-col gap-0.5 text-ink no-underline after:absolute after:inset-0 hover:text-ink @max-[560px]:col-span-4"
                 >
                     <VirtualMarker v-if="receipt.invoice?.source === 'virtual'" class="self-start" />
                     <span v-else class="num truncate text-14 font-semibold">{{ receipt.invoice?.number ?? '—' }}</span>
                     <span class="truncate text-13 text-ink-2">{{ receipt.invoice?.client?.name }}</span>
-                    <span class="text-12 text-ink-3 @min-[920px]:hidden">{{ formatDayMonthWords(receipt.received_at) }}</span>
+                    <span class="text-12 text-ink-3 @min-[850px]:hidden">{{ formatDayMonthWords(receipt.received_at) }}</span>
                 </RouterLink>
-                <span class="hidden text-13 text-ink-2 @min-[920px]:block">{{ formatDayMonthWords(receipt.received_at) }}</span>
-                <span class="flex flex-col items-end gap-1">
+                <span class="hidden text-13 text-ink-2 @min-[850px]:block">{{ formatDayMonthWords(receipt.received_at) }}</span>
+                <span class="flex flex-col items-end gap-1 @max-[560px]:col-start-2">
                     <span class="num rounded-badge bg-positive-soft px-2 py-0.5 text-13 font-semibold whitespace-nowrap text-positive">{{ formatMoney(receipt.amount, receipt.currency) }}</span>
                     <template v-if="receipt.currency !== 'UAH'">
-                        <span class="num text-14 font-bold whitespace-nowrap @min-[920px]:hidden">{{ formatMoney(receipt.uah_amount, 'UAH') }}</span>
-                        <span class="num text-11 text-ink-3 @min-[920px]:hidden">{{ formatAmount(receipt.nbu_rate) }} ₴</span>
+                        <span class="num text-14 font-bold whitespace-nowrap @min-[850px]:hidden">{{ formatMoney(receipt.uah_amount, 'UAH') }}</span>
+                        <span class="num text-11 text-ink-3 @min-[850px]:hidden">{{ formatAmount(receipt.nbu_rate) }} ₴</span>
                     </template>
                 </span>
-                <span class="num hidden text-right text-12 text-ink-3 @min-[920px]:block">{{ receipt.currency !== 'UAH' ? `${formatAmount(receipt.nbu_rate)} ₴` : '—' }}</span>
-                <span class="num hidden text-right text-15 font-bold @min-[920px]:block">{{ formatMoney(receipt.uah_amount, 'UAH') }}</span>
+                <span class="num hidden text-right text-12 text-ink-3 @min-[850px]:block">{{ receipt.currency !== 'UAH' ? `${formatAmount(receipt.nbu_rate)} ₴` : '—' }}</span>
+                <span class="num hidden text-right text-14 font-bold @min-[850px]:block">{{ formatMoney(receipt.uah_amount, 'UAH') }}</span>
                 <template v-if="showTaxes">
                     <span v-for="type in RECEIPT_TAXES" :key="type" class="-mx-2 -my-1.5 flex flex-col">
                         <component
@@ -117,19 +117,19 @@ const linesOf = (receipt: Payment, type: ReceiptTaxType) => receiptTaxLines(rece
             </div>
             <div v-if="feesOf && feesOf(receipt)" class="grid items-center border-t border-dashed border-line-input px-5 py-2 text-13" :class="columns">
                 <span />
-                <span class="hidden @min-[920px]:block" />
+                <span class="hidden @min-[850px]:block" />
                 <span class="flex flex-col items-end gap-0.5">
                     <span v-if="receipt.currency !== 'UAH'" class="num font-semibold whitespace-nowrap text-positive">
                         <span class="font-sans text-12 font-normal text-ink-3">{{ t('money.receiptCard.netShort') }}</span>
                         {{ feesOf(receipt)?.net !== null ? formatCompact(feesOf(receipt)!.net!, receipt.currency) : '—' }}
                     </span>
-                    <span class="num font-semibold whitespace-nowrap text-positive @min-[920px]:hidden">
+                    <span class="num font-semibold whitespace-nowrap text-positive @min-[850px]:hidden">
                         <span v-if="receipt.currency === 'UAH'" class="font-sans text-12 font-normal text-ink-3">{{ t('money.receiptCard.netShort') }}</span>
                         {{ netUah(receipt, feesOf(receipt)?.net) !== null ? formatCompact(netUah(receipt, feesOf(receipt)?.net), 'UAH') : '—' }}
                     </span>
                 </span>
-                <span class="hidden @min-[920px]:block" />
-                <span class="num hidden text-right font-semibold whitespace-nowrap text-positive @min-[920px]:block">
+                <span class="hidden @min-[850px]:block" />
+                <span class="num hidden items-baseline justify-end gap-1.5 font-semibold whitespace-nowrap text-positive @min-[850px]:flex">
                     <span class="font-sans text-12 font-normal text-ink-3">{{ t('money.receiptCard.netShort') }}</span>
                     {{ netUah(receipt, feesOf(receipt)?.net) !== null ? formatCompact(netUah(receipt, feesOf(receipt)?.net), 'UAH') : '—' }}
                 </span>

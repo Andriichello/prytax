@@ -57,7 +57,7 @@ const closed = computed(() => !due.value && compareAmounts(tax.accrued, '0') > 0
                 <span class="text-right">{{ t('accounting.books.cumulative') }}</span>
             </div>
             <div v-for="quarter in tax.quarters" :key="quarter.quarter" class="grid grid-cols-[minmax(0,1fr)_100px_108px] gap-2 py-0.5 text-13">
-                <span class="text-ink-2">{{ quarterLabel(quarter.quarter) }}</span>
+                <span class="whitespace-nowrap text-ink-2">{{ quarterLabel(quarter.quarter) }}</span>
                 <span class="num text-right">{{ formatAmount(quarter.amount) }}</span>
                 <span class="num text-right font-semibold">{{ formatAmount(quarter.cumulative) }}</span>
             </div>

@@ -1869,16 +1869,16 @@ Only what differs from mobile; copy, data and logic are mobile's.
   column (the income-limit band, «Податки IV кв.», the latest notifications: Книги, Облік, Податки and 🔔 have them).
 - **Інвойси:** the chips «🗓 2026 ⌄» (dark) · «Усі клієнти ⌄» · «Усі статуси ⌄» · «Усі валюти ⌄» and the search «Номер
   або клієнт» on the right (not built, §17.6: «+ Новий інвойс» ends the row instead); a table per quarter (Номер ·
-  Клієнт · Період · Сума · Оплата · Статус; Оплата «до 14.11», «прострочено, до 19.10» in red, or «—»; the virtual
-  marker in place of the number). Rows open panels; no split view.
+  Клієнт · Період · Сума · Статус; the payment, «до 14.11» or «прострочено, до 19.10» in red, under the amount: the
+  board's column for it doesn't fit the page's 872 px; the virtual marker in place of the number). Rows open panels; no split view.
 - **Filters:** a chip opens its own popover under it (one at a time): Інвойси's statuses as checkboxes; Облік's period
   as a year and a quarter; Податки's as a year and a quarter range (§16.2's rules). The footer «Скинути» and
   «Застосувати»: the popover edits a draft, Застосувати commits it, Esc discards it.
 - **Облік:** the chips «🗓 IV кв. 2026 ⌄», «По місяцях ⌄», the switches on the right; «Підсумок кварталу» as two cards,
   one under the other, each the page's whole width (v5.1, the owner, 2026-10-30: the board drew three in a row, the
   income limit first, which Облік no longer shows); «Надходження» with CSV and the backups' «Архів ZIP» right-aligned on
-  its heading (XLSX isn't built, §12); month cards with a dark header and a table: Інвойс `minmax(0,1fr)` · Дата 96 ·
-  Сума 130 · Курс НБУ 96 · Дохід ₴ 150 · ЄП 5 % 136 · ВЗ 1 % 136, gap 16. ЄП and ВЗ cells: the amount right-aligned with
+  its heading (XLSX isn't built, §12); month cards with a dark header and a table: Інвойс `minmax(0,1fr)` · Дата 84 ·
+  Сума 112 · Курс НБУ 68 · Дохід ₴ 118 · ЄП 5 % 112 · ВЗ 1 % 112, gap 12. ЄП and ВЗ cells: the amount right-aligned with
   the badge under it. Fee rows use the same grid.
 - **Податки:** «Підсумок за період» as a table card (tax · bar · Нараховано · Надіслано · Сплачено; the black total row
   first); «Податки за місяцями» as month cards with rows: tax · amount · reference · when · badge.
@@ -1943,10 +1943,12 @@ columns and a flexible first one, numbers right-aligned in mono tabular figures)
   filters' row on desktop, after the chips and Облік's switches, over the table — not by the capsule (v5.1, the owner,
   2026-10-30); the phone keeps it beside the title.
 - **Tables and card rows follow their own width** (container queries), not the window's, since the rail, the sidebar
-  and the 1200 px box change the page's width: Інвойси's table puts the period under the client and the payment under
-  the amount under 1020 px, and the status under the amount under 600 px, Головна's under 690 px; Облік's receipts put
-  the date under the invoice and the income ₴ and the NBU rate under the amount under 920 px; Податки's summary narrows
-  its columns under 760 px and drops its bar under 600 px; Книги's cards by tax are three, two or one a row.
+  and the 1200 px box change the page's width: Інвойси's table puts the period under the client under 850 px, and
+  the status under the amount under 740 px, Головна's under 690 px, and both the client under the number under 560 px;
+  Облік's receipts put the date under the invoice and the income ₴ and the NBU rate under the amount under 850 px, and
+  the invoice on its own line under 560 px; Податки's summary narrows its columns under 760 px and drops its bar under
+  600 px, and its months' figures stand under the summary's columns; Книги's cards are two or one a row (680 px for
+  those by quarter).
 - **Bars:** the track is round at both ends and clips what fills it, so a fill's right end is flat until 100 % (the
   PDFs of Книги too).
 - **Panels:** a record's route (`meta.panel`: `of`, `wide`, `dialog`) renders in `RecordPanel` over a background

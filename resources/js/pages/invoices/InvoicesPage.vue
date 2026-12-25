@@ -132,7 +132,12 @@ const chipClass = (active: boolean): string => (active
             <NewPill v-if="can('create', 'invoices')" :to="{ name: 'invoice-new' }" :label="isDesktop ? t('invoices.editor.newInvoice') : undefined" />
         </template>
         <template #filters>
-            <nav :aria-label="t('invoices.list.filters')" class="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4">
+            <!-- On desktop the row ends at the action beside it, fading out; on a phone it scrolls to the screen's edges -->
+            <nav
+                :aria-label="t('invoices.list.filters')"
+                class="scrollbar-none flex gap-2 overflow-x-auto"
+                :class="isDesktop ? 'mask-r-from-[calc(100%-24px)] pr-6' : '-mx-4 px-4'"
+            >
                 <button
                     type="button"
                     class="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border pr-3 pl-3.5 text-14"

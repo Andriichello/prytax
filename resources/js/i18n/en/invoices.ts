@@ -352,7 +352,6 @@ export default {
         number: 'Number',
         clientPeriod: 'Client · period',
         amount: 'Amount',
-        payment: 'Payment',
         dueShort: 'by {date}',
     },
 } satisfies Translation<typeof uk>;

@@ -23,7 +23,7 @@ const share = computed(() => Number(limit?.percent ?? 0));
     <section class="flex flex-col gap-2.5 rounded-card bg-panel p-4 text-white">
         <div class="flex items-baseline justify-between gap-3">
             <span class="text-12 font-semibold tracking-[0.04em] text-on-ink-3 uppercase">{{ t('accounting.books.incomeSinceStart') }}</span>
-            <span v-if="limit" class="text-15 font-semibold" :class="share >= 80 ? 'text-warning-on-ink' : ''">
+            <span v-if="limit" class="text-15 font-semibold whitespace-nowrap" :class="share >= 80 ? 'text-warning-on-ink' : ''">
                 <Translated :text="t('accounting.books.ofLimit')"><template #percent><span class="num">{{ limit.percent }}</span></template></Translated>
             </span>
         </div>
@@ -37,7 +37,7 @@ const share = computed(() => Number(limit?.percent ?? 0));
         </div>
         <div v-if="limit" class="flex justify-between gap-3 text-12 text-on-ink-3">
             <span>{{ t('accounting.books.groupLimit', { group }) }} <span class="num">{{ formatMoney(limit.cap.replace(/\.00$/, ''), 'UAH') }}</span></span>
-            <span>{{ t('accounting.books.left') }} <span class="num">{{ formatMoney(limit.left, 'UAH') }}</span></span>
+            <span class="text-right">{{ t('accounting.books.left') }} <span class="num">{{ formatMoney(limit.left, 'UAH') }}</span></span>
         </div>
     </section>
 </template>

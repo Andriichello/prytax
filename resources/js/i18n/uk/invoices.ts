@@ -364,7 +364,6 @@ export default {
         number: 'Номер',
         clientPeriod: 'Клієнт · період',
         amount: 'Сума',
-        payment: 'Оплата',
         dueShort: 'до {date}',
     },
 } satisfies Messages;

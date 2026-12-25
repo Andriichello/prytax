@@ -29,14 +29,15 @@ const noIncomeTaxes = computed(() => period.rows
     .filter((row) => row.tax_type !== 'social_contribution')
     .every((row) => !above(row.quarter)));
 
-const row = 'grid grid-cols-[40px_repeat(3,minmax(0,1fr))] items-baseline gap-1.5 px-3.5';
+const row = 'grid grid-cols-[32px_repeat(3,minmax(0,1fr))] items-baseline gap-1.5 px-3.5 @min-[300px]:grid-cols-[40px_repeat(3,minmax(0,1fr))]';
+const figure = 'num text-right text-12 @min-[300px]:text-13';
 </script>
 
 <template>
-    <section class="flex flex-col overflow-hidden rounded-card border border-line bg-surface pb-1">
-        <div class="flex items-center justify-between gap-2 px-3.5 pt-3">
+    <section class="@container flex flex-col overflow-hidden rounded-card border border-line bg-surface pb-1">
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-3.5 pt-3">
             <span class="flex items-center gap-2">
-                <h3 class="m-0 text-16 font-semibold">{{ title }}</h3>
+                <h3 class="m-0 text-16 font-semibold whitespace-nowrap">{{ title }}</h3>
                 <span v-if="period.current" class="rounded-[6px] bg-accent-soft px-1.5 py-0.5 text-11 font-semibold text-accent-hover">{{ t('accounting.books.current') }}</span>
             </span>
             <span class="num text-13 text-ink-2">{{ formatMoney(period.total, 'UAH') }}</span>
@@ -49,12 +50,11 @@ const row = 'grid grid-cols-[40px_repeat(3,minmax(0,1fr))] items-baseline gap-1.
         </div>
         <div v-for="tax in period.rows" :key="tax.tax_type" :class="row" class="border-t border-divider py-2">
             <span class="text-14 font-semibold">{{ TAX_TYPES[tax.tax_type] }}</span>
-            <span class="num text-right text-13" :class="above(tax.quarter) ? '' : 'text-ink-4'">{{ formatAmount(tax.quarter) }}</span>
-            <span class="num text-right text-13 font-semibold" :class="above(tax.cumulative) ? '' : 'text-ink-4'">{{ formatAmount(tax.cumulative) }}</span>
+            <span :class="[figure, above(tax.quarter) ? '' : 'text-ink-4']">{{ formatAmount(tax.quarter) }}</span>
+            <span class="font-semibold" :class="[figure, above(tax.cumulative) ? '' : 'text-ink-4']">{{ formatAmount(tax.cumulative) }}</span>
             <span class="text-right">
                 <span
-                    class="num text-13"
-                    :class="above(tax.paid) && compareAmounts(tax.paid, tax.cumulative) >= 0 ? 'text-positive' : above(tax.cumulative) ? 'text-ink' : 'text-ink-4'"
+                    :class="[figure, above(tax.paid) && compareAmounts(tax.paid, tax.cumulative) >= 0 ? 'text-positive' : above(tax.cumulative) ? 'text-ink' : 'text-ink-4']"
                 >{{ formatAmount(tax.paid) }}</span>
                 <span v-if="above(tax.sent)" class="num block text-11 text-warning">+{{ formatAmount(tax.sent) }}</span>
             </span>

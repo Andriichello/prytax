@@ -174,11 +174,13 @@ const exportQuarter = computed(() => apiUrl(path(`accounting/${year.value}/${qua
             <NewPill v-if="can('create', 'payments')" :to="{ name: 'payment-pick' }" :label="t('core.common.receipt')" />
         </template>
         <template #filters>
-            <div class="flex items-center gap-2" :class="isDesktop ? 'flex-wrap' : 'scrollbar-none -mx-4 overflow-x-auto px-4'">
-                <FilterBadge :label="`${quarterLabel(quarter)} ${year}`" period @click="openFilterAt($event, 'period')" />
-                <FilterBadge :label="groupingOptions.find((option) => option.value === grouping)?.label ?? ''" @click="openFilterAt($event, 'grouping')" />
-                <!-- The switches keep to the right, under the chips when the row is narrow -->
-                <div v-if="isDesktop" class="ml-auto flex items-center gap-5">
+            <div class="flex" :class="isDesktop ? 'flex-wrap items-center justify-between gap-x-5 gap-y-2' : 'scrollbar-none -mx-4 gap-2 overflow-x-auto px-4'">
+                <div class="flex gap-2" :class="isDesktop ? 'scrollbar-none max-w-full overflow-x-auto mask-r-from-[calc(100%-24px)] pr-6' : ''">
+                    <FilterBadge :label="`${quarterLabel(quarter)} ${year}`" period @click="openFilterAt($event, 'period')" />
+                    <FilterBadge :label="groupingOptions.find((option) => option.value === grouping)?.label ?? ''" @click="openFilterAt($event, 'grouping')" />
+                </div>
+                <!-- The switches keep to the right, or under the chips, at their left, when the row is narrow -->
+                <div v-if="isDesktop" class="flex min-h-11 items-center gap-5">
                     <label class="flex items-center gap-2 text-14 whitespace-nowrap text-ink-2">{{ t('shell.nav.taxes') }} <ToggleSwitch v-model="showTaxes" /></label>
                     <label class="flex items-center gap-2 text-14 whitespace-nowrap text-ink-2">{{ t('accounting.quarters.feesNet') }} <ToggleSwitch v-model="showFees" /></label>
                 </div>

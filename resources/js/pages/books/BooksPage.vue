@@ -171,8 +171,10 @@ function chooseYear(event: Event): void {
                         </SectionTitle>
                         <ExportButton v-if="isDesktop" :href="pdf" class="h-10! px-3.5!">PDF</ExportButton>
                     </div>
-                    <div :class="isDesktop ? 'grid grid-cols-2 items-start gap-4' : 'contents'">
-                        <TaxCumulativeCard v-for="period in taxes.cumulative" :key="period.to_quarter" :period="period" :year="year" />
+                    <div :class="isDesktop ? '@container' : 'contents'">
+                        <div :class="isDesktop ? 'grid grid-cols-1 items-start gap-4 @min-[680px]:grid-cols-2' : 'contents'">
+                            <TaxCumulativeCard v-for="period in taxes.cumulative" :key="period.to_quarter" :period="period" :year="year" />
+                        </div>
                     </div>
                     <p class="m-0 px-0.5 text-13 leading-[1.45] text-ink-3">
                         {{ t('accounting.books.taxesNote') }}
@@ -197,7 +199,7 @@ function chooseYear(event: Event): void {
                         <span class="flex items-center gap-1.5"><span class="size-2.5 rounded-[2px] bg-line-input" />{{ t('accounting.books.legendUnpaid') }}</span>
                     </div>
                     <div :class="isDesktop ? '@container' : 'contents'">
-                        <div :class="isDesktop ? 'grid grid-cols-1 items-start gap-4 @min-[620px]:grid-cols-2 @min-[940px]:grid-cols-3' : 'contents'">
+                        <div :class="isDesktop ? 'grid grid-cols-1 items-start gap-4 @min-[620px]:grid-cols-2' : 'contents'">
                             <TaxBookCard v-for="tax in taxes.by_tax" :key="tax.tax_type" :tax="tax" />
                         </div>
                     </div>

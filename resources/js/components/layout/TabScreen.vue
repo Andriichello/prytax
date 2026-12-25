@@ -11,7 +11,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint';
  * (`filters`) sticks to the top, with a rule and a soft shadow once stuck. Then the content and the tab bar. On
  * desktop (§17.2) the page header holds the title with its sub-line on the left and the 📖 | 🔔 capsule on the right
  * (under the title, when they don't fit beside it); the switch follows it, then the filters' row, whose right end
- * holds the action (the owner, 2026-10-30: over the table, not by the capsule); the sidebar replaces the tab bar.
+ * holds the action, level with its first line (the owner, 2026-10-30: over the table, not by the capsule); the sidebar replaces the tab bar.
  */
 const { title } = defineProps<{ title: string }>();
 
@@ -52,7 +52,7 @@ onBeforeUnmount(() => observer?.disconnect());
         </header>
         <div v-if="$slots.switcher || $slots.filters || $slots['title-action']" class="flex flex-col gap-3.5 pb-5" :class="gutter">
             <slot name="switcher" />
-            <div v-if="$slots.filters || $slots['title-action']" class="flex items-center gap-3">
+            <div v-if="$slots.filters || $slots['title-action']" class="flex items-start gap-3">
                 <div class="min-w-0 flex-1">
                     <slot name="filters" />
                 </div>

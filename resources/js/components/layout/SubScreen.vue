@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useSlots } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import BarActions from '@/components/layout/BarActions.vue';
 import SubHeader from '@/components/layout/SubHeader.vue';
@@ -40,6 +40,7 @@ const { title, back, heading, muted = false, subtitle = undefined, closable = fa
     edit?: RouteLocationRaw;
 }>();
 
+const slots = useSlots();
 const route = useRoute();
 const router = useRouter();
 const { isDesktop, isCompact } = useBreakpoint();
@@ -47,6 +48,9 @@ const panel = usePanel();
 
 /** The page's route: under the record panel, the page the panel was opened over (the current route is the panel's). */
 const pageMeta = computed(() => (!panel && route.meta.panel && panelBackground.value ? router.resolve(panelBackground.value).meta : route.meta));
+
+/** The panel's header is only a title: the title and the buttons share its middle, else the buttons keep to its top. */
+const oneLine = computed(() => !record && !muted && !heading && !subtitle && !slots.sub && !slots.badges);
 
 /** In the panel, ← goes back to the record this one was opened from. */
 const backInPanel = computed(() => {
@@ -69,7 +73,7 @@ const gutter = computed(() => (isCompact.value ? 'px-6' : 'px-10'));
 
 <template>
     <div v-if="panel" class="flex min-h-0 flex-1 flex-col">
-        <header class="flex shrink-0 items-start gap-1.5 border-b border-line bg-surface pt-4 pr-3 pb-3.5 pl-6">
+        <header class="flex shrink-0 gap-1.5 border-b border-line bg-surface pt-4 pr-3 pb-3.5 pl-6" :class="oneLine ? 'items-center' : 'items-start'">
             <button
                 v-if="backInPanel"
                 type="button"

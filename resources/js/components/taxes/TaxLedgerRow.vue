@@ -13,10 +13,11 @@ import { TAX_TYPES } from '@/utils/statuses';
 /**
  * A row of Податки's ledger (design.md §16.5): the tax (a 44 px label), the amount (struck through when it failed)
  * and the status, with its date when sent or paid («сплачено 12.10»); then what it is for (the receipt's invoice and
- * client, ЄСВ's month, or the quarter, whose income is above the cap); then, owed, when the money came and the deadline, or, paid, the account. It opens the payment: a payment's own form, or, owed, a
- * new one for the receipt's tax or for ЄСВ's month, for a user who can record it (`canPay`). On desktop (D-Taxes,
+ * client, ЄСВ's month, or the quarter, whose income is above the cap); then, owed, when
+ * the money came and the deadline, or, paid, the account. It opens the payment: a payment's own form, or, owed, a new
+ * one for the receipt's tax or for ЄСВ's month, for a user who can record it (`canPay`). On desktop (D-Taxes,
  * §17.4) it is a row: tax · the amount with the status under it (as Облік's ЄП and ВЗ) · what it is for · when, or,
- * under 960 px of the month's width (a container query), with «when» under «what it is for». A note tells a top-up
+ * under 850 px of the month's width (a container query), with «when» under «what it is for». A note tells a top-up
  * («доплата») and what is paid beyond the accrued amount («переплата 50.00», «понад мінімум 597.66» for ЄСВ).
  */
 const { item, canPay } = defineProps<{
@@ -92,7 +93,7 @@ const { isDesktop } = useBreakpoint();
         :is="to ? RouterLink : 'div'"
         v-if="isDesktop"
         :to="to ?? undefined"
-        class="grid grid-cols-[48px_130px_minmax(0,1fr)] items-center gap-4 border-t border-divider px-5 py-3 text-ink no-underline hover:bg-paper-light hover:text-ink @min-[960px]:grid-cols-[48px_130px_minmax(0,1.2fr)_minmax(0,1fr)]"
+        class="grid grid-cols-[48px_130px_minmax(0,1fr)] items-center gap-4 border-t border-divider px-5 py-3 text-ink no-underline hover:bg-paper-light hover:text-ink @min-[850px]:grid-cols-[48px_130px_minmax(0,1.2fr)_minmax(0,1fr)]"
     >
         <span class="text-13 font-semibold text-ink-2">{{ TAX_TYPES[item.tax_type] }}</span>
         <span class="flex flex-col items-end gap-1">
@@ -100,7 +101,7 @@ const { isDesktop } = useBreakpoint();
             <TaxPaymentBadge :status="item.status === 'unpaid' ? null : item.status" :paid-at="item.paid_at" short />
         </span>
         <span class="flex min-w-0 flex-col gap-0.5">
-            <span class="flex min-w-0 items-center gap-1.5 text-13 text-ink-2">
+            <span class="flex min-w-0 flex-wrap items-center gap-x-1.5 text-13 text-ink-2">
                 <template v-if="item.tax_type === 'social_contribution' || !item.receipt">{{ periodLine }}</template>
                 <template v-else>
                     <VirtualMarker v-if="item.receipt.invoice_source === 'virtual'" size="sm" />
@@ -110,10 +111,10 @@ const { isDesktop } = useBreakpoint();
                     </span>
                 </template>
             </span>
-            <span class="truncate text-12 text-ink-3 @min-[960px]:hidden">{{ whenLine }}</span>
+            <span class="text-12 text-ink-3 @min-[850px]:hidden">{{ whenLine }}</span>
             <span v-if="noteLine" class="text-12 text-warning-text">{{ noteLine }}</span>
         </span>
-        <span class="hidden truncate text-12 text-ink-3 @min-[960px]:block">{{ whenLine }}</span>
+        <span class="hidden text-12 text-ink-3 @min-[850px]:block">{{ whenLine }}</span>
     </component>
     <component :is="to ? RouterLink : 'div'" v-else :to="to ?? undefined" class="flex flex-col gap-1.5 border-t border-divider px-4 py-3 text-ink no-underline hover:text-ink">
         <span class="flex items-center gap-2.5">
@@ -124,7 +125,7 @@ const { isDesktop } = useBreakpoint();
         <span class="flex gap-2.5">
             <span class="w-11 shrink-0" />
             <span class="flex min-w-0 flex-col gap-0.5">
-                <span v-if="item.tax_type !== 'social_contribution' && item.receipt" class="flex min-w-0 items-center gap-1.5 text-13 text-ink-2">
+                <span v-if="item.tax_type !== 'social_contribution' && item.receipt" class="flex min-w-0 flex-wrap items-center gap-x-1.5 text-13 text-ink-2">
                     <VirtualMarker v-if="item.receipt.invoice_source === 'virtual'" size="sm" />
                     <span v-else-if="item.receipt.invoice_number" class="num text-ink">{{ item.receipt.invoice_number }}</span>
                     <span class="truncate">

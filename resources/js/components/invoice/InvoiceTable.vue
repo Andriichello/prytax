@@ -10,12 +10,12 @@ import { datedInvoiceStatus } from '@/utils/statuses';
 
 /**
  * The invoices of a quarter as the desktop tables list them (D-Home, D-Invoices; design.md §17.4). `list` (Інвойси):
- * Номер · Клієнт · Період · Сума · Оплата («до 14.11», «прострочено, до 19.10» in red, or «—») · Статус. `home`
- * (Головна): Номер · the client with the period and the due date under it · Сума (with «3 100.00 · 80 %» under a sent
- * one's) · Статус. A row opens the invoice (its panel), a draft its editor. The columns follow the table's own width
- * (a container query), so the client keeps its room on a narrow page or in the 64 px rail's layout: under
- * 1020 px Інвойси puts the period under the client and the payment under the amount; under 690 px Головна, and under
- * 600 px Інвойси, put the status under the amount.
+ * Номер · Клієнт · Період · Сума (with the payment under it: «до 14.11», or «прострочено, до 19.10» in red) · Статус.
+ * `home` (Головна): Номер · the client with the period and the due date under it · Сума (with «3 100.00 · 80 %» under a
+ * sent one's) · Статус. A row opens the invoice (its panel), a draft its editor. The columns follow the table's own
+ * width (a container query), so the client keeps its room on a narrow page or in the 64 px rail's layout; the page is at
+ * most 872 px wide. Under 850 px Інвойси puts the period under the client; under 740 px Інвойси, and under 690 px
+ * Головна, put the status under the amount; under 560 px the client goes under the number.
  */
 const { invoices, variant = 'list' } = defineProps<{
     invoices: Invoice[];
@@ -23,8 +23,8 @@ const { invoices, variant = 'list' } = defineProps<{
 }>();
 
 const columns = variant === 'list'
-    ? 'grid-cols-[190px_minmax(0,1fr)_140px] @min-[600px]:grid-cols-[190px_minmax(0,1fr)_140px_130px] @min-[1020px]:grid-cols-[190px_minmax(0,1fr)_150px_130px_150px_130px]'
-    : 'grid-cols-[190px_minmax(0,1fr)_150px] @min-[690px]:grid-cols-[190px_minmax(0,1fr)_150px_140px]';
+    ? 'grid-cols-[minmax(0,1fr)_150px] @min-[560px]:grid-cols-[190px_minmax(0,1fr)_140px] @min-[740px]:grid-cols-[190px_minmax(0,1fr)_140px_130px] @min-[850px]:grid-cols-[190px_minmax(0,1fr)_150px_140px_126px]'
+    : 'grid-cols-[minmax(0,1fr)_150px] @min-[560px]:grid-cols-[190px_minmax(0,1fr)_150px] @min-[690px]:grid-cols-[190px_minmax(0,1fr)_150px_140px]';
 
 /** The «Оплата» of a row: «до 14.11», «прострочено, до 19.10», or null for a paid, cancelled or «Без інвойсу» one. */
 function paymentNote(invoice: Invoice): { text: string; overdue: boolean } | null {
@@ -44,21 +44,20 @@ function paymentNote(invoice: Invoice): { text: string; overdue: boolean } | nul
     <section class="@container overflow-hidden rounded-card border border-line bg-surface">
         <div class="grid gap-4 border-b border-line px-5 py-2.5 text-12 text-ink-3" :class="columns">
             <span>{{ t('invoices.table.number') }}</span>
-            <span v-if="variant === 'list'">
-                <span class="@min-[1020px]:hidden">{{ t('invoices.table.clientPeriod') }}</span>
-                <span class="hidden @min-[1020px]:inline">{{ t('core.common.client') }}</span>
+            <span v-if="variant === 'list'" class="hidden @min-[560px]:block">
+                <span class="@min-[850px]:hidden">{{ t('invoices.table.clientPeriod') }}</span>
+                <span class="hidden @min-[850px]:inline">{{ t('core.common.client') }}</span>
             </span>
-            <span v-else>{{ t('invoices.table.clientPeriod') }}</span>
-            <span v-if="variant === 'list'" class="hidden @min-[1020px]:block">{{ t('core.common.period') }}</span>
+            <span v-else class="hidden @min-[560px]:block">{{ t('invoices.table.clientPeriod') }}</span>
+            <span v-if="variant === 'list'" class="hidden @min-[850px]:block">{{ t('core.common.period') }}</span>
             <span class="text-right">{{ t('invoices.table.amount') }}</span>
-            <span v-if="variant === 'list'" class="hidden @min-[1020px]:block">{{ t('invoices.table.payment') }}</span>
-            <span class="text-right" :class="variant === 'home' ? 'hidden @min-[690px]:block' : 'hidden @min-[600px]:block'">{{ t('core.common.status') }}</span>
+            <span class="text-right" :class="variant === 'home' ? 'hidden @min-[690px]:block' : 'hidden @min-[740px]:block'">{{ t('core.common.status') }}</span>
         </div>
         <RouterLink
             v-for="(invoice, index) in invoices"
             :key="invoice.id"
             :to="invoiceRowLink(invoice)"
-            class="grid items-center gap-4 px-5 py-3.5 text-ink no-underline hover:bg-paper-light hover:text-ink"
+            class="grid items-center gap-x-4 gap-y-1 px-5 py-3.5 text-ink no-underline hover:bg-paper-light hover:text-ink"
             :class="[columns, index > 0 ? 'border-t border-divider' : '', invoice.status === 'cancelled' ? 'text-ink-3 hover:text-ink-3' : '']"
         >
             <span class="flex min-w-0 items-center gap-2 whitespace-nowrap">
@@ -76,36 +75,33 @@ function paymentNote(invoice: Invoice): { text: string; overdue: boolean } | nul
                 </span>
             </span>
             <template v-if="variant === 'list'">
-                <span class="flex min-w-0 flex-col gap-0.5">
+                <span class="flex min-w-0 flex-col gap-0.5 @max-[560px]:col-start-1">
                     <span class="truncate text-14">{{ invoice.client?.name }}</span>
-                    <span class="num truncate text-12 text-ink-3 @min-[1020px]:hidden">{{ formatPeriod(invoice.period_start, invoice.period_end) }}</span>
+                    <span class="num text-12 text-ink-3 @min-[850px]:hidden">{{ formatPeriod(invoice.period_start, invoice.period_end) }}</span>
                 </span>
-                <span class="num hidden text-13 whitespace-nowrap text-ink-2 @min-[1020px]:block">{{ formatPeriod(invoice.period_start, invoice.period_end) }}</span>
+                <span class="num hidden text-13 text-ink-2 @min-[850px]:block">{{ formatPeriod(invoice.period_start, invoice.period_end) }}</span>
             </template>
-            <span v-else class="flex min-w-0 flex-col gap-0.5">
+            <span v-else class="flex min-w-0 flex-col gap-0.5 @max-[560px]:col-start-1">
                 <span class="truncate text-14">{{ invoice.client?.name }}</span>
                 <span class="num text-12 text-ink-3">{{ formatPeriod(invoice.period_start, invoice.period_end) }}</span>
                 <span v-if="isOverdue(invoice)" class="text-12 text-negative">{{ t('invoices.home.overdueBy', { date: formatDayMonth(invoice.due_at) }) }}</span>
                 <span v-else-if="invoice.due_at && invoice.source !== 'virtual'" class="text-12 text-ink-3">{{ t('invoices.home.dueBy', { date: formatDayMonth(invoice.due_at) }) }}</span>
             </span>
-            <span class="flex flex-col items-end gap-0.5">
+            <span class="flex flex-col items-end gap-0.5 @max-[560px]:col-start-2 @max-[560px]:row-span-2 @max-[560px]:row-start-1">
                 <span class="num text-14" :class="invoice.status === 'cancelled' ? '' : 'font-semibold'">{{ formatMoney(invoice.total, invoice.currency) }}</span>
                 <span v-if="variant === 'home' && invoice.status === 'sent'" class="num text-11 text-ink-3">
                     {{ formatAmount(invoice.paid_amount ?? '0.00') }} · {{ percentOf(invoice.paid_amount ?? '0.00', invoice.total) }} %
                 </span>
                 <span
                     v-if="variant === 'list' && paymentNote(invoice)"
-                    class="text-12 whitespace-nowrap @min-[1020px]:hidden"
+                    class="text-12 whitespace-nowrap"
                     :class="paymentNote(invoice)?.overdue ? 'text-negative' : 'text-ink-3'"
                 >
                     {{ paymentNote(invoice)?.text }}
                 </span>
-                <span class="mt-1" :class="variant === 'home' ? '@min-[690px]:hidden' : '@min-[600px]:hidden'"><StatusBadge v-bind="datedInvoiceStatus(invoice)" /></span>
+                <span class="mt-1" :class="variant === 'home' ? '@min-[690px]:hidden' : '@min-[740px]:hidden'"><StatusBadge v-bind="datedInvoiceStatus(invoice)" /></span>
             </span>
-            <span v-if="variant === 'list'" class="hidden text-13 whitespace-nowrap @min-[1020px]:block" :class="paymentNote(invoice)?.overdue ? 'text-negative' : 'text-ink-2'">
-                {{ paymentNote(invoice)?.text ?? '—' }}
-            </span>
-            <span class="hidden justify-end" :class="variant === 'home' ? '@min-[690px]:flex' : '@min-[600px]:flex'"><StatusBadge v-bind="datedInvoiceStatus(invoice)" /></span>
+            <span class="hidden justify-end" :class="variant === 'home' ? '@min-[690px]:flex' : '@min-[740px]:flex'"><StatusBadge v-bind="datedInvoiceStatus(invoice)" /></span>
         </RouterLink>
     </section>
 </template>

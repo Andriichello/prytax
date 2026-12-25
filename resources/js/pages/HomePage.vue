@@ -91,7 +91,7 @@ const receiptsQuiet = computed(() => quiet(data.value?.receiptCount ?? 0, t('inv
             <RouterLink
                 v-if="can('create', 'invoices')"
                 :to="{ name: 'invoice-new' }"
-                class="flex h-13 items-center justify-center gap-2 rounded-button bg-accent px-3 text-15 font-semibold text-white no-underline hover:bg-accent-hover hover:text-white"
+                class="flex h-13 items-center justify-center gap-2 rounded-button bg-accent px-2 text-14 min-[360px]:px-3 min-[360px]:text-15 font-semibold text-white no-underline hover:bg-accent-hover hover:text-white"
             >
                 <Icon name="plus" :size="20" />
                 {{ t('invoices.home.quickInvoice') }}
@@ -99,7 +99,7 @@ const receiptsQuiet = computed(() => quiet(data.value?.receiptCount ?? 0, t('inv
             <RouterLink
                 v-if="can('create', 'payments')"
                 :to="{ name: 'payment-pick' }"
-                class="flex h-13 items-center justify-center gap-2 rounded-button border border-line-input bg-surface px-3 text-15 font-semibold text-accent no-underline hover:text-accent-hover"
+                class="flex h-13 items-center justify-center gap-2 rounded-button border border-line-input bg-surface px-2 text-14 min-[360px]:px-3 min-[360px]:text-15 font-semibold text-accent no-underline hover:text-accent-hover"
             >
                 <Icon name="plus" :size="20" />
                 {{ t('invoices.home.quickReceipt') }}

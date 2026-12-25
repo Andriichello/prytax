@@ -54,7 +54,7 @@ const TAXES: TaxType[] = ['social_contribution', 'single_tax', 'military_levy'];
                 <div class="grid grid-cols-3 gap-2">
                     <div v-for="tax in TAXES" :key="tax" class="flex flex-col gap-[3px]">
                         <span class="text-13 text-ink-3">{{ TAX_TYPES[tax] }}</span>
-                        <span class="num text-16 font-semibold">{{ formatAmount(card.taxes[tax].owed) }}</span>
+                        <span class="num text-14 font-semibold min-[360px]:text-16">{{ formatAmount(card.taxes[tax].owed) }}</span>
                         <span class="text-12 text-ink-3">
                             <Translated :text="t('shell.overview.paidAmount')">
                                 <template #amount><span class="num">{{ formatAmount(card.taxes[tax].paid) }}</span></template>

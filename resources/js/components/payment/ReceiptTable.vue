@@ -3,6 +3,7 @@ import { RouterLink } from 'vue-router';
 import type { Payment, ReceiptTaxType } from '@/api/types';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
 import TaxPaymentBadge from '@/components/taxes/TaxPaymentBadge.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
 import { formatDayMonthWords } from '@/utils/dates';
@@ -83,7 +84,7 @@ const linesOf = (receipt: Payment, type: ReceiptTaxType) => receiptTaxLines(rece
                     class="flex min-w-0 flex-col gap-0.5 text-ink no-underline after:absolute after:inset-0 hover:text-ink @max-[560px]:col-span-4"
                 >
                     <VirtualMarker v-if="receipt.invoice?.source === 'virtual'" class="self-start" />
-                    <span v-else class="num truncate text-14 font-semibold">{{ receipt.invoice?.number ?? '—' }}</span>
+                    <MiddleTruncate v-else :text="receipt.invoice?.number ?? '—'" class="num text-14 font-semibold" />
                     <span class="truncate text-13 text-ink-2">{{ receipt.invoice?.client?.name }}</span>
                     <span class="text-12 text-ink-3 @min-[850px]:hidden">{{ formatDayMonthWords(receipt.received_at) }}</span>
                 </RouterLink>

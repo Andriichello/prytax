@@ -17,7 +17,7 @@ const { type = 'button', busy = false, disabled = false, tone = 'default' } = de
         :type="type"
         :disabled="disabled || busy"
         :aria-busy="busy ? 'true' : undefined"
-        class="flex h-13 w-full items-center justify-center gap-2 rounded-button border border-line-input bg-surface text-16 font-medium disabled:opacity-60"
+        class="flex h-13 w-full items-center justify-center gap-2 rounded-button border border-line-input bg-surface px-2 text-14 min-[360px]:text-16 font-medium disabled:opacity-60"
         :class="tone === 'negative' ? 'text-negative' : 'text-ink'"
     >
         <Icon v-if="busy" name="spinner" :size="20" class="animate-spin" />

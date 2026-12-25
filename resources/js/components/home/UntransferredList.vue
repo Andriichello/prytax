@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { UntransferredReceipt } from '@/api/types';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import { t } from '@/i18n';
 import { formatDayMonth } from '@/utils/dates';
 import { formatMoney } from '@/utils/money';
@@ -32,7 +33,7 @@ function overdueSince(deadline: string): string {
         >
             <span class="flex items-center justify-between gap-3">
                 <VirtualMarker v-if="!receipt.invoice || receipt.invoice.source === 'virtual'" />
-                <span v-else class="num truncate text-15 font-semibold">{{ receipt.invoice.number }}</span>
+                <MiddleTruncate v-else :text="receipt.invoice.number ?? '—'" class="num text-15 font-semibold" />
                 <span class="num shrink-0 text-15 font-semibold">{{ formatMoney(receipt.amount, receipt.currency) }}</span>
             </span>
             <span class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-13">

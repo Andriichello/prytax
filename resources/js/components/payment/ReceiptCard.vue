@@ -29,7 +29,7 @@ const fee = computed(() => (payment.received_currency === payment.currency && pa
             </span>
             <span class="num text-17 font-bold">{{ formatMoney(payment.uah_amount, 'UAH') }}</span>
         </span>
-        <span class="flex items-baseline justify-between gap-2 text-12 text-ink-3">
+        <span class="flex flex-wrap items-baseline justify-between gap-x-2 text-12 text-ink-3">
             <span>{{ quarterLabel(payment.period_quarter) }} · {{ monthNameInText(payment.period_month) }}</span>
             <span v-if="payment.currency !== 'UAH'" class="num">
                 {{ payment.currency }} {{ formatAmount(payment.amount) }} @ {{ formatAmount(payment.nbu_rate) }}

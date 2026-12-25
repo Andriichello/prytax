@@ -1951,6 +1951,7 @@ columns and a flexible first one, numbers right-aligned in mono tabular figures)
   those by quarter).
 - **Bars:** the track is round at both ends and clips what fills it, so a fill's right end is flat until 100 % (the
   PDFs of Книги too).
+- **Long numbers and file names** are cut in the middle (`MiddleTruncate`), since their ends tell them apart.
 - **Panels:** a record's route (`meta.panel`: `of`, `wide`, `dialog`) renders in `RecordPanel` over a background
   route — the page it was opened from (`panelBackground` in the router), kept while one record leads to another, or
   `meta.panel.of` for a deep link —, which a `RouterView :route` keeps mounted under the scrim (`loadRouteLocation`

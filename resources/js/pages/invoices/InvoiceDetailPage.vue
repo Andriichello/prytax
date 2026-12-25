@@ -17,6 +17,7 @@ import ConfirmSheet from '@/components/ui/ConfirmSheet.vue';
 import Icon from '@/components/ui/Icon.vue';
 import InfoRow from '@/components/ui/InfoRow.vue';
 import LoadState from '@/components/ui/LoadState.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import PrimaryButton from '@/components/ui/PrimaryButton.vue';
 import ProgressBar from '@/components/ui/ProgressBar.vue';
 import SecondaryButton from '@/components/ui/SecondaryButton.vue';
@@ -242,7 +243,7 @@ const confirms = computed<Record<Action, { title: string; label: string; text: s
                         <span>{{ t('invoices.detail.received') }}</span>
                         <span class="num text-14">{{ percent }} %</span>
                     </div>
-                    <div class="flex items-baseline gap-1.5">
+                    <div class="flex flex-wrap items-baseline gap-x-1.5">
                         <span class="num text-30 font-bold">{{ formatAmount(paid) }}</span>
                         <span class="num text-16 text-ink-3">/ {{ formatMoney(invoice.total, invoice.currency) }}</span>
                     </div>
@@ -296,7 +297,7 @@ const confirms = computed<Record<Action, { title: string; label: string; text: s
                             <span class="text-12 text-ink-3">{{ t('invoices.pdfPreview.draftDocumentHint') }}</span>
                         </span>
                         <span v-else class="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span class="num truncate text-15">{{ invoice.primaryFile.name }}</span>
+                            <MiddleTruncate :text="invoice.primaryFile.name" :tail="10" class="num text-15" />
                             <span class="text-12 text-ink-3">
                                 {{ invoice.primaryFile.collection === 'generated'
                                     ? t('invoices.detail.generatedMain', { size: fileSize })

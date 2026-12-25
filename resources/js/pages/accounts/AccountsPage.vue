@@ -129,7 +129,7 @@ function caption(account: Account): string {
                         </span>
                         <template v-if="account.limit_progress && account.is_active">
                             <ProgressBar :percent="Number(account.limit_progress.percent)" :warn-from="80" />
-                            <span class="flex items-baseline justify-between gap-3 text-13 text-ink-2">
+                            <span class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-13 text-ink-2">
                                 <span>{{ limitText(account.limit_progress.period) }}</span>
                                 <span class="num" :class="Number(account.limit_progress.percent) >= 80 ? 'font-semibold text-warning-text' : ''">
                                     {{ formatAmount(account.limit_progress.used) }} / {{ formatAmount(account.limit_progress.limit) }} · {{ account.limit_progress.percent }} %

@@ -214,7 +214,7 @@ const generalError = computed(() => counterBack.value
                 <span class="text-14 text-on-ink-2">
                     {{ t('settings.numbering.nextNumber') }}<template v-if="sampleClient"> · {{ t('settings.numbering.periodEnding', { client: sampleClient.name, date: formatDayMonth(periodEnd) }) }}</template>
                 </span>
-                <span class="num text-30 font-bold">{{ preview.number }}</span>
+                <span class="num text-26 font-bold [overflow-wrap:anywhere] whitespace-normal sm:text-30">{{ preview.number }}</span>
                 <span v-if="saved" class="text-13 text-on-ink-2">{{ savedSummary }}</span>
                 <span class="text-12 text-on-ink-3">{{ t('settings.numbering.shownSavedSettings') }}</span>
             </section>

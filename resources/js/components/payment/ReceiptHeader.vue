@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from 'vue-router';
 import type { Payment } from '@/api/types';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import { formatDayMonthWords } from '@/utils/dates';
 import { formatMoney, formatRate } from '@/utils/money';
 
@@ -20,10 +21,10 @@ const { payment, to = undefined } = defineProps<{
     <component
         :is="to ? 'RouterLink' : 'div'"
         :to="to"
-        class="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-1 text-ink no-underline hover:text-ink"
+        class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 text-ink no-underline hover:text-ink"
     >
         <VirtualMarker v-if="payment.invoice?.source === 'virtual'" class="self-center justify-self-start" />
-        <span v-else class="num truncate text-16 font-semibold">{{ payment.invoice?.number ?? '—' }}</span>
+        <MiddleTruncate v-else :text="payment.invoice?.number ?? '—'" class="num text-16 font-semibold" />
         <span class="num justify-self-end rounded-badge bg-positive-soft px-2 py-0.5 text-15 font-semibold text-positive">
             {{ formatMoney(payment.amount, payment.currency) }}
         </span>

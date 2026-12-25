@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { Invoice } from '@/api/types';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import ProgressBar from '@/components/ui/ProgressBar.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import { t } from '@/i18n';
@@ -31,18 +32,17 @@ const to = computed(() => invoiceRowLink(invoice));
 <template>
     <RouterLink :to="to" class="flex flex-col gap-1.5 py-3.5 text-ink no-underline hover:text-ink" :class="isCancelled ? 'text-ink-3 hover:text-ink-3' : ''">
         <span class="flex items-center justify-between gap-2">
-            <span class="flex min-w-0 items-center gap-2">
+            <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <VirtualMarker v-if="isVirtual" />
-                <span
+                <MiddleTruncate
                     v-else
-                    class="truncate text-15"
+                    :text="number ?? ''"
+                    class="text-15"
                     :class="[
                         isDraft ? 'font-medium text-ink-3' : isCancelled ? 'font-medium line-through' : 'font-semibold',
                         invoice.source === 'external' && isDraft && !invoice.number ? '' : 'num',
                     ]"
-                >
-                    {{ number }}
-                </span>
+                />
                 <span
                     v-if="invoice.source === 'external'"
                     class="shrink-0 rounded-md border border-line-input px-1.5 py-0.5 text-11 font-semibold text-ink-2"

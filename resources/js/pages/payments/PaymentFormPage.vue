@@ -717,7 +717,7 @@ const generalError = computed(() => {
                 </div>
                 <div class="flex flex-col gap-0.5">
                     <span class="num text-26 font-semibold tracking-[-0.02em]">{{ formatMoney(preview.uah_amount, 'UAH') }}</span>
-                    <span v-if="preview.currency !== 'UAH'" class="num text-13 text-ink-3">
+                    <span v-if="preview.currency !== 'UAH'" class="num text-13 whitespace-normal text-ink-3">
                         {{ preview.currency }} {{ formatAmount(preview.amount) }} @ {{ formatAmount(preview.nbu_rate) }}
                         · {{ preview.rate_is_manual ? t('money.paymentForm.manual') : t('money.paymentForm.nbu') }} {{ formatDate(preview.nbu_rate_date) }}
                     </span>

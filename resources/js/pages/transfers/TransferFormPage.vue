@@ -10,6 +10,7 @@ import TextField from '@/components/form/TextField.vue';
 import SubScreen from '@/components/layout/SubScreen.vue';
 import Icon from '@/components/ui/Icon.vue';
 import LoadState from '@/components/ui/LoadState.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import PrimaryButton from '@/components/ui/PrimaryButton.vue';
 import SectionTitle from '@/components/ui/SectionTitle.vue';
 import SegmentedControl from '@/components/ui/SegmentedControl.vue';
@@ -468,9 +469,10 @@ const generalError = computed(() => {
                 <div class="flex flex-col divide-y divide-divider rounded-card border border-line bg-surface px-4">
                     <div v-for="candidate in candidates" :key="candidate.payment_id" class="flex items-center gap-3 py-3">
                         <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span class="truncate text-15">
-                                <span class="num">{{ formatDayMonth(candidate.received_at) }}</span> ·
-                                <span :class="candidate.invoice_number ? 'num' : ''">{{ candidate.invoice_number ?? candidate.description ?? candidate.client_name }}</span>
+                            <span class="flex flex-wrap gap-x-1 text-15">
+                                <span class="num shrink-0">{{ formatDayMonth(candidate.received_at) }} ·</span>
+                                <MiddleTruncate v-if="candidate.invoice_number" :text="candidate.invoice_number" class="num" />
+                                <span v-else class="truncate">{{ candidate.description ?? candidate.client_name }}</span>
                             </span>
                             <span class="text-12 text-ink-3">
                                 <Translated :text="t('money.transferForm.availableAmount')"><template #amount><span class="num">{{ formatAmount(candidate.holding) }}</span></template></Translated>
@@ -481,11 +483,11 @@ const generalError = computed(() => {
                             inputmode="decimal"
                             :aria-label="t('money.transferForm.amountReceipt', { receipt: candidate.invoice_number ?? candidate.payment_id })"
                             placeholder="0.00"
-                            class="num h-11 w-32 rounded-control border border-line-input bg-surface px-3 text-right text-16"
+                            class="num h-11 w-28 min-[360px]:w-32 rounded-control border border-line-input bg-surface px-3 text-right text-16"
                             :class="allocations[candidate.payment_id] ? '' : 'bg-muted'"
                         >
                     </div>
-                    <div class="flex items-center justify-between py-3">
+                    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
                         <span
                             class="flex items-center gap-1.5 text-15 font-semibold"
                             :class="{ 'text-positive': allocationState === 'full', 'text-warning-text': allocationState === 'partial', 'text-negative': allocationState === 'over' }"

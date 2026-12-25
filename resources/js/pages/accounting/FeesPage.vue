@@ -70,7 +70,7 @@ function routeLabel(transferRoute: TransferRoute): string {
     return `${accountLabel(transferRoute.from_account_name, transferRoute.currency_sent)} → ${to}`;
 }
 
-const grid = 'grid grid-cols-[52px_1fr_1fr_1fr] items-center gap-2 px-3.5';
+const grid = 'grid grid-cols-[34px_1.2fr_0.9fr_1.2fr] items-center gap-1.5 px-2.5 min-[360px]:grid-cols-[52px_1fr_1fr_1fr] min-[360px]:gap-2 min-[360px]:px-3.5';
 </script>
 
 <template>
@@ -95,19 +95,19 @@ const grid = 'grid grid-cols-[52px_1fr_1fr_1fr] items-center gap-2 px-3.5';
                     <section class="grid grid-cols-2 gap-2" :aria-label="t('accounting.fees.yearTotals')">
                         <div class="flex flex-col gap-1 rounded-button border border-line bg-surface p-3">
                             <span class="text-12 text-ink-3">{{ t('money.paymentForm.income') }}</span>
-                            <span class="num text-16 font-semibold">{{ formatMoney(totals.income, 'UAH') }}</span>
+                            <span class="num text-14 font-semibold min-[360px]:text-16">{{ formatMoney(totals.income, 'UAH') }}</span>
                         </div>
                         <div class="flex flex-col gap-1 rounded-button border border-line bg-surface p-3">
                             <span class="text-12 text-ink-3">{{ t('money.payment.netIncome') }}</span>
-                            <span class="num text-16 font-semibold">{{ formatMoney(totals.net, 'UAH') }}</span>
+                            <span class="num text-14 font-semibold min-[360px]:text-16">{{ formatMoney(totals.net, 'UAH') }}</span>
                         </div>
                         <div class="flex flex-col gap-1 rounded-button border border-line bg-surface p-3">
                             <span class="text-12 text-ink-3">{{ t('money.transfers.fees') }}</span>
-                            <span class="num text-16 font-semibold">{{ formatMoney(totals.fees, 'UAH') }}</span>
+                            <span class="num text-14 font-semibold min-[360px]:text-16">{{ formatMoney(totals.fees, 'UAH') }}</span>
                         </div>
                         <div class="flex flex-col gap-1 rounded-button border border-line bg-surface p-3">
                             <span class="text-12 text-ink-3">{{ t('money.transfers.fxSpread') }}</span>
-                            <span class="num text-16 font-semibold">{{ formatMoney(totals.spread, 'UAH') }}</span>
+                            <span class="num text-14 font-semibold min-[360px]:text-16">{{ formatMoney(totals.spread, 'UAH') }}</span>
                         </div>
                     </section>
                     <p class="-mt-1 m-0 text-12 leading-[1.45] text-ink-3">
@@ -130,7 +130,7 @@ const grid = 'grid grid-cols-[52px_1fr_1fr_1fr] items-center gap-2 px-3.5';
                                 v-for="quarter in stats.quarters"
                                 :key="quarter.quarter"
                                 :class="grid"
-                                class="border-b border-divider py-3 text-13 last:border-b-0"
+                                class="border-b border-divider py-3 text-12 last:border-b-0 min-[360px]:text-13"
                             >
                                 <span class="font-medium">{{ quarterLabel(quarter.quarter) }}</span>
                                 <span class="num text-right">{{ formatAmount(quarter.income) }}</span>

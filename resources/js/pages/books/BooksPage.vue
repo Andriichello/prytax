@@ -161,7 +161,7 @@ function chooseYear(event: Event): void {
                 <TaxesBand :totals="taxes.totals" />
                 <div class="flex items-center justify-between gap-3 pl-0.5">
                     <span class="text-13 font-semibold tracking-[0.04em] text-ink-3 uppercase">{{ t('accounting.books.group') }}</span>
-                    <SegmentedControl v-model="group" class="w-50 shrink-0" :label="t('accounting.books.group')" :options="GROUPS" />
+                    <SegmentedControl v-model="group" class="w-44 shrink-0 min-[360px]:w-50" :label="t('accounting.books.group')" :options="GROUPS" />
                 </div>
                 <template v-if="group === 'quarter'">
                     <div class="flex items-center justify-between gap-3">

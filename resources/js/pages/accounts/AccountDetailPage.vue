@@ -10,6 +10,7 @@ import EditLink from '@/components/ui/EditLink.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import Icon from '@/components/ui/Icon.vue';
 import LoadState from '@/components/ui/LoadState.vue';
+import MiddleTruncate from '@/components/ui/MiddleTruncate.vue';
 import PeriodStepper from '@/components/ui/PeriodStepper.vue';
 import ProgressBar from '@/components/ui/ProgressBar.vue';
 import SectionTitle from '@/components/ui/SectionTitle.vue';
@@ -151,7 +152,7 @@ function entryLink(entry: StatementEntry) {
                     </div>
                     <template v-if="statement.limit">
                         <ProgressBar :percent="Number(statement.limit.percent)" :warn-from="80" />
-                        <span class="flex justify-between gap-3 text-13 text-ink-2">
+                        <span class="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-13 text-ink-2">
                             <span>{{ t('money.account.limitWindow', { from: formatDate(statement.limit.from), to: formatDate(statement.limit.to) }) }}</span>
                             <span class="num">{{ formatAmount(statement.limit.used) }} / {{ formatAmount(statement.limit.limit) }} · {{ statement.limit.percent }} %</span>
                         </span>
@@ -186,9 +187,10 @@ function entryLink(entry: StatementEntry) {
                             class="flex items-center justify-between gap-3 py-3 text-ink no-underline hover:text-ink"
                         >
                             <span class="flex min-w-0 flex-col gap-0.5">
-                                <span class="truncate text-15">
-                                    <span class="num">{{ formatDayMonth(holding.received_at) }}</span> ·
-                                    <span :class="holding.invoice_number ? 'num' : ''">{{ holding.invoice_number ?? holding.description }}</span>
+                                <span class="flex flex-wrap gap-x-1 text-15">
+                                    <span class="num shrink-0">{{ formatDayMonth(holding.received_at) }}<template v-if="holding.invoice_number || holding.description"> ·</template></span>
+                                    <MiddleTruncate v-if="holding.invoice_number" :text="holding.invoice_number" class="num" />
+                                    <span v-else class="truncate">{{ holding.description }}</span>
                                 </span>
                                 <span v-if="holding.is_late && holding.repatriation_deadline" class="text-12 text-warning-text">
                                     {{ t('money.account.lateSince', { quarter: quarterLabel(quarterOf(holding.received_at)), date: formatDayMonth(holding.repatriation_deadline) }) }}
@@ -227,7 +229,7 @@ function entryLink(entry: StatementEntry) {
                             @click="entry.type === 'movement' && openMovement(entry)"
                         >
                             <span class="flex min-w-0 flex-col gap-0.5">
-                                <span class="truncate text-15">{{ entryTitle(entry) }}</span>
+                                <span class="text-15 [overflow-wrap:anywhere]">{{ entryTitle(entry) }}</span>
                                 <span class="text-12 text-ink-3">
                                     <span class="num">{{ formatDate(entry.date) }}</span>
                                     <template v-if="(entry.type === 'receipt' || entry.type === 'transfer_out') && entry.fee && Number(entry.fee) !== 0">

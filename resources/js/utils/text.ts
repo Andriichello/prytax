@@ -39,3 +39,19 @@ export function splitFigures(text: string): TextSegment[] {
 
     return segments;
 }
+
+/**
+ * Split a text into its start, which may be cut, and the characters of its end that always show: `tail` of them, or up
+ * to two more, so it doesn't cut a number in two («…09-30-4», not «…9-30-4»).
+ */
+export function splitTail(text: string, tail: number): { head: string; tail: string } {
+    const characters = [...text];
+    const isDigit = (index: number): boolean => /\d/.test(characters[index] ?? '');
+    let cut = Math.max(0, characters.length - tail);
+
+    for (let extra = 0; extra < 2 && isDigit(cut - 1) && isDigit(cut); extra += 1) {
+        cut -= 1;
+    }
+
+    return { head: characters.slice(0, cut).join(''), tail: characters.slice(cut).join('') };
+}

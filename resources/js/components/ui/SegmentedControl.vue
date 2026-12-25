@@ -26,7 +26,7 @@ const model = defineModel<T>({ required: true });
             :disabled="disabled"
             class="flex flex-1 items-center justify-center rounded-seg px-1 whitespace-nowrap"
             :class="[
-                size === 'lg' ? 'h-11 text-15' : 'h-10 text-14',
+                size === 'lg' ? 'h-11 text-15' : 'h-10 text-12 min-[360px]:text-14',
                 model === option.value
                     ? (tone === 'ink' ? 'bg-white/20 font-semibold text-on-ink' : 'bg-surface font-semibold text-ink shadow-seg')
                     : (tone === 'ink' ? 'text-on-ink-2' : 'text-ink-2'),

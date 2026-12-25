@@ -4,6 +4,7 @@ namespace PryTax\Services\Desktop;
 
 use Carbon\CarbonImmutable;
 use Core\Models\Organization;
+use Core\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use PryTax\Helpers\Desktop;
@@ -15,8 +16,8 @@ use PryTax\Services\Setup\SingleOrganization;
  *
  * The installation's recovery kit (builds.md §4.5, §1.4): a text with its organizations and, in the desktop app, its
  * key and the way to restore it on another computer (without the key, a copy of the database can't be read); in one
- * person's installation (`prytax.single_organization`) also the recovery code, which sets a new password when it's
- * forgotten, and outside the desktop app only that. The owner keeps it away from the computer before working; when
+ * person's installation (`prytax.single_organization`) also the e-mail and the recovery code of the owner, who opens it,
+ * which set a new password when it's forgotten, and outside the desktop app only that. The owner keeps it away from the computer before working; when
  * they did is recorded beside the database in the desktop app, else on the recovery code. It's never sent anywhere.
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
@@ -34,34 +35,36 @@ class RecoveryKit
     public function __construct(protected InstallationKey $key, protected string $databasePath, protected SingleOrganization $single) {}
 
     /**
-     * Determine whether the installation has a kit: the desktop app's, or one person's with its account.
+     * Determine whether the installation has a kit: the desktop app's, or one person's.
      *
      * @return bool
      */
     public function exists(): bool
     {
-        return Desktop::isRunning() || $this->hasCode();
+        return Desktop::isRunning() || $this->single->isOn();
     }
 
     /**
-     * Determine whether the kit holds a recovery code: one person's installation with its account.
+     * Determine whether the kit holds a recovery code: one person's installation's does.
      *
      * @return bool
      */
     public function hasCode(): bool
     {
-        return $this->code() !== null;
+        return $this->single->isOn();
     }
 
     /**
-     * Get the kit's text, in the current language.
+     * Get the text of an owner's kit, in the current language.
+     *
+     * @param User $owner
      *
      * @return string
      */
-    public function text(): string
+    public function text(User $owner): string
     {
         $desktop = Desktop::isRunning();
-        $code = $this->code();
+        $code = $this->hasCode() ? $this->single->codeOf($owner)->code : null;
 
         return implode("\n", array_filter([
             __('PryTax recovery kit'),
@@ -72,7 +75,11 @@ class RecoveryKit
             ...$this->organizations()->map(fn (string $name) => "- $name"),
             '',
             ...($desktop ? [__('Key: :key', ['key' => config('app.key')]), ''] : []),
-            ...($code !== null ? [__('Recovery code: :code', ['code' => $code]), ''] : []),
+            ...($code !== null ? [
+                __('Sign-in e-mail, asked once someone else works in this PryTax too: :email', ['email' => $owner->email]),
+                __('Recovery code: :code', ['code' => $code]),
+                '',
+            ] : []),
             ...($desktop ? [__('The key decrypts the tax IDs, IBANs and invoice details of this computer\'s PryTax database: without it, a copy of the database can\'t be read. Keep this file away from this computer, such as in a password manager or printed.'), ''] : []),
             ...($code !== null ? [($desktop
                 ? __('The recovery code, or the key above, sets a new password on «Forgot password?» of the sign-in screen: it is the only way back in when the password is forgotten.')
@@ -84,16 +91,17 @@ class RecoveryKit
     /**
      * Get when the owner kept the kit, or null, until they do.
      *
+     * @param User $owner
+     *
      * @return CarbonImmutable|null
      */
-    public function savedAt(): ?CarbonImmutable
+    public function savedAt(User $owner): ?CarbonImmutable
     {
         if (Desktop::isRunning()) {
             return $this->key->recoveryKitSavedAt();
         }
 
-        $account = $this->single->account();
-        $kept = $account === null ? null : RecoveryCode::query()->where('user_id', $account->id)->value('kept_at');
+        $kept = RecoveryCode::query()->where('user_id', $owner->id)->value('kept_at');
 
         return $kept === null ? null : CarbonImmutable::parse($kept);
     }
@@ -101,22 +109,19 @@ class RecoveryKit
     /**
      * Record that the owner kept the kit, saved to a file (`file`) or copied (`copy`), and get when.
      *
+     * @param User $owner
      * @param string $via
      *
      * @return CarbonImmutable
      */
-    public function markSaved(string $via): CarbonImmutable
+    public function markSaved(User $owner, string $via): CarbonImmutable
     {
         if (Desktop::isRunning()) {
             return $this->key->markRecoveryKitSaved($via);
         }
 
         $now = CarbonImmutable::now();
-        $account = $this->single->account();
-
-        if ($account !== null) {
-            $this->single->codeOf($account)->forceFill(['kept_at' => $now])->save();
-        }
+        $this->single->codeOf($owner)->forceFill(['kept_at' => $now])->save();
 
         return $now;
     }
@@ -141,17 +146,5 @@ class RecoveryKit
     protected function organizations(): Collection
     {
         return Organization::query()->orderBy('id')->pluck('name');
-    }
-
-    /**
-     * Get the recovery code of one person's installation, or null without one.
-     *
-     * @return string|null
-     */
-    protected function code(): ?string
-    {
-        $account = $this->single->account();
-
-        return $account === null ? null : $this->single->codeOf($account)->code;
     }
 }

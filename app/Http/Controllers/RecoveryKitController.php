@@ -3,6 +3,7 @@
 namespace PryTax\Http\Controllers;
 
 use Core\Http\Responses\ApiResponse;
+use Core\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Native\Desktop\Dialog;
@@ -51,9 +52,9 @@ class RecoveryKitController extends Controller
      */
     public function show(Request $request): ApiResponse
     {
-        $this->authorizeOwner($request);
+        $owner = $this->ownerOf($request);
 
-        return ApiResponse::ok(['data' => $this->data()]);
+        return ApiResponse::ok(['data' => $this->data($owner)]);
     }
 
     /**
@@ -65,7 +66,7 @@ class RecoveryKitController extends Controller
      */
     public function save(Request $request): ApiResponse
     {
-        $this->authorizeOwner($request);
+        $owner = $this->ownerOf($request);
         abort_unless(Desktop::isRunning(), 404);
 
         $path = Dialog::new()
@@ -75,13 +76,13 @@ class RecoveryKitController extends Controller
             ->save();
 
         if (!is_string($path) || $path === '') {
-            return ApiResponse::ok(['data' => ['path' => null, ...$this->data()]]);
+            return ApiResponse::ok(['data' => ['path' => null, ...$this->data($owner)]]);
         }
 
-        file_put_contents($path, $this->kit->text());
-        $this->kit->markSaved('file');
+        file_put_contents($path, $this->kit->text($owner));
+        $this->kit->markSaved($owner, 'file');
 
-        return ApiResponse::ok(['data' => ['path' => $path, ...$this->data()]]);
+        return ApiResponse::ok(['data' => ['path' => $path, ...$this->data($owner)]]);
     }
 
     /**
@@ -93,24 +94,26 @@ class RecoveryKitController extends Controller
      */
     public function confirm(Request $request): ApiResponse
     {
-        $this->authorizeOwner($request);
-        $this->kit->markSaved($request->string('via')->value() === 'file' ? 'file' : 'copy');
+        $owner = $this->ownerOf($request);
+        $this->kit->markSaved($owner, $request->string('via')->value() === 'file' ? 'file' : 'copy');
 
-        return ApiResponse::ok(['data' => $this->data()]);
+        return ApiResponse::ok(['data' => $this->data($owner)]);
     }
 
     /**
-     * Get the kit's text, file name, when it was kept, and whether it holds a recovery code.
+     * Get the text of the owner's kit, its file name, when it was kept, and whether it holds a recovery code.
+     *
+     * @param User $owner
      *
      * @return array{text: string, filename: string, saved_at: string|null, recovery_code: bool}
      */
-    protected function data(): array
+    protected function data(User $owner): array
     {
         return [
             'recovery_code' => $this->kit->hasCode(),
-            'text' => $this->kit->text(),
+            'text' => $this->kit->text($owner),
             'filename' => $this->kit->filename(),
-            'saved_at' => $this->kit->savedAt()?->toIso8601String(),
+            'saved_at' => $this->kit->savedAt($owner)?->toIso8601String(),
         ];
     }
 
@@ -119,11 +122,14 @@ class RecoveryKitController extends Controller
      *
      * @param Request $request
      *
-     * @return void
+     * @return User
      */
-    protected function authorizeOwner(Request $request): void
+    protected function ownerOf(Request $request): User
     {
         abort_unless($this->kit->exists(), 404);
-        abort_unless((bool) $request->user()?->hasRole('owner'), 403);
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->hasRole('owner'), 403);
+
+        return $user;
     }
 }

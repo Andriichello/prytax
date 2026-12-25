@@ -2,7 +2,6 @@
 
 use Core\Http\Controllers\Auth\AuthController;
 use Core\Http\Controllers\NotificationController;
-use Core\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 use PryTax\DataLifecycle\Backup\Http\Controllers\BackupController;
 use PryTax\DataLifecycle\Backup\Http\Controllers\BackupPolicyController;
@@ -43,6 +42,7 @@ use PryTax\Http\Controllers\TaxPaymentController;
 use PryTax\Http\Controllers\TaxPaymentRequisiteController;
 use PryTax\Http\Controllers\TaxPeriodController;
 use PryTax\Http\Controllers\TaxReportController;
+use PryTax\Http\Controllers\UserController;
 use PryTax\Http\Controllers\UserThemeController;
 
 /**
@@ -82,7 +82,8 @@ Route::middleware('auth:sanctum')->group(fn () => UserThemeController::routes())
 // A new organization from the sign-in page, when `prytax.registration` allows it
 RegistrationController::routes();
 
-// One person's installation: signing in with the password alone, and a new password from its recovery code
+// One person's installation: signing in with the password alone, a new password from its recovery code, and its owner's
+// e-mail and invitations
 SingleOrganizationController::routes();
 
 // Where the SPA runs: the desktop app's window, or a browser

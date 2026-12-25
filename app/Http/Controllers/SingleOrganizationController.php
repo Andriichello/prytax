@@ -13,6 +13,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\TransientToken;
@@ -23,8 +25,10 @@ use PryTax\Services\Setup\SingleOrganization;
  *
  * Signing into one person's installation (builds.md §1.4), under api-core's sign-in limit: with the password alone,
  * while it has one user (`POST single/login`; the account's suspension and the failed attempts as api-core's login
- * tells them), and setting a new password with the recovery code or the installation's key, which signs in at once
- * (`POST single/password`). Elsewhere, or with more users, they don't exist (404).
+ * tells them; a 404 with more users), and setting a new password with the recovery code or the installation's key, which
+ * signs in at once (`POST single/password`), however many users there are. Signed in, an owner sets the e-mail they sign
+ * in with (`PATCH single/email`), and, where no e-mail is delivered, gets the link of an invitation to hand it over
+ * (`GET single/invitations/{id}`). Elsewhere they don't exist (404).
  *
  * @author Andrii Prykhodko <andriichello@gmail.com>
  * @package PryTax\Http\Controllers
@@ -48,6 +52,11 @@ class SingleOrganizationController extends Controller
         Route::middleware('throttle:' . AuthController::RATE_LIMITER)->prefix('single')->name('single.')->group(function () {
             Route::post('login', [static::class, 'login'])->name('login');
             Route::post('password', [static::class, 'password'])->name('password');
+        });
+
+        Route::middleware(['auth:sanctum', 'password.updated'])->prefix('single')->name('single.')->group(function () {
+            Route::patch('email', [static::class, 'email'])->name('email');
+            Route::get('invitations/{id}', [static::class, 'invitation'])->name('invitation');
         });
     }
 
@@ -83,7 +92,7 @@ class SingleOrganizationController extends Controller
      */
     public function password(Request $request): ApiResponse
     {
-        abort_if($this->single->account() === null, 404);
+        abort_unless($this->single->isOn(), 404);
         $request->validate([
             'secret' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string', 'confirmed', Password::defaults()],
@@ -92,6 +101,63 @@ class SingleOrganizationController extends Controller
         $user = $this->single->resetPassword($request->string('secret')->value(), $request->string('password')->value());
 
         return $this->signedIn($request, $user);
+    }
+
+    /**
+     * Set the e-mail, which the signed-in owner signs in with. No other account has it, deleted ones included, as
+     * accounts with one e-mail are one person's.
+     *
+     * @param Request $request
+     *
+     * @return ApiResponse
+     */
+    public function email(Request $request): ApiResponse
+    {
+        $owner = $this->ownerOf($request);
+        $request->merge(['email' => Str::lower(trim((string) $request->string('email')))]);
+        $request->validate(['email' => [
+            'required', 'string', 'email', 'max:255', 'doesnt_end_with:@' . SingleOrganization::DOMAIN,
+            Rule::unique('users', 'email')->ignore($owner->id),
+        ]]);
+
+        return ApiResponse::ok(['data' => new MeResource($this->single->changeEmail($owner, $request->string('email')->value()))]);
+    }
+
+    /**
+     * Get the link of an invitation, which isn't accepted yet, for an owner to hand it over, as no e-mail brings it.
+     *
+     * @param Request $request
+     * @param int $id
+     *
+     * @return ApiResponse
+     */
+    public function invitation(Request $request, int $id): ApiResponse
+    {
+        $owner = $this->ownerOf($request);
+        abort_unless($this->single->handsInvitationsOver(), 404);
+
+        $invited = User::query()->withoutGlobalScopes()->whereNull('deleted_at')
+            ->where('organization_id', $owner->organization_id)->findOrFail($id);
+        abort_if($invited->hasVerifiedEmail(), 409, __('The invitation has been accepted already.'));
+        $this->single->ensureMayInvite($owner);
+
+        return ApiResponse::ok(['data' => ['url' => $this->single->invitationLink($invited)]]);
+    }
+
+    /**
+     * Get the signed-in owner of one person's installation.
+     *
+     * @param Request $request
+     *
+     * @return User
+     */
+    protected function ownerOf(Request $request): User
+    {
+        abort_unless($this->single->isOn(), 404);
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->hasRole('owner'), 403);
+
+        return $user;
     }
 
     /**

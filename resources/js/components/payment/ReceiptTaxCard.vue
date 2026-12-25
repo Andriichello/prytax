@@ -1,23 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
-import type { Payment, TaxType } from '@/api/types';
+import type { Payment } from '@/api/types';
 import ReceiptHeader from '@/components/payment/ReceiptHeader.vue';
 import TaxPaymentBadge from '@/components/taxes/TaxPaymentBadge.vue';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
 import { formatAmount, formatCompact } from '@/utils/money';
 import { TAX_TYPES } from '@/utils/statuses';
-import { receiptTaxPayment } from '@/utils/taxes';
+import { RECEIPT_TAXES, receiptTaxLines, receiptTaxRoute } from '@/utils/taxes';
 
 /**
  * A receipt card (design.md §16.4): the head, which links to the receipt, then its ЄП and ВЗ, each with its amount and
  * its payment's status, opening that payment (the recorded one, or a new one, for a user who can record it): ЄП and
- * ВЗ are paid one by one from their rows. Облік's switches hide the taxes (`taxes`) and add the fees and what is left
+ * ВЗ are paid one by one from their rows. A tax of a receipt, corrected after it was paid, has a row for the top-up
+ * too. Облік's switches hide the taxes (`taxes`) and add the fees and what is left
  * net (`fees`: «Ком.», «Чисто»). Inside a month card it is `flat`, without its own border.
  */
-type ReceiptTax = Extract<TaxType, 'single_tax' | 'military_levy'>;
-
 const { payment, flat = false, taxes: showTaxes = true, fees = null } = defineProps<{
     payment: Payment;
     flat?: boolean;
@@ -28,20 +27,8 @@ const { payment, flat = false, taxes: showTaxes = true, fees = null } = definePr
 
 const { can } = useSession();
 
-const canPay = computed(() => can('create', 'tax-payments'));
-
-const taxes = computed(() => (['single_tax', 'military_levy'] as ReceiptTax[]).map((type) => {
-    const taxPayment = receiptTaxPayment(payment.taxPayments, type);
-
-    return {
-        type,
-        amount: taxPayment?.amount ?? (type === 'single_tax' ? payment.single_tax_uah : payment.military_levy_uah),
-        taxPayment,
-        to: taxPayment
-            ? { name: 'tax-payment', params: { id: taxPayment.id } }
-            : canPay.value ? { name: 'tax-payment-new', query: { payment: payment.id, tax: type } } : null,
-    };
-}));
+const taxes = computed(() => RECEIPT_TAXES.flatMap((type) => receiptTaxLines(payment, type))
+    .map((line) => ({ ...line, to: receiptTaxRoute(line, payment.id, can('create', 'tax-payments')) })));
 </script>
 
 <template>
@@ -51,13 +38,14 @@ const taxes = computed(() => (['single_tax', 'military_levy'] as ReceiptTax[]).m
             <component
                 :is="tax.to ? RouterLink : 'div'"
                 v-for="tax in showTaxes ? taxes : []"
-                :key="tax.type"
+                :key="`${tax.type}-${tax.taxPayment?.id ?? 'new'}`"
                 :to="tax.to ?? undefined"
                 class="flex items-center gap-2 py-2.5 text-ink no-underline hover:text-ink"
             >
                 <span class="min-w-11 shrink-0 text-14 font-semibold whitespace-nowrap">{{ TAX_TYPES[tax.type] }}</span>
-                <span class="num flex-1 text-15 font-semibold" :class="tax.taxPayment?.status === 'failed' ? 'text-ink-3 line-through' : ''">
-                    {{ formatAmount(tax.amount) }}
+                <span class="flex flex-1 items-baseline gap-2">
+                    <span class="num text-15 font-semibold">{{ formatAmount(tax.amount) }}</span>
+                    <span v-if="tax.topUp" class="text-12 text-warning-text">{{ t('accounting.taxes.topUp') }}</span>
                 </span>
                 <TaxPaymentBadge :status="tax.taxPayment?.status ?? null" :paid-at="tax.taxPayment?.paid_at" short />
             </component>

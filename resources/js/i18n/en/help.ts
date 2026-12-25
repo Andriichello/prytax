@@ -131,7 +131,7 @@ export default {
         lead: 'One ledger of ЄП, ВЗ and ЄСВ for the chosen period: what was accrued, sent and paid. ЄП and ВЗ are accrued on each receipt, ЄСВ for every month, even without income.',
         payIncome: {
             title: 'Pay ЄП or ВЗ',
-            text: 'Open the tax’s row on «Taxes», or in the receipt under «Paying taxes». The amount is already counted from the receipt. Copy the payment details and the purpose into your bank, then enter the date, the status and the account, and press «Save payment».',
+            text: 'Open the tax’s row on «Taxes», or in the receipt under «Paying taxes». The amount is already counted from the receipt. Copy the payment details and the purpose into your bank, then enter the date, the status and the account, and press «Save payment». If the receipt was corrected after the payment, a “top-up” row for the difference shows beside it.',
         },
         payEsv: {
             title: 'Pay ЄСВ',

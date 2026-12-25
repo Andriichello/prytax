@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router';
-import type { Payment, TaxType } from '@/api/types';
+import type { Payment, ReceiptTaxType } from '@/api/types';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
 import TaxPaymentBadge from '@/components/taxes/TaxPaymentBadge.vue';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
 import { formatDayMonthWords } from '@/utils/dates';
 import { formatAmount, formatCompact, formatMoney, multiplyDecimals } from '@/utils/money';
-import { receiptTaxPayment } from '@/utils/taxes';
+import { RECEIPT_TAXES, receiptTaxLines, receiptTaxRoute } from '@/utils/taxes';
 
 /**
  * Receipts as desktop Облік lists them (D-Accounting, design.md §17.4): an optional dark header (a month or an
  * invoice, its count and its total), then a table, whose columns keep their widths (owner #70–#72): Інвойс (the
  * number and the client) · Дата · Сума (on a green pill) · Курс НБУ · Дохід ₴ · ЄП 5 % · ВЗ 1 %. ЄП and ВЗ show the
  * amount with the status badge under it, so a long badge never meets Дохід; each opens its payment, with a hover of
- * its own. With `fees`, a second line of the receipt's row, under a dashed line, in the same grid: the net income
+ * its own (and a top-up, once the receipt was corrected after it was paid, stands under it the same way). With `fees`, a second line of the receipt's row, under a dashed line, in the same grid: the net income
  * under the amount (in its currency) and under Дохід (in hryvnias, at the receipt's NBU rate, at which its taxes count
  * too; once for a hryvnia receipt), and the fees under ЄП. The row with its line is one block, which a solid divider
  * parts from the next, with one hover, and opens the receipt wherever it is clicked. The columns follow the table's
@@ -33,9 +33,6 @@ const { receipts, title = undefined, count = undefined, total = undefined, taxes
 
 const { can } = useSession();
 
-type ReceiptTax = Extract<TaxType, 'single_tax' | 'military_levy'>;
-
-const TAXES: ReceiptTax[] = ['single_tax', 'military_levy'];
 const columns = 'grid-cols-[minmax(0,1fr)_116px_88px_88px] gap-3 @min-[560px]:grid-cols-[minmax(0,1fr)_132px_116px_116px] @min-[560px]:gap-4 @min-[920px]:grid-cols-[minmax(0,1fr)_72px_124px_72px_124px_116px_116px]';
 
 /** A receipt's net income in hryvnias: its own for a hryvnia receipt, else at its NBU rate; null when unknown. */
@@ -51,17 +48,9 @@ function netUah(receipt: Payment, net: string | null | undefined): string | null
     return receipt.nbu_rate ? multiplyDecimals(net, receipt.nbu_rate) : null;
 }
 
-function tax(receipt: Payment, type: ReceiptTax) {
-    const taxPayment = receiptTaxPayment(receipt.taxPayments, type);
-
-    return {
-        amount: taxPayment?.amount ?? (type === 'single_tax' ? receipt.single_tax_uah : receipt.military_levy_uah),
-        taxPayment,
-        to: taxPayment
-            ? { name: 'tax-payment', params: { id: taxPayment.id } }
-            : can('create', 'tax-payments') ? { name: 'tax-payment-new', query: { payment: receipt.id, tax: type } } : null,
-    };
-}
+/** The lines of a receipt's tax, each with where it leads. */
+const linesOf = (receipt: Payment, type: ReceiptTaxType) => receiptTaxLines(receipt, type)
+    .map((line) => ({ ...line, to: receiptTaxRoute(line, receipt.id, can('create', 'tax-payments')) }));
 </script>
 
 <template>
@@ -109,19 +98,20 @@ function tax(receipt: Payment, type: ReceiptTax) {
                 <span class="num hidden text-right text-12 text-ink-3 @min-[920px]:block">{{ receipt.currency !== 'UAH' ? `${formatAmount(receipt.nbu_rate)} ₴` : '—' }}</span>
                 <span class="num hidden text-right text-15 font-bold @min-[920px]:block">{{ formatMoney(receipt.uah_amount, 'UAH') }}</span>
                 <template v-if="showTaxes">
-                    <component
-                        :is="tax(receipt, type).to ? RouterLink : 'span'"
-                        v-for="type in TAXES"
-                        :key="type"
-                        :to="tax(receipt, type).to ?? undefined"
-                        class="relative z-[1] -mx-2 -my-1.5 flex flex-col items-end gap-1 rounded-lg px-2 py-1.5 text-ink no-underline hover:text-ink"
-                        :class="tax(receipt, type).to ? 'hover:bg-sunk' : ''"
-                    >
-                        <span class="num text-14 font-semibold" :class="tax(receipt, type).taxPayment?.status === 'failed' ? 'text-ink-3 line-through' : ''">
-                            {{ formatAmount(tax(receipt, type).amount) }}
-                        </span>
-                        <TaxPaymentBadge :status="tax(receipt, type).taxPayment?.status ?? null" :paid-at="tax(receipt, type).taxPayment?.paid_at" short />
-                    </component>
+                    <span v-for="type in RECEIPT_TAXES" :key="type" class="-mx-2 -my-1.5 flex flex-col">
+                        <component
+                            :is="line.to ? RouterLink : 'span'"
+                            v-for="line in linesOf(receipt, type)"
+                            :key="line.taxPayment?.id ?? 'new'"
+                            :to="line.to ?? undefined"
+                            class="relative z-[1] flex flex-col items-end gap-1 rounded-lg px-2 py-1.5 text-ink no-underline hover:text-ink"
+                            :class="line.to ? 'hover:bg-sunk' : ''"
+                        >
+                            <span v-if="line.topUp" class="text-11 text-warning-text">{{ t('accounting.taxes.topUp') }}</span>
+                            <span class="num text-14 font-semibold">{{ formatAmount(line.amount) }}</span>
+                            <TaxPaymentBadge :status="line.taxPayment?.status ?? null" :paid-at="line.taxPayment?.paid_at" short />
+                        </component>
+                    </span>
                 </template>
                 <template v-else><span /><span /></template>
             </div>

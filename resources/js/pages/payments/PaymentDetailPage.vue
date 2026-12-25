@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError, api } from '@/api/client';
-import type { ApiResponse, Payment, PaymentFlow, TaxType } from '@/api/types';
+import type { ApiResponse, Payment, PaymentFlow } from '@/api/types';
 import TextAreaField from '@/components/form/TextAreaField.vue';
 import VirtualMarker from '@/components/invoice/VirtualMarker.vue';
 import SubScreen from '@/components/layout/SubScreen.vue';
@@ -24,7 +24,7 @@ import { formatDate, monthNameInText, quarterLabel } from '@/utils/dates';
 import { errorMessage } from '@/utils/errors';
 import { compareAmounts, formatAmount, formatMoney, subtractAmounts } from '@/utils/money';
 import { TAX_TYPES, unpaidStatusOf } from '@/utils/statuses';
-import { receiptTaxPayment } from '@/utils/taxes';
+import { RECEIPT_TAXES, receiptTaxLines, receiptTaxRoute, type ReceiptTaxLine } from '@/utils/taxes';
 
 /**
  * Надходження (M-PaymentDetail): the amount in its currency with hryvnias below, the invoice (or the «Без інвойсу»
@@ -67,19 +67,18 @@ const ratePercent = (rate: string | undefined): string => (rate ? `${Number((Num
 
 const onPlatform = computed(() => flow.value?.holdings.find((holding) => holding.kind !== 'fop_bank' && compareAmounts(holding.amount, '0') > 0) ?? null);
 const landed = computed(() => flow.value?.landed_on_fop_bank.filter((holding) => compareAmounts(holding.amount, '0') > 0) ?? []);
-/** ЄП and ВЗ of the receipt: what it accrued, its payment (one per tax), and where a row leads. */
-const taxes = computed(() => (['single_tax', 'military_levy'] as const).map((type: Extract<TaxType, 'single_tax' | 'military_levy'>) => {
-    const taxPayment = receiptTaxPayment(payment.value?.taxPayments, type);
+/** «доплата», or «переплата 50.00», when the receipt was corrected after its tax was paid. */
+function taxNote(line: ReceiptTaxLine): string | null {
+    if (line.topUp) {
+        return t('accounting.taxes.topUp');
+    }
 
-    return {
-        type,
-        amount: (type === 'single_tax' ? payment.value?.single_tax_uah : payment.value?.military_levy_uah) ?? '0.00',
-        taxPayment,
-        to: taxPayment
-            ? { name: 'tax-payment', params: { id: taxPayment.id } }
-            : can('create', 'tax-payments') ? { name: 'tax-payment-new', query: { payment: id.value, tax: type } } : null,
-    };
-}));
+    return line.surplus === null ? null : t('accounting.taxes.overpaid', { amount: formatAmount(line.surplus) });
+}
+
+/** ЄП and ВЗ of the receipt: their payments, what is left to pay, and where a row leads. */
+const taxes = computed(() => (payment.value ? RECEIPT_TAXES.flatMap((type) => receiptTaxLines(payment.value!, type)) : [])
+    .map((line) => ({ ...line, note: taxNote(line), to: receiptTaxRoute(line, id.value, can('create', 'tax-payments')) })));
 
 /**
  * The status, to which deleting the receipt returns its paid invoice, as the receipts left no longer cover it (a
@@ -322,10 +321,11 @@ async function removeRefund(): Promise<void> {
                     <div class="flex flex-col divide-y divide-divider rounded-card border border-line bg-surface px-4">
                         <ReceiptTaxRow
                             v-for="tax in taxes"
-                            :key="tax.type"
+                            :key="`${tax.type}-${tax.taxPayment?.id ?? 'new'}`"
                             :label="TAX_TYPES[tax.type]"
                             :amount="tax.amount"
                             :tax-payment="tax.taxPayment"
+                            :note="tax.note"
                             :to="tax.to"
                         />
                     </div>

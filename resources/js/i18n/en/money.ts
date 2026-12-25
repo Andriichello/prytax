@@ -85,6 +85,8 @@ export default {
         invoicePaidFull: 'The invoice will be paid in full',
         markPaidOn: 'Mark it paid as of {date}',
         amountTooHigh: 'The amount exceeds what is left of the invoice. Check the amount, or record the difference as a receipt without an invoice.',
+        taxWillBeToppedUp: '{tax}: {recorded} ₴ is recorded, and it becomes {accrued} ₴. The recorded payment stays as it is, and a top-up of {difference} ₴ will show in «Taxes».',
+        taxWillBeOverpaid: '{tax}: {recorded} ₴ is recorded, and it becomes {accrued} ₴. The recorded payment stays as it is, and «Taxes» will show {difference} ₴ as overpaid.',
         invoiceWillReopen:
             'Invoice {number} will no longer be covered in full, so once saved it will return to “{status}”.',
         saveReceipt: 'Save receipt',

@@ -139,9 +139,7 @@ function chooseYear(event: Event): void {
             <template v-if="tab === 'income' && income">
                 <IncomeLimitBand
                     :ytd="income.ytd"
-                    :percent="income.limit.percent"
-                    :cap="income.limit.cap"
-                    :left="income.limit.left"
+                    :limit="income.limit"
                     :group="profile?.tax_group ?? 3"
                 />
                 <div v-if="income.has_receipts || isDesktop" class="flex items-center justify-between gap-3">
@@ -177,7 +175,10 @@ function chooseYear(event: Event): void {
                         <TaxCumulativeCard v-for="period in taxes.cumulative" :key="period.to_quarter" :period="period" :year="year" />
                     </div>
                     <p class="m-0 px-0.5 text-13 leading-[1.45] text-ink-3">
-                        <Translated :text="t('accounting.books.taxesNote', { esv: formatAmount(taxes.esv_monthly ?? '0') })">
+                        {{ t('accounting.books.taxesNote') }}
+                        <template v-if="taxes.esv_monthly !== null">{{ t('accounting.books.esvNote', { esv: formatAmount(taxes.esv_monthly) }) }}</template>
+                        {{ ' ' }}
+                        <Translated :text="t('accounting.books.sentNote')">
                             <template #plus><span class="text-warning">{{ t('accounting.books.plusAmount') }}</span></template>
                         </Translated>
                     </p>

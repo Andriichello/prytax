@@ -7,16 +7,17 @@ import TaxPaymentBadge from '@/components/taxes/TaxPaymentBadge.vue';
 import { useBreakpoint } from '@/composables/useBreakpoint';
 import { t } from '@/i18n';
 import { formatDate, formatDayMonthWords, monthNameInText, quarterLabel } from '@/utils/dates';
-import { formatAmount } from '@/utils/money';
+import { compareAmounts, formatAmount } from '@/utils/money';
 import { TAX_TYPES } from '@/utils/statuses';
 
 /**
  * A row of Податки's ledger (design.md §16.5): the tax (a 44 px label), the amount (struck through when it failed)
  * and the status, with its date when sent or paid («сплачено 12.10»); then what it is for (the receipt's invoice and
- * client, or ЄСВ's month); then, owed, when the money came and the deadline, or, paid, the account. It opens the payment: a payment's own form, or, owed, a
+ * client, ЄСВ's month, or the quarter, whose income is above the cap); then, owed, when the money came and the deadline, or, paid, the account. It opens the payment: a payment's own form, or, owed, a
  * new one for the receipt's tax or for ЄСВ's month, for a user who can record it (`canPay`). On desktop (D-Taxes,
  * §17.4) it is a row: tax · the amount with the status under it (as Облік's ЄП and ВЗ) · what it is for · when, or,
- * under 960 px of the month's width (a container query), with «when» under «what it is for».
+ * under 960 px of the month's width (a container query), with «when» under «what it is for». A note tells a top-up
+ * («доплата») and what is paid beyond the accrued amount («переплата 50.00», «понад мінімум 597.66» for ЄСВ).
  */
 const { item, canPay } = defineProps<{
     item: TaxLedgerItem;
@@ -31,16 +32,39 @@ const to = computed<RouteLocationRaw | null>(() => {
             return item.period_month ? { name: 'esv-payment', params: { id: item.tax_payment_id } } : null;
         }
 
-        return item.receipt ? { name: 'tax-payment', params: { id: item.tax_payment_id } } : null;
+        return item.receipt || item.over_cap ? { name: 'tax-payment', params: { id: item.tax_payment_id } } : null;
     }
 
     if (!canPay) {
         return null;
     }
 
+    if (item.over_cap) {
+        return { name: 'tax-payment-new', query: { year: item.quarter.year, quarter: item.quarter.quarter } };
+    }
+
     return esv
         ? { name: 'esv-payment-new', query: { year: item.quarter.year, month: item.period_month ?? undefined } }
         : { name: 'tax-payment-new', query: { payment: item.receipt?.id, tax: item.tax_type } };
+});
+
+/** What an item without a receipt is for: ЄСВ's month, or the quarter with income above the cap. */
+const periodLine = computed(() => (item.over_cap
+    ? t('accounting.taxes.overCap', { quarter: quarterLabel(item.quarter.quarter), year: item.quarter.year })
+    : t('accounting.taxes.forMonth', { month: item.period_month ? monthNameInText(item.period_month) : quarterLabel(item.quarter.quarter) })));
+
+const noteLine = computed(() => {
+    if (item.top_up) {
+        return t('accounting.taxes.topUp');
+    }
+
+    if (item.status === 'failed' || compareAmounts(item.surplus, '0') <= 0) {
+        return null;
+    }
+
+    return item.tax_type === 'social_contribution'
+        ? t('accounting.taxes.aboveMinimum', { amount: formatAmount(item.surplus) })
+        : t('accounting.taxes.overpaid', { amount: formatAmount(item.surplus) });
 });
 
 /** «ПриватБанк ФОП · UAH», from a currency account «Monobank ФОП · USD → UAH»; the date is in the status. */
@@ -77,9 +101,7 @@ const { isDesktop } = useBreakpoint();
         </span>
         <span class="flex min-w-0 flex-col gap-0.5">
             <span class="flex min-w-0 items-center gap-1.5 text-13 text-ink-2">
-                <template v-if="item.tax_type === 'social_contribution' || !item.receipt">
-                    {{ t('accounting.taxes.forMonth', { month: item.period_month ? monthNameInText(item.period_month) : quarterLabel(item.quarter.quarter) }) }}
-                </template>
+                <template v-if="item.tax_type === 'social_contribution' || !item.receipt">{{ periodLine }}</template>
                 <template v-else>
                     <VirtualMarker v-if="item.receipt.invoice_source === 'virtual'" size="sm" />
                     <span v-else-if="item.receipt.invoice_number" class="num text-ink">{{ item.receipt.invoice_number }}</span>
@@ -89,6 +111,7 @@ const { isDesktop } = useBreakpoint();
                 </template>
             </span>
             <span class="truncate text-12 text-ink-3 @min-[960px]:hidden">{{ whenLine }}</span>
+            <span v-if="noteLine" class="text-12 text-warning-text">{{ noteLine }}</span>
         </span>
         <span class="hidden truncate text-12 text-ink-3 @min-[960px]:block">{{ whenLine }}</span>
     </component>
@@ -101,17 +124,15 @@ const { isDesktop } = useBreakpoint();
         <span class="flex gap-2.5">
             <span class="w-11 shrink-0" />
             <span class="flex min-w-0 flex-col gap-0.5">
-                <span v-if="item.tax_type === 'social_contribution'" class="text-13 text-ink-2">
-                    {{ t('accounting.taxes.forMonth', { month: item.period_month ? monthNameInText(item.period_month) : quarterLabel(item.quarter.quarter) }) }}
-                </span>
-                <span v-else-if="item.receipt" class="flex min-w-0 items-center gap-1.5 text-13 text-ink-2">
+                <span v-if="item.tax_type !== 'social_contribution' && item.receipt" class="flex min-w-0 items-center gap-1.5 text-13 text-ink-2">
                     <VirtualMarker v-if="item.receipt.invoice_source === 'virtual'" size="sm" />
                     <span v-else-if="item.receipt.invoice_number" class="num text-ink">{{ item.receipt.invoice_number }}</span>
                     <span class="truncate">
                         <template v-if="item.receipt.invoice_number || item.receipt.invoice_source === 'virtual'">· </template>{{ item.receipt.client_name ?? item.receipt.description }}
                     </span>
                 </span>
-                <span v-else class="text-13 text-ink-2">{{ t('accounting.taxes.forMonth', { month: quarterLabel(item.quarter.quarter) }) }}</span>
+                <span v-else class="text-13 text-ink-2">{{ periodLine }}</span>
+                <span v-if="noteLine" class="text-12 text-warning-text">{{ noteLine }}</span>
                 <span v-if="item.kind === 'payment'" v-show="paidLine" class="truncate text-12 text-ink-3">{{ paidLine }}</span>
                 <span v-else-if="item.receipt" class="text-12 text-ink-3">
                     {{ t('accounting.taxes.receivedOn', { date: formatDayMonthWords(item.receipt.received_at) }) }} · {{ dueLine }}

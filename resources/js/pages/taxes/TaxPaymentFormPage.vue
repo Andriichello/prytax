@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, newIdempotencyKey } from '@/api/client';
-import type { Account, ApiResponse, Payment, TaxPayment, TaxType } from '@/api/types';
+import type { Account, ApiResponse, Payment, ReceiptTaxType, TaxLedger, TaxPayment } from '@/api/types';
 import SubScreen from '@/components/layout/SubScreen.vue';
 import ReceiptHeader from '@/components/payment/ReceiptHeader.vue';
 import TaxPaymentFields, { type TaxPaymentDraft } from '@/components/taxes/TaxPaymentFields.vue';
@@ -14,20 +14,21 @@ import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { useSession } from '@/composables/useSession';
 import { t } from '@/i18n';
-import { today } from '@/utils/dates';
+import { quarterLabel, today } from '@/utils/dates';
 import { errorMessage, fieldError } from '@/utils/errors';
-import { formatAmount, parseAmount } from '@/utils/money';
+import { compareAmounts, formatAmount, parseAmount, subtractAmounts, sumAmounts } from '@/utils/money';
 import { TAX_TYPES } from '@/utils/statuses';
-import { receiptTaxPayment } from '@/utils/taxes';
+import { RECEIPT_TAXES, receiptTaxAccrued, receiptTaxLeft, receiptTaxPayments } from '@/utils/taxes';
 
 /**
  * Сплата ЄП / ВЗ (M-TaxPaymentNew, design.md §8.4, §16.5): a tax of one receipt. The receipt's head, read-only; the
- * tax, ЄП | ВЗ, whose switch opens the receipt's payment of the other tax; the amount, which the receipt accrued and
- * which can't be changed; then the date, the status, the account, the requisites and the payment order's number. A
- * receipt pays each tax once, so a new payment of a tax, which the receipt has paid already, opens that payment.
+ * tax, ЄП | ВЗ, whose switch opens the receipt's payment of the other tax; the amount, which can't be changed: what is
+ * left of the receipt's tax, or, for a recorded payment, its own amount, with a line telling when it no longer matches
+ * the receipt; then the date, the status, the account, the requisites and the payment order's number. A receipt pays
+ * each tax once, so a new payment of a tax, of which nothing is left, opens the payment it has.
+ *
+ * With `?year=&quarter=` instead of a receipt, it pays the quarter's ЄП above the income cap, which no receipt has.
  */
-type ReceiptTax = Extract<TaxType, 'single_tax' | 'military_levy'>;
-const TAXES: ReceiptTax[] = ['single_tax', 'military_levy'];
 
 const route = useRoute();
 const router = useRouter();
@@ -40,7 +41,9 @@ const routeKey = computed(() => route.fullPath);
 const existing = ref<TaxPayment | null>(null);
 const payment = ref<Payment | null>(null);
 const accounts = ref<Account[]>([]);
-const taxType = ref<ReceiptTax>('single_tax');
+const taxType = ref<ReceiptTaxType>('single_tax');
+/** The quarter, whose ЄП above the income cap is paid, with what is left of it; null for a receipt's tax. */
+const overCap = ref<{ year: number; quarter: number; left: string | null } | null>(null);
 
 const form = ref<TaxPaymentDraft>({ paid_at: today(), status: 'paid', paid_from_account_id: null, original_amount: '', reference: '' });
 
@@ -48,23 +51,26 @@ const { error: loadError, loading, reload } = useLoader(async (signal) => {
     const record = taxPaymentId.value === null
         ? null
         : (await api.get<ApiResponse<TaxPayment>>(path(`tax-payments/${taxPaymentId.value}`), undefined, signal)).data;
-    const [receipt, accountList] = await Promise.all([
-        api.get<ApiResponse<Payment>>(path(`payments/${record?.payment_id ?? Number(route.query.payment)}`), {
-            include: ['invoice.client', 'taxPayments', 'taxRule'],
-        }, signal),
+    const receiptId = record ? record.payment_id : Number(route.query.payment) || null;
+    const [receipt, quarter, accountList] = await Promise.all([
+        receiptId === null
+            ? null
+            : api.get<ApiResponse<Payment>>(path(`payments/${receiptId}`), { include: ['invoice.client', 'taxPayments', 'taxRule'] }, signal),
+        receiptId === null ? loadOverCap(record, signal) : null,
         api.all<Account>(path('accounts'), {}, signal),
     ]);
     const wanted = record?.tax_type ?? route.query.tax;
 
     existing.value = record;
-    payment.value = receipt.data;
+    payment.value = receipt?.data ?? null;
+    overCap.value = quarter;
     accounts.value = accountList;
-    taxType.value = TAXES.includes(wanted as ReceiptTax) ? wanted as ReceiptTax : 'single_tax';
+    taxType.value = receipt && RECEIPT_TAXES.includes(wanted as ReceiptTaxType) ? wanted as ReceiptTaxType : 'single_tax';
 
-    const paid = record === null ? receiptTaxPayment(receipt.data.taxPayments, taxType.value) : null;
+    const paid = record === null && receipt ? receiptTaxPayments(receipt.data.taxPayments, taxType.value) : [];
 
-    if (paid) {
-        await router.replace({ name: 'tax-payment', params: { id: paid.id } });
+    if (receipt && paid.length > 0 && compareAmounts(receiptTaxLeft(receipt.data, taxType.value), '0') <= 0) {
+        await router.replace({ name: 'tax-payment', params: { id: paid[0].id } });
 
         return true;
     }
@@ -82,23 +88,59 @@ const { error: loadError, loading, reload } = useLoader(async (signal) => {
     return true;
 }, [profileId, routeKey]);
 
-const taxOptions = computed(() => TAXES.map((value) => ({ value, label: TAX_TYPES[value] })));
+/** The quarter of the payment or of the URL, with what the ledger says is left of its ЄП above the income cap. */
+async function loadOverCap(record: TaxPayment | null, signal: AbortSignal): Promise<{ year: number; quarter: number; left: string | null }> {
+    const year = record?.period_year ?? Number(route.query.year);
+    const quarter = record?.period_quarter ?? Number(route.query.quarter);
+
+    if (record) {
+        return { year, quarter, left: null };
+    }
+
+    const { data } = await api.get<ApiResponse<TaxLedger>>(path(`taxes/${year}/ledger`), { quarter: [quarter], tax_type: ['single_tax'], status: ['unpaid'] }, signal);
+
+    return { year, quarter, left: data.months.flatMap((month) => month.items).find((item) => item.over_cap)?.amount ?? null };
+}
+
+const taxOptions = computed(() => RECEIPT_TAXES.map((value) => ({ value, label: TAX_TYPES[value] })));
 
 /** Open the receipt's payment of the other tax: the one recorded, or a new one. */
-function switchTax(next: ReceiptTax): void {
+function switchTax(next: ReceiptTaxType): void {
     if (!payment.value || next === taxType.value) {
         return;
     }
 
-    const other = receiptTaxPayment(payment.value.taxPayments, next);
+    const other = compareAmounts(receiptTaxLeft(payment.value, next), '0') <= 0 ? receiptTaxPayments(payment.value.taxPayments, next)[0] : undefined;
 
     void router.replace(other
         ? { name: 'tax-payment', params: { id: other.id } }
         : { name: 'tax-payment-new', query: { payment: payment.value.id, tax: next } });
 }
 
+/** A recorded payment's own amount, or what is left to pay: of the receipt's tax, or of the quarter above the cap. */
+const amount = computed(() => {
+    if (existing.value) {
+        return existing.value.amount;
+    }
+
+    return payment.value ? receiptTaxLeft(payment.value, taxType.value) : overCap.value?.left ?? null;
+});
 /** What the receipt accrued of the tax, at the rate of its tax rules. */
-const amount = computed(() => (payment.value ? (taxType.value === 'single_tax' ? payment.value.single_tax_uah : payment.value.military_levy_uah) : null));
+const accrued = computed(() => (payment.value ? receiptTaxAccrued(payment.value, taxType.value) : null));
+const recorded = computed(() => sumAmounts(...receiptTaxPayments(payment.value?.taxPayments, taxType.value).map((item) => item.amount)));
+
+/** What a new payment tops up, or how the recorded ones differ from the receipt, which was corrected since. */
+const difference = computed(() => {
+    if (!accrued.value || compareAmounts(recorded.value, '0') === 0 || compareAmounts(recorded.value, accrued.value) === 0 || existing.value?.status === 'failed') {
+        return null;
+    }
+
+    const figures = { accrued: formatAmount(accrued.value), recorded: formatAmount(recorded.value) };
+
+    return existing.value
+        ? t('accounting.taxPayment.accruedNow', { ...figures, difference: formatAmount(subtractAmounts(accrued.value, recorded.value)) })
+        : t('accounting.taxPayment.topUpOf', figures);
+});
 const ratePercent = computed(() => {
     const rate = taxType.value === 'single_tax' ? payment.value?.taxRule?.single_tax_rate : payment.value?.taxRule?.military_levy_rate;
 
@@ -107,8 +149,8 @@ const ratePercent = computed(() => {
 
 const requisiteQuery = computed(() => ({
     tax_type: taxType.value,
-    period_year: payment.value?.period_year ?? Number(today().slice(0, 4)),
-    period_quarter: payment.value?.period_quarter,
+    period_year: payment.value?.period_year ?? overCap.value?.year ?? Number(today().slice(0, 4)),
+    period_quarter: payment.value?.period_quarter ?? overCap.value?.quarter,
     date: form.value.paid_at || undefined,
 }));
 
@@ -138,7 +180,7 @@ async function save(): Promise<void> {
 
     const body = {
         tax_type: taxType.value,
-        payment_id: payment.value?.id,
+        ...(payment.value ? { payment_id: payment.value.id } : { period_year: overCap.value?.year, period_quarter: overCap.value?.quarter }),
         status: form.value.status,
         paid_at: form.value.paid_at || null,
         paid_from_account_id: form.value.paid_from_account_id,
@@ -192,14 +234,21 @@ async function remove(): Promise<void> {
 
 <template>
     <SubScreen :title="t('accounting.taxPayment.title')" :back="{ name: 'taxes' }">
-        <LoadState :loading="loading && !payment" :error="loadError" @retry="reload">
-            <template v-if="payment">
-                <div class="flex flex-col gap-1.5">
+        <LoadState :loading="loading && !payment && !overCap" :error="loadError" @retry="reload">
+            <template v-if="payment || overCap">
+                <div v-if="overCap" class="flex flex-col gap-1.5 rounded-card border border-line bg-surface px-4 py-3.5">
+                    <span class="flex items-baseline justify-between gap-3">
+                        <span class="text-16 font-semibold">{{ t('accounting.taxPayment.overCapTitle') }}</span>
+                        <span class="text-14 text-ink-2">{{ quarterLabel(overCap.quarter) }} {{ overCap.year }}</span>
+                    </span>
+                    <span class="text-13 leading-[1.45] text-ink-3">{{ t('accounting.taxPayment.overCapExplained') }}</span>
+                </div>
+                <div v-if="payment" class="flex flex-col gap-1.5">
                     <span class="text-13 font-medium text-ink-2">{{ t('core.common.receipt') }}</span>
                     <ReceiptHeader :payment="payment" class="rounded-card border border-line bg-surface px-4 py-3.5" />
                 </div>
 
-                <div class="flex flex-col gap-1.5">
+                <div v-if="payment" class="flex flex-col gap-1.5">
                     <span class="text-13 font-medium text-ink-2">{{ t('core.common.tax') }}</span>
                     <SegmentedControl :model-value="taxType" :label="t('core.common.tax')" size="lg" :options="taxOptions" @update:model-value="switchTax" />
                     <span class="text-12 text-ink-3">{{ t('accounting.taxPayment.receiptOnly') }}</span>
@@ -208,12 +257,14 @@ async function remove(): Promise<void> {
                 <div class="flex flex-col gap-1.5">
                     <span class="text-13 font-medium text-ink-2">{{ t('accounting.taxPayment.amountUah') }}</span>
                     <div class="flex items-center justify-between gap-3 rounded-control border border-line bg-muted px-4 py-3">
-                        <span class="num text-20 font-semibold">{{ formatAmount(amount) }}</span>
-                        <span class="flex flex-col items-end text-right text-12 text-ink-2">
+                        <span class="num text-20 font-semibold">{{ amount === null ? '—' : formatAmount(amount) }}</span>
+                        <span v-if="payment && !difference" class="flex flex-col items-end text-right text-12 text-ink-2">
                             <span>{{ t('accounting.taxPayment.accruedFrom', { rate: ratePercent, base: formatAmount(payment.uah_amount) }) }}</span>
                             <span>{{ t('accounting.taxPayment.accruedFromReceipt') }}</span>
                         </span>
                     </div>
+                    <span v-if="difference" class="text-13 text-warning-text">{{ difference }}</span>
+                    <span v-if="overCap && amount === null" class="text-13 text-warning-text">{{ t('accounting.taxPayment.overCapNone') }}</span>
                 </div>
 
                 <TaxPaymentFields
@@ -237,8 +288,8 @@ async function remove(): Promise<void> {
             </template>
         </LoadState>
 
-        <template v-if="payment && can(existing ? 'update' : 'create', 'tax-payments')" #footer>
-            <PrimaryButton :busy="saving" :disabled="loading" @click="save">
+        <template v-if="(payment || overCap) && can(existing ? 'update' : 'create', 'tax-payments')" #footer>
+            <PrimaryButton :busy="saving" :disabled="loading || amount === null" @click="save">
                 {{ t('accounting.taxPayment.savePayment') }}
             </PrimaryButton>
         </template>

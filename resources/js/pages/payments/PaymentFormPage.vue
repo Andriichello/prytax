@@ -24,7 +24,7 @@ import { accountLabel } from '@/utils/accounts';
 import { formatDate, monthNameInText, quarterLabel, today } from '@/utils/dates';
 import { errorMessage, fieldError } from '@/utils/errors';
 import { compareAmounts, formatAmount, formatMoney, parseAmount, subtractAmounts, sumAmounts } from '@/utils/money';
-import { unpaidStatusOf } from '@/utils/statuses';
+import { TAX_TYPES, unpaidStatusOf } from '@/utils/statuses';
 
 /**
  * Нове надходження (M-PaymentNew, M-VPaymentNew), and its editing: income of an invoice, or of a payment without an
@@ -398,6 +398,19 @@ const reopens = computed(() => {
     return reopened ? { number: reopened.number, status: unpaidStatusOf(existing.value?.invoice ?? { sent_at: null }).label } : null;
 });
 
+/** The recorded ЄП and ВЗ, which the edit leaves short or overpaid: they keep their amounts. */
+const taxWarnings = computed(() => (preview.value?.tax_differences ?? []).map((item) => {
+    const isShort = compareAmounts(item.difference, '0') > 0;
+    const figures = {
+        tax: TAX_TYPES[item.tax_type],
+        recorded: formatAmount(item.recorded),
+        accrued: formatAmount(item.accrued),
+        difference: formatAmount(item.difference.replace('-', '')),
+    };
+
+    return { tax: item.tax_type, text: isShort ? t('money.paymentForm.taxWillBeToppedUp', figures) : t('money.paymentForm.taxWillBeOverpaid', figures) };
+}));
+
 /* Saving */
 const idempotencyKey = newIdempotencyKey();
 const saving = ref(false);
@@ -764,6 +777,10 @@ const generalError = computed(() => {
                 <Translated :text="t('money.paymentForm.invoiceWillReopen', { status: reopens.status })">
                     <template #number><span class="num">{{ reopens.number }}</span></template>
                 </Translated>
+            </p>
+
+            <p v-for="warning in taxWarnings" :key="warning.tax" class="m-0 rounded-button bg-warning-soft p-3.5 text-14 leading-[1.45] text-warning">
+                {{ warning.text }}
             </p>
 
             <p v-if="generalError" class="m-0 text-14 text-negative" role="alert">{{ generalError }}</p>

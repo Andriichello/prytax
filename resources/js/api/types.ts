@@ -1486,6 +1486,9 @@ export interface PaymentGroupResponse {
     message: string;
 }
 
+/** A tax, which a receipt accrues. */
+export type ReceiptTaxType = Extract<TaxType, 'single_tax' | 'military_levy'>;
+
 /** `POST profiles/{profile}/payments/preview`: what the receipt would be saved with (nothing is saved). */
 export interface PaymentPreview {
     kind: PaymentKind;
@@ -1519,6 +1522,8 @@ export interface PaymentPreview {
     locked_quarter: { year: number; quarter: number } | null;
     /** The paid invoice, which saving an edit would leave uncovered, so it returns to unpaid. */
     reopens_invoice: { id: number; number: string | null } | null;
+    /** The recorded ЄП and ВЗ, from which the tax after an edit would differ (`difference` above zero: a top-up). */
+    tax_differences: { tax_type: ReceiptTaxType; recorded: Amount; accrued: Amount; difference: Amount }[];
 }
 
 /** The receipt landing on its account. */
@@ -1643,7 +1648,7 @@ export interface TaxPayment {
     /** `sent` is pending (shown, not counted), `failed` is ignored. */
     status: TaxPaymentStatus;
     allocation: TaxAllocation;
-    /** The receipt, for `allocation: 'payment'`. */
+    /** The receipt, for `allocation: 'payment'`; null for ЄСВ and for ЄП above the income cap. */
     payment_id: number | null;
     period_year: number;
     period_quarter: number;
@@ -2250,6 +2255,12 @@ export interface TaxLedgerItem {
     kind: 'obligation' | 'payment';
     tax_type: TaxType;
     amount: Amount;
+    /** What a payment pays beyond its obligation: a receipt's tax reduced since, or ЄСВ above the minimum. */
+    surplus: Amount;
+    /** An obligation, part of which is paid already. */
+    top_up: boolean;
+    /** ЄП of a quarter above the income cap, which no receipt has. */
+    over_cap: boolean;
     status: TaxLedgerStatus;
     tax_payment_id: number | null;
     /** ЄП and ВЗ: the receipt. */
@@ -2272,13 +2283,15 @@ export interface TaxLedgerSummaryRow {
     accrued: Amount;
     sent: Amount;
     paid: Amount;
+    /** The part of `paid` beyond what is accrued. */
+    surplus: Amount;
     /** Failed payments of the period, in no other sum. */
     failed: Amount;
     /** The earliest deadline of what isn't paid yet; null when it is all paid. */
     due_at: DateString | null;
 }
 
-/** What a set of ledger items accrued (all but the failed payments), sent and paid. */
+/** What a set of ledger items accrued (all but the failed payments, without their surplus), sent and paid. */
 export interface TaxLedgerFigures {
     accrued: Amount;
     sent: Amount;
@@ -2430,7 +2443,8 @@ export interface IncomeBookYear {
     year: number;
     ytd: Amount;
     has_receipts: boolean;
-    limit: { cap: Amount; percent: Percent; left: Amount };
+    /** Null for a year without tax rules. */
+    limit: { cap: Amount; percent: Percent; left: Amount } | null;
     quarters: {
         quarter: number;
         total: Amount;
@@ -2453,7 +2467,7 @@ export interface TaxesBookSegment {
 /** The taxes of a year (`books/{year}/taxes`), on the tax ledger. */
 export interface TaxesBookYear {
     year: number;
-    /** ЄСВ of a month in the year's rule, for the footnote. */
+    /** ЄСВ of a month in the year's rule, for the footnote; null for a year without tax rules. */
     esv_monthly: Amount | null;
     totals: { accrued: Amount; sent: Amount; paid: Amount; percent: Percent };
     /** I кв. … to each started quarter, newest first. */

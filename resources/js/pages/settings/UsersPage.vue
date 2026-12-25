@@ -131,25 +131,18 @@ const isSelf = computed(() => editing.value?.id === me.value?.id);
 
 <template>
     <SubScreen
-        :title="isDesktop ? t('settings.users.users') : ''"
-        :muted="!isDesktop"
+        :title="t('settings.users.users')"
         :subtitle="isDesktop ? t('settings.users.accessNote') : undefined"
         :back="{ name: 'more' }"
     >
         <template #aside>
             <SideNote :text="t('settings.sideNotes.users')" />
         </template>
-        <template v-if="isDesktop && can('create', 'users')" #action>
+        <template v-if="can('create', 'users')" #action>
             <NewPill :label="t('settings.users.invite')" @click="open(null)" />
         </template>
 
-        <div v-if="!isDesktop" class="-mt-1 flex flex-col gap-1">
-            <div class="flex items-center justify-between gap-3">
-                <h1 class="m-0 text-28 font-semibold tracking-[-0.02em]">{{ t('settings.users.users') }}</h1>
-                <NewPill v-if="can('create', 'users')" :label="t('settings.users.invite')" @click="open(null)" />
-            </div>
-            <p class="m-0 text-14 leading-[1.45] text-ink-3">{{ t('settings.users.accessNote') }}</p>
-        </div>
+        <p v-if="!isDesktop" class="m-0 text-14 leading-[1.45] text-ink-3">{{ t('settings.users.accessNote') }}</p>
 
         <LoadState :loading="loading && !users" :error="error" @retry="reload">
             <div class="flex flex-col divide-y divide-divider rounded-card border border-line bg-surface px-3.5">

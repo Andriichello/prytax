@@ -116,7 +116,7 @@ const chipClass = (on: boolean): string => (on ? 'border-inverse bg-inverse font
                     v-for="day in quickDays"
                     :key="day.date"
                     type="button"
-                    class="min-h-9 rounded-full border border-line-input bg-surface px-3.5 text-14 text-ink"
+                    class="min-h-11 rounded-full border border-line-input bg-surface px-3.5 text-14 text-ink"
                     @click="choose(day.date)"
                 >
                     {{ day.label }}
@@ -127,7 +127,7 @@ const chipClass = (on: boolean): string => (on ? 'border-inverse bg-inverse font
                     v-for="item in presets"
                     :key="item.preset"
                     type="button"
-                    class="min-h-9 shrink-0 rounded-full border px-3.5 text-14 whitespace-nowrap"
+                    class="min-h-11 shrink-0 rounded-full border px-3.5 text-14 whitespace-nowrap"
                     :class="chipClass(item.on)"
                     @click="applyPreset(item.preset)"
                 >

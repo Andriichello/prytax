@@ -8,7 +8,6 @@ import Icon from '@/components/ui/Icon.vue';
 import NewPill from '@/components/ui/NewPill.vue';
 import LoadState from '@/components/ui/LoadState.vue';
 import SideNote from '@/components/ui/SideNote.vue';
-import { useBreakpoint } from '@/composables/useBreakpoint';
 import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { useSession } from '@/composables/useSession';
@@ -23,7 +22,6 @@ import { compareAmounts, formatMoney } from '@/utils/money';
  */
 const { profileId, path } = useCurrentProfile();
 const { can } = useSession();
-const { isDesktop } = useBreakpoint();
 
 const search = ref('');
 const showInactive = ref(false);
@@ -72,19 +70,14 @@ const overdue = (client: Client) => (client.outstanding ?? []).some((entry) => c
 </script>
 
 <template>
-    <SubScreen :title="isDesktop ? t('core.common.clients') : ''" :muted="!isDesktop" :back="{ name: 'more' }">
+    <SubScreen :title="t('core.common.clients')" :back="{ name: 'more' }">
         <template #aside>
             <SideNote :text="t('settings.sideNotes.clients')" />
         </template>
 
-        <template v-if="isDesktop && can('create', 'clients')" #action>
+        <template v-if="can('create', 'clients')" #action>
             <NewPill :to="{ name: 'client-new' }" />
         </template>
-
-        <div v-if="!isDesktop" class="-mt-1 flex items-center justify-between gap-3">
-            <h1 class="m-0 text-28 font-semibold tracking-[-0.02em]">{{ t('core.common.clients') }}</h1>
-            <NewPill v-if="can('create', 'clients')" :to="{ name: 'client-new' }" />
-        </div>
 
         <div class="relative">
             <label for="client-search" class="sr-only">{{ t('clients.list.searchClients') }}</label>

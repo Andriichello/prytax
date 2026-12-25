@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, apiUrl } from '@/api/client';
 import type { ApiResponse, IncomeBookYear, TaxesBookYear } from '@/api/types';
+import YearSelect from '@/components/accounting/YearSelect.vue';
 import IncomeBookTable from '@/components/books/IncomeBookTable.vue';
 import IncomeLimitBand from '@/components/books/IncomeLimitBand.vue';
 import TaxBookCard from '@/components/books/TaxBookCard.vue';
@@ -11,7 +12,6 @@ import TaxesBand from '@/components/books/TaxesBand.vue';
 import SubScreen from '@/components/layout/SubScreen.vue';
 import ExportBlock from '@/components/ui/ExportBlock.vue';
 import ExportButton from '@/components/ui/ExportButton.vue';
-import Icon from '@/components/ui/Icon.vue';
 import LoadState from '@/components/ui/LoadState.vue';
 import SectionTitle from '@/components/ui/SectionTitle.vue';
 import SegmentedControl from '@/components/ui/SegmentedControl.vue';
@@ -60,12 +60,6 @@ const group = computed<Grouping>({
     set: (value) => void router.replace({ query: { ...route.query, group: value } }),
 });
 
-const years = computed(() => {
-    const first = Math.min(registeredYear.value, year.value);
-
-    return Array.from({ length: currentYear - first + 1 }, (_, index) => currentYear - index);
-});
-
 const beforeRegistration = computed(() => year.value < registeredYear.value);
 
 const TABS = computed(() => [
@@ -91,9 +85,6 @@ const reload = (): Promise<void> => (tab.value === 'income' ? reloadIncome() : r
 const subtitle = computed(() => (profile.value ? t('accounting.books.subtitle', { name: profile.value.short_name, group: profile.value.tax_group }) : ''));
 const pdf = computed(() => apiUrl(path(`books/${year.value}/${tab.value}/export?format=pdf`)));
 
-function chooseYear(event: Event): void {
-    year.value = Number((event.target as HTMLSelectElement).value);
-}
 </script>
 
 <template>
@@ -103,19 +94,7 @@ function chooseYear(event: Event): void {
         </template>
 
         <template #action>
-            <label class="relative mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-input bg-surface pr-3 pl-3.5 text-15 font-medium">
-                <Icon name="calendar" :size="18" />
-                <span class="num">{{ year }}</span>
-                <Icon name="chevronDown" :size="16" class="text-ink-3" />
-                <select
-                    :value="year"
-                    :aria-label="t('accounting.books.year')"
-                    class="absolute inset-0 cursor-pointer appearance-none opacity-0"
-                    @change="chooseYear"
-                >
-                    <option v-for="option in years" :key="option" :value="option">{{ option }}</option>
-                </select>
-            </label>
+            <YearSelect v-model="year" :from="Math.min(registeredYear, year)" />
         </template>
         <template #toolbar>
             <SegmentedControl v-model="tab" :label="t('accounting.books.tabs')" size="lg" :options="TABS" />

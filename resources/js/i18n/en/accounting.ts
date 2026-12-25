@@ -124,7 +124,6 @@ export default {
         tabs: 'Book',
         income: 'Income',
         taxes: 'Taxes',
-        year: 'Year',
         incomeSinceStart: 'Income since the start of the year',
         ofLimit: '{percent} % of the limit',
         groupLimit: 'group {group} limit',

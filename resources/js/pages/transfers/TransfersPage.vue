@@ -69,25 +69,18 @@ const lossTone = (percent: string): string => (Number(percent) >= 1 ? 'text-nega
 
 <template>
     <SubScreen
-        :title="isDesktop ? t('money.transfers.title') : ''"
-        :muted="!isDesktop"
+        :title="t('money.transfers.title')"
         :subtitle="isDesktop ? t('money.transfers.intro') : undefined"
         :back="{ name: 'more' }"
     >
         <template #aside>
             <SideNote :text="t('settings.sideNotes.transfers')" />
         </template>
-        <template v-if="isDesktop && can('create', 'account-transfers')" #action>
+        <template v-if="can('create', 'account-transfers')" #action>
             <NewPill :to="{ name: 'transfer-new' }" />
         </template>
 
-        <div v-if="!isDesktop" class="-mt-1 flex flex-col gap-1">
-            <div class="flex items-center justify-between gap-3">
-                <h1 class="m-0 text-28 font-semibold tracking-[-0.02em]">{{ t('money.transfers.title') }}</h1>
-                <NewPill v-if="can('create', 'account-transfers')" :to="{ name: 'transfer-new' }" />
-            </div>
-            <p class="m-0 text-14 text-ink-3">{{ t('money.transfers.intro') }}</p>
-        </div>
+        <p v-if="!isDesktop" class="m-0 text-14 text-ink-3">{{ t('money.transfers.intro') }}</p>
 
         <section v-if="stats && stats.routes.length" class="flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
             <SectionTitle as="span">{{ t('money.transfers.lossesByRoute', { year }) }}</SectionTitle>

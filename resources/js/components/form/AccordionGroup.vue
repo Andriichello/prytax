@@ -62,7 +62,7 @@ function cancel(): void {
             <button
                 v-else-if="editable"
                 type="button"
-                class="min-h-9 text-14 font-medium text-accent"
+                class="-my-0.5 -mr-3 min-h-11 px-3 text-14 font-medium text-accent"
                 @click="start"
             >
                 {{ t('core.common.edit') }}

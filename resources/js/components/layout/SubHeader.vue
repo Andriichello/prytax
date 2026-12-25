@@ -40,7 +40,10 @@ function goBack(): void {
             <span class="truncate text-12 text-ink-3">{{ subtitle }}</span>
         </div>
         <h1 v-else class="m-0 min-w-0 flex-1 truncate text-17 font-semibold">{{ title }}</h1>
-        <slot name="action" />
+        <!-- A pill keeps the page's side, 16 px; an icon or a link has its own room around it -->
+        <div v-if="$slots.action" class="flex shrink-0 items-center has-[>.rounded-full]:pr-2">
+            <slot name="action" />
+        </div>
         <button v-if="closable" type="button" :aria-label="t('shell.ui.close')" class="flex size-11 shrink-0 items-center justify-center text-ink" @click="goBack">
             <Icon name="close" :size="22" />
         </button>

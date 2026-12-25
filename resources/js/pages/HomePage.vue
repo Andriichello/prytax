@@ -111,7 +111,7 @@ const receiptsQuiet = computed(() => quiet(data.value?.receiptCount ?? 0, t('inv
                 <div class="flex items-center justify-between gap-3">
                     <SectionTitle>{{ t('shell.nav.invoices') }}</SectionTitle>
                     <div class="flex items-center gap-4">
-                        <RouterLink :to="{ name: 'invoices' }" class="text-14 font-medium no-underline">{{ t('invoices.home.allInvoices') }}</RouterLink>
+                        <RouterLink :to="{ name: 'invoices' }" class="flex min-h-11 items-center text-14 font-medium no-underline">{{ t('invoices.home.allInvoices') }}</RouterLink>
                         <NewPill v-if="isDesktop && can('create', 'invoices')" :to="{ name: 'invoice-new' }" :label="t('invoices.home.quickInvoice')" />
                     </div>
                 </div>
@@ -139,7 +139,7 @@ const receiptsQuiet = computed(() => quiet(data.value?.receiptCount ?? 0, t('inv
                         <RouterLink
                             v-if="data.receipts.length && can('create', 'account-transfers')"
                             :to="{ name: 'transfer-new', query: { from: transferFrom } }"
-                            class="text-14 font-medium no-underline"
+                            class="flex min-h-11 items-center text-14 font-medium no-underline"
                         >
                             {{ t('money.transferForm.newTransfer') }}
                         </RouterLink>

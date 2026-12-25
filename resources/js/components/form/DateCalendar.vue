@@ -179,7 +179,8 @@ async function onKeydown(event: KeyboardEvent): Promise<void> {
                 type="button"
                 :aria-label="view === 'days' ? t('shell.dateField.previousMonth') : t('shell.dateField.previousYear')"
                 :disabled="!canStep(-1)"
-                class="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-input bg-surface text-ink disabled:border-line disabled:bg-paper disabled:text-switch-off"
+                class="flex shrink-0 items-center justify-center rounded-full border border-line-input bg-surface text-ink disabled:border-line disabled:bg-paper disabled:text-switch-off"
+                :class="compact ? 'size-9' : 'size-11'"
                 @click="step(-1)"
             >
                 <Icon name="chevronLeft" :size="18" />
@@ -188,7 +189,8 @@ async function onKeydown(event: KeyboardEvent): Promise<void> {
                 type="button"
                 :aria-label="t('shell.dateField.chooseMonth')"
                 :aria-expanded="view === 'months' ? 'true' : 'false'"
-                class="flex h-9 items-center justify-center gap-1 rounded-full px-2 text-16 font-semibold"
+                class="flex items-center justify-center gap-1 rounded-full px-2 text-16 font-semibold"
+                :class="compact ? 'h-9' : 'h-11'"
                 aria-live="polite"
                 @click="view = view === 'days' ? 'months' : 'days'"
             >
@@ -199,7 +201,8 @@ async function onKeydown(event: KeyboardEvent): Promise<void> {
                 type="button"
                 :aria-label="view === 'days' ? t('shell.dateField.nextMonth') : t('shell.dateField.nextYear')"
                 :disabled="!canStep(1)"
-                class="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-input bg-surface text-ink disabled:border-line disabled:bg-paper disabled:text-switch-off"
+                class="flex shrink-0 items-center justify-center rounded-full border border-line-input bg-surface text-ink disabled:border-line disabled:bg-paper disabled:text-switch-off"
+                :class="compact ? 'size-9' : 'size-11'"
                 @click="step(1)"
             >
                 <Icon name="chevronRight" :size="18" />

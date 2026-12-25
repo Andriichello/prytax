@@ -11,6 +11,7 @@ import LoadState from '@/components/ui/LoadState.vue';
 import SectionTitle from '@/components/ui/SectionTitle.vue';
 import SideNote from '@/components/ui/SideNote.vue';
 import Translated from '@/components/ui/Translated.vue';
+import { useBreakpoint } from '@/composables/useBreakpoint';
 import { useCurrentProfile } from '@/composables/useCurrentProfile';
 import { useLoader } from '@/composables/useLoader';
 import { t } from '@/i18n';
@@ -23,6 +24,7 @@ import { compareAmounts, formatAmount, formatMoney, sumAmounts } from '@/utils/m
  * income, fees, FX spread and net income, then by quarter, by account, by client and by transfer route, the
  * costliest first, each with its loss in the income it brought.
  */
+const { isDesktop } = useBreakpoint();
 const route = useRoute();
 const router = useRouter();
 const { profileId, path } = useCurrentProfile();
@@ -39,15 +41,13 @@ const { data: stats, error, loading, reload } = useLoader(async (signal) => {
     return data;
 }, [profileId, year]);
 
-const totals = computed(() => {
-    const quarters = stats.value?.quarters ?? [];
+/** The year's quarters, the newest first, as Книги обліку lists them. */
+const quarters = computed(() => [...stats.value?.quarters ?? []].sort((a, b) => b.quarter - a.quarter));
 
-    return {
-        income: sumAmounts(...quarters.map((quarter) => quarter.income)),
-        fees: sumAmounts(...quarters.map((quarter) => quarter.fees)),
-        spread: sumAmounts(...quarters.map((quarter) => quarter.spread)),
-        net: sumAmounts(...quarters.map((quarter) => quarter.net_income)),
-    };
+const totals = computed(() => {
+    const of = (field: 'income' | 'fees' | 'spread' | 'net_income'): string => sumAmounts(...quarters.value.map((quarter) => quarter[field]));
+
+    return { income: of('income'), fees: of('fees'), spread: of('spread'), net: of('net_income') };
 });
 
 const isEmpty = computed(() => !!stats.value
@@ -74,18 +74,15 @@ const grid = 'grid grid-cols-[34px_1.2fr_0.9fr_1.2fr] items-center gap-1.5 px-2.
 </script>
 
 <template>
-    <SubScreen title="" muted :back="{ name: 'more' }">
+    <SubScreen :title="t('money.transfers.fees')" :subtitle="isDesktop ? t('accounting.fees.intro') : undefined" :back="{ name: 'more' }">
+        <template #action>
+            <YearSelect v-model="yearModel" />
+        </template>
         <template #aside>
             <SideNote :text="t('settings.sideNotes.fees')" />
         </template>
 
-        <div class="-mt-1 flex flex-col gap-1">
-            <div class="flex items-center justify-between gap-3">
-                <h1 class="m-0 text-28 font-semibold tracking-[-0.02em]">{{ t('money.transfers.fees') }}</h1>
-                <YearSelect v-model="yearModel" />
-            </div>
-            <p class="m-0 text-14 text-ink-3">{{ t('accounting.fees.intro') }}</p>
-        </div>
+        <p v-if="!isDesktop" class="m-0 text-14 text-ink-3">{{ t('accounting.fees.intro') }}</p>
 
         <LoadState :loading="loading && !stats" :error="error" @retry="reload">
             <template v-if="stats">
@@ -127,7 +124,7 @@ const grid = 'grid grid-cols-[34px_1.2fr_0.9fr_1.2fr] items-center gap-1.5 px-2.
                                 <span class="text-right">{{ t('accounting.fees.net') }}</span>
                             </div>
                             <div
-                                v-for="quarter in stats.quarters"
+                                v-for="quarter in quarters"
                                 :key="quarter.quarter"
                                 :class="grid"
                                 class="border-b border-divider py-3 text-12 last:border-b-0 min-[360px]:text-13"

@@ -128,7 +128,6 @@ export default {
         tabs: 'Книга',
         income: 'Доходи',
         taxes: 'Податки',
-        year: 'Рік',
         incomeSinceStart: 'Дохід з початку року',
         ofLimit: '{percent} % ліміту',
         groupLimit: 'ліміт {group} групи',

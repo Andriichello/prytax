@@ -40,7 +40,7 @@ const taxes = computed(() => RECEIPT_TAXES.flatMap((type) => receiptTaxLines(pay
                 v-for="tax in showTaxes ? taxes : []"
                 :key="`${tax.type}-${tax.taxPayment?.id ?? 'new'}`"
                 :to="tax.to ?? undefined"
-                class="flex items-center gap-2 py-2.5 text-ink no-underline hover:text-ink"
+                class="flex min-h-11 items-center gap-2 py-2.5 text-ink no-underline hover:text-ink"
             >
                 <span class="min-w-11 shrink-0 text-14 font-semibold whitespace-nowrap">{{ TAX_TYPES[tax.type] }}</span>
                 <span class="flex flex-1 items-baseline gap-2">

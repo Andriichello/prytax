@@ -81,27 +81,20 @@ function caption(account: Account): string {
 
 <template>
     <SubScreen
-        :title="isDesktop ? t('money.accounts.title') : ''"
-        :muted="!isDesktop"
+        :title="t('money.accounts.title')"
         :subtitle="isDesktop ? t('money.accounts.balancesNote') : undefined"
         :back="{ name: 'more' }"
     >
         <template #aside>
             <SideNote :text="t('settings.sideNotes.accounts')" />
         </template>
-        <template v-if="isDesktop && can('create', 'accounts')" #action>
+        <template v-if="can('create', 'accounts')" #action>
             <NewPill :to="{ name: 'account-new' }" />
         </template>
 
-        <div v-if="!isDesktop" class="-mt-1 flex flex-col gap-1">
-            <div class="flex items-center justify-between gap-3">
-                <h1 class="m-0 text-28 font-semibold tracking-[-0.02em]">{{ t('money.accounts.title') }}</h1>
-                <NewPill v-if="can('create', 'accounts')" :to="{ name: 'account-new' }" />
-            </div>
-            <p class="m-0 text-14 leading-[1.45] text-ink-3">
-                {{ t('money.accounts.balancesNote') }}
-            </p>
-        </div>
+        <p v-if="!isDesktop" class="m-0 text-14 leading-[1.45] text-ink-3">
+            {{ t('money.accounts.balancesNote') }}
+        </p>
 
         <LoadState :loading="loading && !accounts" :error="error" @retry="reload">
             <EmptyState v-if="accounts && accounts.length === 0" :text="t('money.accounts.noAccountsYet')">

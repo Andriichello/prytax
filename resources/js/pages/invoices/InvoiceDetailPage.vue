@@ -230,7 +230,7 @@ const confirms = computed<Record<Action, { title: string; label: string; text: s
                     </h1>
                     <RouterLink
                         :to="{ name: 'client', params: { id: invoice.client_id } }"
-                        class="text-17 text-ink no-underline hover:text-accent"
+                        class="-my-2 flex min-h-11 items-center self-start text-17 text-ink no-underline hover:text-accent"
                     >
                         {{ invoice.client?.name }}
                     </RouterLink>

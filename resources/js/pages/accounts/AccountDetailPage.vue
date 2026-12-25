@@ -249,7 +249,7 @@ function entryLink(entry: StatementEntry) {
                     <SectionTitle>
                         {{ t('money.account.paymentDetailsInvoices') }}
                         <template v-if="can('create', 'account-requisite-sets')" #aside>
-                            <RouterLink :to="{ name: 'requisite-set-new', params: { id } }" class="-my-2 py-2 text-13 font-medium text-accent no-underline">
+                            <RouterLink :to="{ name: 'requisite-set-new', params: { id } }" class="-my-3.5 py-3.5 text-13 font-medium text-accent no-underline">
                                 + {{ t('money.requisiteSets.add') }}
                             </RouterLink>
                         </template>
@@ -265,7 +265,7 @@ function entryLink(entry: StatementEntry) {
                             <StatusBadge v-if="set.is_default" :label="t('money.requisiteSets.default')" />
                             <StatusBadge v-if="!set.is_active" :label="t('money.requisiteSets.off')" tone="negative" />
                             <span v-if="canChangeSets" class="ml-auto flex gap-3">
-                                <RouterLink :to="{ name: 'requisite-set-edit', params: { id, setId: set.id } }" class="-my-2 py-2 text-13 font-medium text-accent no-underline">
+                                <RouterLink :to="{ name: 'requisite-set-edit', params: { id, setId: set.id } }" class="-my-3.5 py-3.5 text-13 font-medium text-accent no-underline">
                                     {{ t('core.common.edit') }}
                                 </RouterLink>
                             </span>

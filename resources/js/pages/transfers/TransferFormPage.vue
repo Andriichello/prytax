@@ -376,7 +376,7 @@ const generalError = computed(() => {
                         · {{ t('money.transferForm.balance') }}
                         <button
                             type="button"
-                            class="num min-h-8 font-semibold text-accent"
+                            class="num -my-2 min-h-11 font-semibold text-accent"
                             :aria-label="t('money.transferForm.sendBalance', { balance: formatMoney(from.balance, from.currency) })"
                             @click="sendBalance"
                         >

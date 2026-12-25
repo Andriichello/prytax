@@ -1935,7 +1935,8 @@ columns and a flexible first one, numbers right-aligned in mono tabular figures)
   keeps its width, and its actions go under it when they don't fit beside it.
 - **Primary actions:** a page's own action («+ Новий», «Запросити», «Створити копію зараз») is a `NewPill` in the page
   header, left of the 📖 | 🔔 capsule, on every desktop sub-page (Рахунки, Клієнти, Перекази, Користувачі and ФОП pass
-  their title, sub-line and pill to the header there; on mobile they keep the title row in the content); a secondary one
+  their title, sub-line and pill to the header there; on mobile the title and the pill are in the header too, ФОП's
+  apart, and the sub-line starts the content; Комісії and Книги have the year pill, `YearSelect`, in its place); a secondary one
   sits left of it as an outlined button. What finishes a form or a record («Зберегти», «Додати надходження») stays in
   the footer of its panel, dialog or form, and an action inside a section («+ Додати», «+ Договір») stays a blue text
   link.

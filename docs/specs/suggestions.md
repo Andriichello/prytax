@@ -94,7 +94,8 @@ bring back its screen.
   (§1), the final organization bundle and its e-mail, an organization delete endpoint — and the tests it lists that
   aren't written.
 - **Builds:** Docker, SQLite and the desktop app have their open list in `builds.md` §5. Also: the desktop app writes
-  its mail to its log (`builds.md` §4.2), so its invitations, «Забули пароль?» and the backups' e-mails reach nobody.
+  its mail to its log (`builds.md` §4.2), so a password's reset by e-mail and the backups' e-mails reach nobody
+  (an owner has the recovery code, and opens invitations in the app: `builds.md` §1.4).
 - **Open points of the «Minimal» QA** (2026-10-25), unchanged:
   - «Прив’язати до виставленого інвойсу» offers the client's paid invoices with nothing left to pay too, and
     attaching to one overpays it.

@@ -88,20 +88,33 @@ desktop app always is (§4.2); a web app on this computer or a server kept for o
   characters in lower case, as e-mails are kept so) is the organization's name and the owner's e-mail
   (`k3x-9qa-w7m@prytax.invalid`, a domain reserved never to resolve, so nothing is ever delivered). `prytax:create-owner` asks only the password too, and prints the e-mail
   and the recovery code.
-- **A password alone signs in** while the installation has one organization and one user
+- **A password alone signs in** while the installation has one organization and one user, not counting people invited who
+  haven't joined yet (2026-12-25: an invitation alone locked the owner out)
   (`SingleOrganization::account()`): the status adds `single_organization` and `password_only`, Вхід asks only the
   password, and `POST /api/single/login` checks it against that account, as api-core's login does (the throttle, a
-  suspended account, the `Failed` event). With more users (an invited accountant, a restored installation with several
+  suspended account, the `Failed` event). With more users (an accountant who joined, a restored installation with several
   organizations) it's a 404, and Вхід asks the e-mail again.
 - **A recovery code** (`recovery_codes`, one per user, encrypted; four groups of five characters without look-alikes,
   such as `K7Q2M-9XTRA-4HWPE-LD3VN`) is made at registration, or the first time the kit is read for an account that had
   none. The recovery kit (§4.5) carries it, and outside the desktop app only it (no key, no database path): a browser
   downloads the kit as a file, and the time it was kept is recorded on the code (`kept_at`). The router sends the owner
   to the kit until they keep it, as in the desktop app.
-- **A forgotten password** is set again on «Забули пароль?», since such an installation sends no mail: the recovery
-  code (any case, spaces or dashes) or the installation's `APP_KEY` (`POST /api/single/password`, under the same
-  throttle), then a new password, which signs in and ends the other sessions' "remember me". Nothing else could prove
-  the installation is theirs.
+- **The owner's own e-mail** (2026-12-25) replaces the made-up one before anyone is invited, as Вхід asks for it once
+  they join: `POST users` and the resending of an invitation are a 422 of `own_email` until then. Користувачі asks for
+  it before the invitation's form, and keeps it in the owner's own row (`PATCH /api/single/email`, owners only; no other
+  account's, deleted ones included; it stays verified). In a menu, a made-up e-mail shows once others may sign in.
+- **An invitation is handed over** where no e-mail is delivered (`MAIL_MAILER` is `log` or `array`, as in Docker by
+  default): `GET /api/single/invitations/{id}` (owners only) gives its link, which Користувачі shows to copy, at the
+  address the page is open at. With several organizations it's a 404: opening the link proves the e-mail is one's own,
+  which would open that person's accounts elsewhere. `GET /api/environment` tells it as `hands_invitations_over`, with
+  `sends_mail`. The desktop app opens the invitation in its own window instead, as NativePHP refuses any other browser
+  (a 403): the person sets their password on that computer, and the owner stays signed in.
+- **A forgotten password** is set again on «Забули пароль?», however many users there are (2026-12-25): the recovery
+  code (any case, spaces or dashes), which sets the password of the owner it belongs to, or the installation's `APP_KEY`,
+  which sets the only user's or the first owner's (`POST /api/single/password`, under the same throttle), then a new
+  password, which signs in and ends the other sessions' "remember me". Nothing else could prove the installation is
+  theirs. With more users it leads to Користувачі, which tells the e-mail to sign in with. The others get the link by
+  e-mail where it is delivered; elsewhere the owner removes them and invites them again.
 
 The code is personal data of the `credentials` family: removing the user deletes it, and a full backup (§4.11)
 re-encrypts it into the restoring installation's key.
@@ -335,10 +348,10 @@ IBAN and invoice snapshot is lost for good. Hence the recovery kit (§4.5) and t
 The first launch opens Реєстрація (§1.3), with a link to Відновлення (§4.6). After registering, the owner keeps
 **Набір відновлення** before working: the router's guard sends them to it until they do.
 - **The kit** (`RecoveryKit`): a text file with the key, the date it was made, the database's path, the organizations,
-  the recovery code of one person's installation (§1.4) and how to restore on another computer. It's never sent
+  the sign-in e-mail and the recovery code of the owner who opens it, in one person's installation (§1.4), and how to restore on another computer. It's never sent
   anywhere.
 - **`GET`, `POST save` and `POST confirm` on `desktop/recovery-kit`** (`RecoveryKitController`, owners only, 404
-  outside the desktop app): the text; saving it through a native save dialog (`Dialog::new()->save()`); the owner's
+  outside the desktop app and one person's installation): the text; saving it through a native save dialog (`Dialog::new()->save()`); the owner's
   word that they copied it somewhere safe. The time it was kept is recorded beside the database
   (`database.sqlite.recovery`) and shown on the page.
 - Резервні копії shows it on its Застосунок tab (2026-10-31; `RecoveryKitPanel`, which the setup's page frames too), so it
@@ -466,9 +479,9 @@ computer's first launch: Реєстрація links to it, `/restore/full`). `In
   The old restore (§4.6: the recovery kit and the database) still carries no documents.
 - **XLSX exports:** openspout isn't installed, and the bundled PHP has no xmlwriter or xmlreader (§4.1).
 - **Job timeouts on the desktop:** the bundled PHP has no pcntl, so a stuck job isn't stopped.
-- **Mail on the desktop** goes to the log (§4.2), so its invitations, password resets («Забули пароль?») and the
-  backups' e-mails reach nobody. A desktop with one user sets a forgotten password with the recovery code or the key
-  (§1.4); one with several users (an older installation, or a restored one with several organizations) still can't.
+- **Mail on the desktop** goes to the log (§4.2), so its password resets by e-mail and the backups' e-mails
+  reach nobody. An owner sets a forgotten password with the recovery code or the key, and opens the invitations in the
+  app's window (§1.4); with several organizations (a restored installation) invitations still can't be accepted.
 - **The desktop's daily backup jobs:** pruning, the rolling cleanup and the weekly check aren't caught up on launch
   (§4.7), so a desktop that is closed at night never prunes its archives to the owner's policy.
 - **Updates:** NativePHP's updater has no provider set up, so a new version is installed by hand.
